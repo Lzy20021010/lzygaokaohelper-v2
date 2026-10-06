@@ -21,7 +21,7 @@
 
 前置条件：
     - 数据库中存在测试用户：testcs (咨询师), testas (分析师), testia (管理员)
-    - 已训练并保存 LightGBM 模型文件（GK 或 VE 模型）
+    - 招生专业已录入历年录取数据（admission_rank 供位次区间规则使用）
     - ai_analysis 模块已启用且路由配置正确
 """
 from datetime import date

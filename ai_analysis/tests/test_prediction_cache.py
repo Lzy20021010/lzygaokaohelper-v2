@@ -19,7 +19,7 @@
 前置条件：
     - Redis 服务正常运行（默认 localhost:6379）
     - 数据库中存在测试用户：testia（管理员）
-    - 已加载 LightGBM 模型文件
+    - 招生专业已录入历年录取数据（位次区间规则）
     - settings.py 中启用了缓存配置：
       AI_ANALYSIS_CONFIG['prediction']['cache_predictions'] = True
 """

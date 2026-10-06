@@ -113,8 +113,8 @@ class AdmissionPredictionView(BaseAIAnalysisView, APIView):
                 
                 logger.debug("招生专业获取成功", extra={
                     'admission_major_id': admission_major.id,
-                    'university_name': admission_major.university.name,
-                    'major_name': admission_major.major.name,
+                    'university_name': getattr(admission_major.admission_code.university, 'name', None),  # 修复v1既有路径缺陷(M1-3留痕)
+                    'major_name': getattr(admission_major.major, 'major_name', None),  # 修复v1既有字段名误用(M1-3留痕)
                     'admission_year': admission_major.admission_code.admission_year
                 })
             except AdmissionMajorCode.DoesNotExist:

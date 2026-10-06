@@ -195,8 +195,8 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
                     
                     logger.debug("开始预测单个专业", extra={
                         'admission_major_id': major_id,
-                        'university_name': admission_major.university.name,
-                        'major_name': admission_major.major.name
+                        'university_name': getattr(admission_major.admission_code.university, 'name', None),  # 修复v1既有路径缺陷(M1-3留痕)
+                        'major_name': getattr(admission_major.major, 'major_name', None)  # 修复v1既有字段名误用(M1-3留痕)
                     })
 
                     if not admission_year:
