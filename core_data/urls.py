@@ -1,0 +1,10 @@
+from django.urls import path
+from .views import *
+
+urlpatterns = [
+    # path('api/limit_ve_university/', limit_ve_university, name='limit_ve_university'),
+    path('api/candidate-types/', get_candidate_types, name='get_candidate_types'),
+    path('api/admission-codes/', get_admission_codes, name='get_admission_codes'),
+    # path('api/filter_universities/', filter_universities, name='filter_universities'),
+    path('api/unified_university_api/', unified_university_api, name='unified_university_api')
+]

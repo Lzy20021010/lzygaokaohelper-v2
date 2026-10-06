@@ -1,0 +1,40 @@
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from . import views
+
+# 创建路由器
+router = DefaultRouter()
+
+urlpatterns = [
+    # 学生相关API
+    path('api/students/', views.StudentListView.as_view(), name='student-list'),
+    path('api/students/<int:pk>/', views.StudentDetailView.as_view(), name='student-detail'),
+    
+    # 学生档案API
+    path('api/students/<int:student_pk>/profile/', views.StudentProfileView.as_view(), name='student-profile'),
+    
+    # 订单相关API
+    path('api/students/<int:student_pk>/orders/', views.StudentOrderListView.as_view(), name='student-orders'),
+    path('api/orders/<int:pk>/', views.OrderDetailView.as_view(), name='order-detail'),
+    path('api/orders/<int:order_id>/payments/', views.PaymentListView.as_view(), name='order-payments'),
+    path('api/payments/<int:pk>/', views.PaymentDetailView.as_view(), name='payment-detail'),
+    
+    # 服务进度API
+    path('api/students/<int:student_pk>/progress/', views.ServiceProgressView.as_view(), name='student-progress'),
+    
+    # 志愿方案API
+    path('api/students/<int:student_pk>/plans/', views.StudentPlanListView.as_view(), name='student-plans'),
+    path('api/plans/<int:pk>/', views.PlanDetailView.as_view(), name='plan-detail'),
+    path('api/plans/<int:pk>/export', views.PlanExportView.as_view(), name='plan-export-no-slash'),
+    path('api/plans/<int:pk>/export/', views.PlanExportView.as_view(), name='plan-export'),
+    path('api/plans/<int:pk>/report/', views.PlanExportView.as_view(), name='plan-report'),
+    
+    # 批量操作API
+    path('api/plans/batch-export/', views.BatchExportView.as_view(), name='batch-export'),
+
+    # 测试API端点
+    path('api/test/', views.TestWorkflowAPI.as_view(), name='test-api'),
+
+    # 注册路由器URL（如果需要ViewSet）
+    path('api/', include(router.urls)),
+]

@@ -1,0 +1,132 @@
+# ============================================================
+# .gitignore for LzyGaokaoHelper-v2 (Django 6 + DRF)
+# 生成：2026-10-06 ｜ 维护：WorkBuddy（PM）
+# 使用方法：复制本文件到 E:\Django\LzyGaokaoHelper-v2\.gitignore（去掉 .txt 后缀）
+# ============================================================
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ---------- 虚拟环境 ----------
+.venv/
+venv/
+ENV/
+env/
+.python-version
+
+# ---------- Django ----------
+*.log
+logs/
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Django collectstatic 产物（保留目录结构，忽略产物）
+staticfiles/
+static/admin/
+static/rest_framework/
+static/drf-yasg/
+
+# 上传媒体文件
+media/
+
+# ---------- 🔴 模型文件（393MB，务必忽略）----------
+ai_models/
+*.pkl
+*.h5
+*.pt
+*.pth
+*.onnx
+*.bin
+*.safetensors
+bert_cache/
+lightgbm/
+
+# ---------- 🔴 密钥与敏感配置 ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+secrets.json
+
+# ---------- 向量库产物（M2 阶段）----------
+*.faiss
+*.index
+*.index.json
+chroma/
+chromadb/
+qdrant_storage/
+milvus_data/
+vector_store/
+embeddings_cache/
+
+# ---------- 缓存 ----------
+.cache/
+.caches/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+.hypothesis/
+
+# ---------- IDE ----------
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.history/
+.cursor/
+
+# ---------- 操作系统 ----------
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ---------- 临时与备份 ----------
+*.bak
+*.backup
+*.tmp
+*.temp
+*.orig
+*.rej
+tmp/
+temp/
+
+# ---------- Celery ----------
+celerybeat-schedule
+celerybeat.pid
+
+# ---------- 日志与性能 ----------
+*.pid
+profiling/

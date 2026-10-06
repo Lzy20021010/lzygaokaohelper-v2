@@ -1,0 +1,264 @@
+from django.core.cache import cache
+from django.conf import settings
+from typing import Dict
+import logging
+
+logger = logging.getLogger(__name__)
+
+class CacheManager:
+    """
+    统一的缓存管理器
+
+    提供以下功能：
+    1. 统一的键名管理
+    2. 自动序列化和反序列化
+    3. 缓存预热和刷新
+    4. 缓存统计和监控
+    """
+
+    # 缓存键前缀定义
+    KEY_PREFIX = 'cache:'
+
+    @classmethod
+    def get_key(cls, module: str, type: str, identifier: str = None) -> str:
+        """
+        生成缓存键
+        
+        Args:
+            module: 模块名（如 core_data, workflow）
+            type: 类型（如 major, university, student）
+            identifier: 标识符（如 ID、哈希值等）
+            
+        Returns:
+            完整的缓存键字符串
+        """
+        key = f"{cls.KEY_PREFIX}{module}:{type}"
+        if identifier:
+            key += f":{identifier}"
+        return key
+    
+    @classmethod
+    def get_redis_stats(cls) -> Dict:
+        """
+        获取 Redis 缓存统计信息
+        
+        Returns:
+            包含 Redis 状态的字典
+        """
+        try:
+            from django.core.cache import cache
+            
+            # 获取 Redis 客户端
+            redis_client = cache.client.get_client()
+            
+            # 获取 Redis 信息
+            info = redis_client.info()
+            
+            # 获取数据库信息（db0）
+            db_stats = {}
+            for key, value in info.items():
+                if isinstance(key, str) and key.startswith('db'):
+                    db_stats[key] = value
+            
+            return {
+                'connected': True,
+                'used_memory_human': info.get('used_memory_human', 'N/A'),
+                'used_memory_peak_human': info.get('used_memory_peak_human', 'N/A'),
+                'total_connections_received': info.get('total_connections_received', 0),
+                'keyspace_hits': info.get('keyspace_hits', 0),
+                'keyspace_misses': info.get('keyspace_misses', 0),
+                **db_stats
+            }
+        except Exception as e:
+            return {
+                'connected': False,
+                'error': str(e)
+            }
+
+    @classmethod
+    def get(cls, key: str, default=None):
+        """
+        从缓存获取数据
+
+        Args:
+            key: 缓存键
+            default: 默认值
+
+        Returns:
+            缓存的数据或默认值
+        """
+        try:
+            value = cache.get(key, default)
+            logger.debug(f"✓ 缓存命中：{key}")
+            return value
+        except Exception as e:
+            logger.error(f"✗ 缓存读取失败 {key}: {e}")
+            return default
+
+    @classmethod
+    def set(cls, key: str, value, timeout: int = None):
+        """
+        设置缓存
+
+        Args:
+            key: 缓存键
+            value: 缓存值（自动序列化）
+            timeout: 过期时间（秒），None 使用模块默认值
+        """
+        try:
+            if timeout is None:
+                timeout = cls._get_default_timeout(key)
+
+            cache.set(key, value, timeout=timeout)
+            logger.debug(f"✓ 缓存已设置：{key} (TTL: {timeout}s)")
+        except Exception as e:
+            logger.error(f"✗ 缓存写入失败 {key}: {e}")
+
+    # 删除缓存
+    @classmethod
+    def delete(cls, key: str):
+        try:
+            cache.delete(key)
+            logger.debug(f"✓ 缓存已删除：{key}")
+        except Exception as e:
+            logger.error(f"✗ 缓存删除失败 {key}: {e}")
+
+    @classmethod
+    def delete_pattern(cls, pattern: str):
+        """
+        批量删除匹配模式的缓存
+
+        Args:
+            pattern: 匹配模式，如 "cd:university:*"
+        """
+        try:
+            client = cache.client.get_client()
+            keys = client.keys(pattern)
+            if keys:
+                client.delete(*keys)
+                logger.info(f"✓ 批量删除缓存：{pattern} ({len(keys)}个)")
+        except Exception as e:
+            logger.error(f"✗ 批量删除失败 {pattern}: {e}")
+
+    # 检查缓存是否存在
+    @classmethod
+    def exists(cls, key: str) -> bool:
+        try:
+            return cache.has_key(key)
+        except Exception:
+            return False
+
+    @classmethod
+    def clear_module(cls, module: str):
+        """
+        清空整个模块的缓存
+
+        Args:
+            module: 模块名
+        """
+        prefixes = cls.KEY_PREFIXES.get(module, {}).values()
+        for prefix in prefixes:
+            cls.delete_pattern(f"{prefix}*")
+        logger.info(f"✓ 已清空模块 {module} 的缓存")
+
+    # 根据键名推断默认的过期时间（使用 settings 配置）
+    @classmethod
+    def _get_default_timeout(cls, key: str) -> int:
+        if 'ai:' in key:
+            return settings.CACHE_TIMEOUT.get('ai_analysis', 7200)
+        elif 'cd:' in key:
+            return settings.CACHE_TIMEOUT.get('core_data', 3600)
+        elif 'wf:' in key:
+            return settings.CACHE_TIMEOUT.get('workflow', 600)
+        elif 'ur:' in key:
+            return settings.CACHE_TIMEOUT.get('user_role', 1800)
+        else:
+            return settings.CACHE_TIMEOUT.get('default', 300)
+    
+    @classmethod
+    def get_module_timeout(cls, module: str) -> int:
+        """
+        获取指定模块的默认缓存超时时间
+        
+        Args:
+            module: 模块名
+            
+        Returns:
+            缓存超时时间（秒）
+        """
+        timeout_map = {
+            'core_data': settings.CACHE_TIMEOUT.get('core_data', 3600),
+            'workflow': settings.CACHE_TIMEOUT.get('workflow', 600),
+            'ai_analysis': settings.CACHE_TIMEOUT.get('ai_analysis', 7200),
+            'user_role': settings.CACHE_TIMEOUT.get('user_role', 1800),
+        }
+        return timeout_map.get(module, settings.CACHE_TIMEOUT.get('default', 300))
+
+    # 获取缓存统计信息
+    @classmethod
+    def get_stats(cls) -> dict:
+        try:
+            client = cache.client.get_client()
+            info = client.info('stats')
+            return {
+                'keyspace_hits': info.get('keyspace_hits', 0),
+                'keyspace_misses': info.get('keyspace_misses', 0),
+                'hit_rate': cls._calculate_hit_rate(info),
+            }
+        except Exception as e:
+            logger.error(f"获取缓存统计失败：{e}")
+            return {}
+
+    # 计算缓存命中率
+    @classmethod
+    def _calculate_hit_rate(cls, info: dict) -> float:
+        hits = info.get('keyspace_hits', 0)
+        misses = info.get('keyspace_misses', 0)
+        total = hits + misses
+        return round(hits / total * 100, 2) if total > 0 else 0.0
+
+def cache_result(key_pattern: str, timeout: int = None):
+    """
+    装饰器：自动缓存函数返回值
+
+    用法：
+    @cache_result(key_pattern="cd:university:{university_id}", timeout=3600)
+    def get_university_data(university_id):
+        ...
+
+    Args:
+        key_pattern: 键名模板，支持格式化参数
+        timeout: 过期时间（秒）
+    """
+
+    def decorator(func):
+        from functools import wraps
+
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            # 尝试从参数中提取键值
+            import inspect
+            sig = inspect.signature(func)
+            bound_args = sig.bind(*args, **kwargs)
+            bound_args.apply_defaults()
+
+            # 生成缓存键
+            try:
+                cache_key = key_pattern.format(**bound_args.arguments)
+            except KeyError:
+                cache_key = f"tmp:{func.__name__}:{hash(str(args) + str(kwargs))}"
+
+            # 尝试从缓存获取
+            cached_value = CacheManager.get(cache_key)
+            if cached_value is not None:
+                return cached_value
+
+            # 执行函数并缓存结果
+            result = func(*args, **kwargs)
+            CacheManager.set(cache_key, result, timeout=timeout)
+
+            return result
+
+        return wrapper
+
+    return decorator

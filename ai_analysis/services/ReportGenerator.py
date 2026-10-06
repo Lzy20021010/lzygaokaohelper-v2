@@ -1,0 +1,550 @@
+from common.utils.CacheManager import CacheManager
+from datetime import datetime
+from dashscope import MultiModalConversation
+from django.conf import settings
+from django.utils import timezone
+from typing import Dict
+from workflow.models import Plan
+from ..models import AnalysisRequest
+from .QwenAnalyzer import QwenDemandAnalyzer
+import hashlib
+import logging
+
+logger = logging.getLogger(__name__)
+
+class AIGCReportGenerator:
+    """
+    AIGC个性化报告生成器
+
+    基于千问大模型生成志愿方案解读报告
+
+    支持三种报告类型：
+    1. interpretation - 方案解读（AI/CS/SD 方案通用）
+    2. optimization - 优化建议（针对 CS 方案）
+    3. confirmation - 确认话术（针对 SD 方案）
+
+    使用示例：
+        generator = AIGCReportGenerator()
+        report_data = generator.generate_report(plan, 'interpretation')
+    """
+
+    def __init__(self):
+        self.qwen_analyzer = QwenDemandAnalyzer()
+        
+        logger.info("AIGCReportGenerator 初始化完成", extra={
+            'has_qwen_analyzer': bool(self.qwen_analyzer)
+        })
+
+    def generate_report(self, plan: Plan, report_type: str = 'IN') -> dict:
+        """
+        生成志愿方案报告
+
+        Args:
+            plan: Plan 对象（可以是 AI/CS/SD 任意类型）
+            report_type: 报告类型（两个字母简写）
+                - 'IN': 方案解读（interpretation，默认）
+                - 'OP': 优化建议（optimization，针对 CS 方案）
+                - 'CO': 确认话术（confirmation，针对 SD 方案）
+
+        Returns:
+            dict: {
+                'title': str,           # 报告标题
+                'content': str,         # 报告正文
+                'highlights': list,     # 关键亮点（3-5 条）
+                'suggestions': list,    # 建议事项（可选）
+                'plan_id': int,         # 方案 ID
+                'plan_name': str,       # 方案名称
+                'plan_type': str,       # 方案类型
+                'generated_at': str,    # 生成时间 ISO 格式
+            }
+        """
+        logger.info("开始生成志愿方案报告", extra={
+            'plan_id': plan.id,
+            'plan_name': plan.name,
+            'plan_type': plan.type,
+            'report_type': report_type,
+            'student_id': plan.student.id
+        })
+
+        # 检查缓存
+        cache_key = self._generate_cache_key(plan.id, report_type)
+        logger.debug("检查报告缓存", extra={'cache_key': cache_key})
+
+        cached_result = CacheManager.get(cache_key)
+        if cached_result:
+            logger.info("报告缓存命中", extra={'cache_key': cache_key})
+            return cached_result
+
+        # 检查是否已存在分析报告（避免重复生成）
+        existing_request = AnalysisRequest.objects.filter(
+            student=plan.student,
+            request_type='RP',
+            input_data__plan_id=plan.id,
+            input_data__report_type=report_type,
+            status='CL'
+        ).order_by('-completed_at').first()
+
+        if existing_request and existing_request.result_data:
+            logger.info("发现已有完成的分析请求", extra={
+                'request_id': existing_request.id,
+                'completed_at': existing_request.completed_at.isoformat()
+            })
+
+            # 直接返回缓存的结果
+            report_data = existing_request.result_data.copy()
+
+            # 添加到 Redis 缓存
+            timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 7200)
+            CacheManager.set(cache_key, report_data, timeout=timeout)
+            logger.debug("已有结果已写入缓存", extra={'cache_key': cache_key, 'timeout': timeout})
+
+            return report_data
+
+        # 获取必要的数据
+        plan_content = plan.content if isinstance(plan.content, dict) else {}
+        student = plan.student
+        logger.debug("获取方案内容和学生信息", extra={
+            'plan_content_keys': list(plan_content.keys()) if plan_content else [],
+            'student_id': student.id
+        })
+
+        # 获取学生档案（需求分析结果）
+        try:
+            student_profile = student.profile
+            preferences = student_profile.preferences if student_profile else {}
+            raw_demand = student_profile.raw_demand if student_profile else ''
+            logger.debug("成功获取学生档案", extra={
+                'has_preferences': bool(preferences),
+                'raw_demand_length': len(raw_demand) if raw_demand else 0
+            })
+        except Exception as e:
+            logger.warning("获取学生档案失败", exc_info=True, extra={
+                'student_id': student.id
+            })
+            preferences = {}
+            raw_demand = ''
+
+        # 构建提示词
+        prompt = self._build_prompt(
+            plan=plan,
+            plan_content=plan_content,
+            student=student,
+            preferences=preferences,
+            raw_demand=raw_demand,
+            report_type=report_type
+        )
+        logger.debug("Prompt 构建完成", extra={'prompt_length': len(prompt)})
+
+        # 调用千问 API 生成报告
+        response_text = self._call_qwen_api(prompt)
+        logger.info("Qwen API 返回成功", extra={'response_length': len(response_text)})
+
+        report_data = self._parse_response(response_text, plan, report_type)
+        logger.info("API 响应解析完成", extra={'highlights_count': len(report_data['highlights'])})
+
+        # 保存到 AnalysisRequest
+        self._save_to_analysis_request(
+            student=student,
+            plan=plan,
+            report_type=report_type,
+            plan_content_snapshot=plan_content,
+            result_data=report_data
+        )
+        logger.info("分析请求记录已创建", extra={
+            'plan_id': plan.id,
+            'report_type': report_type
+        })
+
+        # 缓存结果
+        timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 7200)
+        CacheManager.set(cache_key, report_data, timeout=timeout)
+        logger.debug("报告结果已写入缓存", extra={'cache_key': cache_key, 'timeout': timeout})
+
+        logger.info("志愿方案报告生成完成", extra={
+            'plan_id': plan.id,
+            'report_type': report_type,
+            'result_size': len(report_data['content'])
+        })
+        return report_data
+
+    # 构建给千问的提示词
+    def _build_prompt(self, plan: Plan, plan_content: dict, student,
+                     preferences: dict, raw_demand: str, report_type: str) -> str:
+        """
+        构建发送给 Qwen 模型的 Prompt
+        
+        Args:
+            plan: Plan 对象
+            plan_content: 方案内容字典
+            student: Student 对象
+            preferences: 量化偏好字典
+            raw_demand: 原始需求文本
+            report_type: 报告类型（IN/OP/CO）
+            
+        Returns:
+            构建完成的 Prompt 字符串
+        """
+        logger.debug("开始构建报告生成 Prompt", extra={
+            'plan_id': plan.id,
+            'report_type': report_type,
+            'student_id': student.id
+        })
+
+        # 根据方案类型调整语气和重点
+        plan_type_map = {
+            'AI': 'AI 智能推荐',
+            'CS': '高考咨询师专业定制',
+            'SD': '考生最终确认'
+        }
+        plan_type_label = plan_type_map.get(plan.type, '志愿方案')
+
+        # 根据报告类型调整指令（使用两个字母简写）
+        report_instructions = {
+            'IN': '''
+            请用亲切、专业的语言，解释这个方案是如何匹配考生需求的。
+            重点说明：
+            1. 每个梯度院校的作用（冲刺/稳妥/保底）
+            2. 推荐院校和专业的理由
+            3. 方案的整体优势和特点
+            4. 与考生兴趣、职业规划的契合度
+            字数控制在 800-1000 字。''',
+
+            'OP': '''
+            请以专业顾问的角度，对这个方案提出优化建议：
+            1. 指出方案中可能存在的风险点（如某院校录取概率过低）
+            2. 提供可替代的院校或专业选择
+            3. 给出调整建议（如有必要）
+            4. 提醒考生注意事项
+            字数控制在 600-800 字。''',
+
+            'CO': '''
+            请为考生生成一份确认话术，帮助其坚定选择：
+            1. 强调方案与个人目标的匹配度
+            2. 列举方案的核心优势（成功率、专业喜好、地域等）
+            3. 给予鼓励和祝福
+            4. 提醒后续步骤（如确认提交、关注录取动态等）
+            字数控制在 500-600 字。'''
+        }
+
+        instruction = report_instructions.get(report_type, report_instructions['IN'])
+
+        # 提取关键数据
+        optimal_plan = plan_content.get('optimal_plan', [])
+        gradient_distribution = plan_content.get('gradient_distribution', {})
+        success_rate = plan_content.get('success_rate', 0) * 100
+
+        # 构建完整提示词
+        prompt = f"""你是一名经验丰富的高考志愿规划师。请根据以下信息，为考生生成一份专业的志愿方案报告。
+
+        【报告类型】
+        {plan_type_label} - {self._get_report_type_name(report_type)}
+        
+        【考生基本信息】
+        - 姓名：{plan_content.get('student_name', student.name)}
+        - 考试类型：{plan_content.get('exam_type_display', student.get_exam_type_display())}
+        - 成绩：{plan_content.get('score', student.score)}分
+        - 位次：{plan_content.get('rank', student.rank) or '未提供'}名
+        - 考生类别：{plan_content.get('candidate_type_display', student.get_candidate_type_display())}
+        
+        【考生原始需求】
+        {raw_demand or '未提供详细需求描述'}
+        
+        【量化偏好分析】
+        专业偏好：{self._format_preferences(preferences.get('major_preference', []))}
+        地域偏好：{self._format_preferences(preferences.get('region_preference', []))}
+        院校类型：{preferences.get('sch_type', '无明确要求')}
+        职业目标：{preferences.get('career_goal', '无明确要求')}
+        风险偏好：{plan_content.get('risk_preference', 'balanced')}
+        
+        【志愿方案概览】
+        - 总志愿数：{len(optimal_plan)}个
+        - 整体成功率：{success_rate:.1f}%
+        - 梯度分布：
+          · 冲刺院校：{gradient_distribution.get('rush', {}).get('count', 0)}个 ({gradient_distribution.get('rush', {}).get('percentage', 0)}%)
+          · 稳妥院校：{gradient_distribution.get('stable', {}).get('count', 0)}个 ({gradient_distribution.get('stable', {}).get('percentage', 0)}%)
+          · 保底院校：{gradient_distribution.get('safe', {}).get('count', 0)}个 ({gradient_distribution.get('safe', {}).get('percentage', 0)}%)
+        
+        【前 10 个推荐志愿详情】
+        {self._format_top_volunteers(optimal_plan[:10])}
+        
+        【生成要求】
+        {instruction}
+        
+        请直接返回报告内容，不需要 JSON 格式，用自然流畅的中文表述。"""
+
+        logger.info("Prompt 构建完成", extra={
+            'prompt_length': len(prompt),
+            'plan_id': plan.id,
+            'report_type': report_type
+        })
+        return prompt
+
+    # 获取报告类型的中文名称
+    def _get_report_type_name(self, report_type: str) -> str:
+        """
+        获取报告类型的中文名称
+        
+        Args:
+            report_type: 报告类型代码（IN/OP/CO）
+            
+        Returns:
+            中文名称
+        """
+        names = {
+            'IN': '方案解读',
+            'OP': '优化建议',
+            'CO': '确认话术'
+        }
+        name = names.get(report_type, '报告')
+        logger.debug("获取报告类型名称", extra={'report_type': report_type, 'name': name})
+        return name
+
+    # 格式化偏好列表
+    def _format_preferences(self, prefs) -> str:
+        """
+        将偏好列表格式化为易读字符串
+        
+        Args:
+            prefs: 偏好数据（字典列表或其他）
+            
+        Returns:
+            格式化后的字符串
+        """
+        if not prefs:
+            logger.debug("偏好列表为空")
+            return '未明确'
+        if isinstance(prefs, list) and len(prefs) > 0:
+            items = []
+            for p in prefs[:5]:  # 最多显示 5 个
+                if isinstance(p, dict):
+                    name = p.get('name', '')
+                    items.append(name)
+                else:
+                    items.append(str(p))
+            result = '、'.join(items) + ('...' if len(prefs) > 5 else '')
+            logger.debug("偏好列表格式化完成", extra={'result': result})
+            return result
+        result = str(prefs)
+        logger.debug("非列表偏好格式化", extra={'result': result})
+        return result
+
+    # 格式化前 N 个志愿
+    def _format_top_volunteers(self, volunteers: list) -> str:
+        """
+        格式化前 N 个志愿用于 Prompt
+        
+        Args:
+            volunteers: 志愿列表
+            
+        Returns:
+            格式化后的多行字符串
+        """
+        logger.debug("开始格式化志愿列表", extra={'volunteer_count': len(volunteers)})
+        
+        lines = []
+        for i, v in enumerate(volunteers, 1):
+            university_name = v.get('university_name', '未知')
+            major_name = v.get('major_name', '未知')
+            gradient = v.get('gradient_label', '')
+            probability = v.get('probability', 0) * 100
+
+            line = f"{i}. {university_name} - {major_name}"
+            if gradient or probability > 0:
+                parts = []
+                if gradient:
+                    parts.append(gradient)
+                if probability > 0:
+                    parts.append(f"录取概率：{probability:.1f}%")
+                line += f" ({', '.join(parts)})"
+            lines.append(line)
+
+        result = '\n'.join(lines)
+        logger.debug("志愿列表格式化完成", extra={'line_count': len(lines)})
+        return result
+
+    # 调用千问 API 生成报告文本
+    def _call_qwen_api(self, prompt: str) -> str:
+        """
+        调用通义千问 API 生成报告文本
+        
+        Args:
+            prompt: 构建好的提示词
+            
+        Returns:
+            模型返回的原始文本
+        """
+        logger.info("准备调用 Qwen API 生成报告", extra={
+            'prompt_length': len(prompt),
+            'model': settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.5-plus')
+        })
+
+        model_name = settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.5-plus')
+        api_key = settings.ALIYUN_BAILIAN_CONFIG.get('API_KEY')
+
+        if not api_key:
+            logger.error("Qwen API 密钥未配置")
+            raise RuntimeError("AI 报告生成功能不可用：缺少 API 密钥")
+
+        start_time = datetime.now()
+
+        try:
+            response = MultiModalConversation.call(
+                model=model_name,
+                messages=[
+                    {
+                        'role': 'system',
+                        'content': [{'text': '你是一名经验丰富的高考志愿规划师，擅长用专业、亲切的语言为考生和家长解读志愿方案。'}]
+                    },
+                    {
+                        'role': 'user',
+                        'content': [{'text': prompt}]
+                    }
+                ],
+                api_key=api_key,
+                temperature=settings.ALIYUN_BAILIAN_CONFIG.get('TEMPERATURE', 0.3),
+                max_tokens=settings.ALIYUN_BAILIAN_CONFIG.get('MAX_TOKENS', 2000),
+                timeout=settings.ALIYUN_BAILIAN_CONFIG.get('TIMEOUT', 60),
+                stream=False
+            )
+
+            duration = (datetime.now() - start_time).total_seconds()
+            
+            if response.status_code == 200:
+                result_text = response.output.choices[0].message.content[0]['text']
+                logger.info("Qwen API 调用成功", extra={
+                    'status_code': response.status_code,
+                    'response_length': len(result_text),
+                    'duration': duration
+                })
+                return result_text
+            else:
+                error_msg = f"API 调用失败 (状态码 {response.status_code}): {response.message}"
+                logger.warning("Qwen API 返回非成功状态", extra={
+                    'status_code': response.status_code,
+                    'message': response.message,
+                    'duration': duration
+                })
+                raise Exception(error_msg)
+
+        except Exception as e:
+            duration = (datetime.now() - start_time).total_seconds()
+            logger.error("Qwen API 调用异常", exc_info=True, extra={
+                'error_type': type(e).__name__,
+                'error_message': str(e),
+                'duration': duration
+            })
+            raise RuntimeError(f"Qwen API 调用失败：{str(e)}")
+
+    def _parse_response(self, response_text: str, plan: Plan, report_type: str) -> dict:
+        """
+        解析千问 API 的响应
+        
+        Args:
+            response_text: 模型返回的原始文本
+            plan: 对应的 Plan 对象
+            report_type: 报告类型
+            
+        Returns:
+            格式化后的报告数据字典
+        """
+        logger.debug("开始解析 Qwen API 响应", extra={
+            'response_length': len(response_text),
+            'plan_id': plan.id,
+            'report_type': report_type
+        })
+
+        # 尝试提取关键亮点（简单实现）
+        highlights = []
+        sentences = response_text.split('\n')
+        for sentence in sentences[:10]:  # 从前 10 句中找
+            if any(keyword in sentence for keyword in ['优势', '特色', '亮点', '推荐', '值得']):
+                highlights.append(sentence.strip())
+                if len(highlights) >= 3:
+                    break
+
+        # 尝试提取建议（针对 optimization 类型）
+        suggestions = []
+        if report_type == 'OP':
+            for sentence in sentences:
+                if any(keyword in sentence for keyword in ['建议', '注意', '风险', '考虑']):
+                    suggestions.append(sentence.strip())
+                    if len(suggestions) >= 3:
+                        break
+
+        result = {
+            'title': f'{plan.name} - {self._get_report_type_name(report_type)}报告',
+            'content': response_text,
+            'highlights': highlights,
+            'suggestions': suggestions,
+            'plan_id': plan.id,
+            'plan_name': plan.name,
+            'plan_type': plan.type,
+            'generated_at': datetime.now().isoformat(),
+            'report_type': report_type
+        }
+
+        logger.info("API 响应解析完成", extra={
+            'result_keys': list(result.keys()),
+            'highlights_count': len(highlights),
+            'suggestions_count': len(suggestions)
+        })
+        return result
+
+    def _save_to_analysis_request(self, student, plan, report_type: str,
+                                  plan_content_snapshot: Dict, result_data: Dict):
+        """
+        保存报告结果到 AnalysisRequest 记录
+        
+        Args:
+            student: Student 对象
+            plan: Plan 对象
+            report_type: 报告类型
+            plan_content_snapshot: 方案内容快照
+            result_data: 生成的报告数据
+        """
+        logger.info("开始保存报告到分析请求记录", extra={
+            'student_id': student.id,
+            'plan_id': plan.id,
+            'report_type': report_type
+        })
+
+        try:
+            AnalysisRequest.objects.create(
+                student=student,
+                raw_text=f"为志愿方案 {plan.name} 生成{self._get_report_type_name(report_type)}报告",
+                request_type='RP',
+                input_data={
+                    'plan_id': plan.id,
+                    'plan_name': plan.name,
+                    'report_type': report_type,
+                    'plan_content_snapshot': plan_content_snapshot
+                },
+                result_data=result_data,
+                status='CL',
+                completed_at=timezone.now()
+            )
+            logger.info("分析请求记录创建成功")
+        except Exception as e:
+            logger.error("保存分析请求记录时发生异常", exc_info=True, extra={
+                'student_id': student.id,
+                'plan_id': plan.id
+            })
+            raise
+
+    def _generate_cache_key(self, plan_id: int, report_type: str) -> str:
+        """
+        生成报告缓存键
+        
+        Args:
+            plan_id: 方案 ID
+            report_type: 报告类型
+            
+        Returns:
+            缓存键字符串
+        """
+        key_string = f"plan:{plan_id}:report:{report_type}"
+        key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
+        cache_key = CacheManager.get_key('ai_analysis', 'report', f'gen:{key_hash}')
+        
+        logger.debug("生成报告缓存键", extra={'cache_key': cache_key})
+        return cache_key
