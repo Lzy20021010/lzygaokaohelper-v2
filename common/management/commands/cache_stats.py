@@ -23,7 +23,6 @@ class Command(BaseCommand):
 
         self.stdout.write(f"\n各策略调用次数:")
         self.stdout.write(f"  - Qwen API: {stats['qwen_calls']}")
-        self.stdout.write(f"  - BERT模型：{stats['bert_calls']}")
         self.stdout.write(f"  - 规则引擎：{stats['rule_calls']}")
 
         # Redis 缓存统计

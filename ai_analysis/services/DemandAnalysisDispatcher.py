@@ -4,7 +4,6 @@ from django.conf import settings
 from typing import Dict, Optional
 from workflow.models import Student, StudentProfile
 from .QwenAnalyzer import QwenDemandAnalyzer
-from .BERTAnalyzer import BERTDemandAnalyzer
 import hashlib
 import re
 import logging
@@ -17,8 +16,7 @@ class DemandAnalysisDispatcher:
     
     策略优先级：
     1. Qwen API（主要策略）- 语义理解能力强
-    2. BERT 本地模型（降级策略）- 无需网络，数据隐私好
-    3. Rule Engine（保底策略）- 纯规则匹配，快速可靠
+    2. Rule Engine（保底策略）- 纯规则匹配，快速可靠
     
     功能：
     - 智能策略选择
@@ -30,15 +28,13 @@ class DemandAnalysisDispatcher:
         self.config = settings.AI_ANALYSIS_CONFIG
         self.primary_strategy = self.config.get('primary_strategy', 'qwen')
         self.fallback_enabled = self.config.get('fallback_enabled', True)
-        self.fallback_order = self.config.get('fallback_order', ['qwen', 'bert', 'rule'])
+        self.fallback_order = self.config.get('fallback_order', ['qwen', 'rule'])
         
         # 初始化分析器（懒加载）
         self._qwen_analyzer = None
-        self._bert_analyzer = None
         
         # 策略状态标记
         self._qwen_available = True
-        self._bert_available = True
         
         # 性能监控计数器
         self._perf_stats = {
@@ -46,7 +42,6 @@ class DemandAnalysisDispatcher:
             'cache_hits': 0,
             'cache_misses': 0,
             'qwen_calls': 0,
-            'bert_calls': 0,
             'rule_calls': 0,
             'total_duration': 0.0,
         }
@@ -63,18 +58,6 @@ class DemandAnalysisDispatcher:
                 self._qwen_analyzer = None
         return self._qwen_analyzer
     
-    @property
-    def bert_analyzer(self):
-        if self._bert_analyzer is None and self._bert_available:
-            try:
-                self._bert_analyzer = BERTDemandAnalyzer()
-                logger.info("✓ BERT分析器初始化成功")
-            except Exception as e:
-                logger.warning(f"⚠ BERT分析器初始化失败：{e}")
-                self._bert_available = False
-                self._bert_analyzer = None
-        return self._bert_analyzer
-
     # 获取性能统计数据
     def get_performance_stats(self) -> Dict:
         stats = self._perf_stats.copy()
@@ -156,10 +139,6 @@ class DemandAnalysisDispatcher:
                         result = self._try_qwen_analysis(student_id, text, admission_year)
                         if result:
                             self._perf_stats['qwen_calls'] += 1
-                    elif strategy == 'bert':
-                        result = self._try_bert_analysis(student_id, text, admission_year)
-                        if result:
-                            self._perf_stats['bert_calls'] += 1
                     elif strategy == 'rule':
                         result = self._analyze_with_rule(text, student_id, admission_year)
                         if result:
@@ -251,13 +230,6 @@ class DemandAnalysisDispatcher:
             raise Exception("未配置阿里云 API Key")
         
         return self.qwen_analyzer.analyze_and_save(student_id, text, admission_year)
-    
-    def _try_bert_analysis(self, student_id: int, text: str, admission_year: int) -> Optional[Dict]:
-        # 尝试使用 BERT 模型分析
-        if not self.bert_analyzer:
-            raise Exception("BERT分析器不可用")
-        
-        return self.bert_analyzer.analyze_and_save(student_id, text, admission_year)
     
     def _analyze_with_rule(self, text: str, student_id: int, admission_year: int) -> Dict:
         """

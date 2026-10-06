@@ -88,16 +88,6 @@ LOGGING = {
         # -----------------------------
         # AI 核心模型服务（高频、关键路径）
         # -----------------------------
-        'BERTAnalyzer': {
-            'handlers': ['ai_model_file'],
-            'level': 'INFO',
-            'propagate': False,
-        },
-        'LightGBMPredictor': {
-            'handlers': ['ai_model_file'],
-            'level': 'INFO',
-            'propagate': False,
-        },
         'QwenAnalyzer': {
             'handlers': ['ai_model_file'],
             'level': 'INFO',
@@ -202,28 +192,13 @@ ALIYUN_BAILIAN_CONFIG = {
 # AI 分析配置
 AI_ANALYSIS_CONFIG = {
     'enabled': True,  # 是否启用 AI 分析
-    'primary_strategy': 'qwen',  # 主要策略：'qwen' | 'bert' | 'hybrid'
+    'primary_strategy': 'qwen',  # 主要策略：'qwen'（v2 唯一主策略）
     'fallback_enabled': True,  # 是否启用降级策略
-    'fallback_order': ['qwen', 'bert', 'rule'],  # 降级顺序
+    'fallback_order': ['qwen', 'rule'],  # 降级顺序（v2：Qwen 主链路，规则引擎保底）
 
-    # BERT 模型配置
-    'bert': {
-        'model_name': 'bert-base-chinese',
-        'cache_dir': str(BASE_DIR / 'ai_models' / 'bert_cache'),  # 模型缓存目录
-        'custom_model_path': None,  # 微调后的模型路径（如果有），例如：str(BASE_DIR / 'ai_models' / 'bert_finetuned')
-        'use_gpu': False,  # 是否使用 GPU
-        'gpu_id': 0,  # GPU 设备 ID
-        'batch_size': 16,
-        'max_seq_length': 512,
-        'device': 'cpu',  # 'cpu' 或 'cuda'
-    },
     
-    # 录取概率预测配置（LightGBM）
+    # 录取概率预测配置（v2：位次区间规则）
     'prediction': {
-        'model_dir': str(BASE_DIR / 'ai_models' / 'lightgbm'),  # LightGBM 模型文件目录
-        'default_model_gk': 'gk_final_20260316.pkl',  # 普通高考默认模型
-        'default_model_ve': 've_final_20260316.pkl',  # 高职分类默认模型
-        'feature_version': 'v1',  # 特征工程版本
         'min_confidence': 0.6,  # 最小置信度阈值
         'cache_predictions': True,  # 是否缓存预测结果
         'gradient_thresholds': {  # 冲稳保梯度阈值
@@ -242,8 +217,6 @@ AI_ANALYSIS_CONFIG = {
     
     # 性能优化
     'optimization': {
-        'use_onnx': False,  # 是否使用 ONNX 加速
-        'preload_model': True,  # 启动时预加载模型（BERT）
         'connection_pool_size': 50,  # Redis 连接池大小
     },
     

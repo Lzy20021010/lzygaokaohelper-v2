@@ -8,7 +8,6 @@ class AccuracyComparisonTest(DemandAnalysisTestCase):
         self.base_dir = 'E:/软件工程（专科起点）（全日制本科）/2F 学校课程学习/2025-2026-2/毕业设计（论文）/选题实现/付费咨询业务测试用例'
         self.results = {
             'QW': {'correct': 0, 'total': 0},
-            'BT': {'correct': 0, 'total': 0},
             'RULE': {'correct': 0, 'total': 0}
         }
 
@@ -42,16 +41,12 @@ class AccuracyComparisonTest(DemandAnalysisTestCase):
                 # 为每个案例生成期望结果（简化版）
                 expected = self._generate_simple_expected(text)
 
-                for strategy in ['QW', 'BT', 'RULE']:
+                for strategy in ['QW', 'RULE']:
                     accuracy_stats[difficulty][strategy]['total'] += 1
 
                     try:
                         if strategy == 'QW':
                             result = self.dispatcher._try_qwen_analysis(
-                                self.test_student.id, text, 2025
-                            )
-                        elif strategy == 'BT':
-                            result = self.dispatcher._try_bert_analysis(
                                 self.test_student.id, text, 2025
                             )
                         else:
@@ -70,7 +65,7 @@ class AccuracyComparisonTest(DemandAnalysisTestCase):
         print("\n=== 按难度等级统计的准确率 ===")
         for difficulty in ['easy', 'medium', 'hard']:
             print(f"\n{difficulty.upper()}难度:")
-            for strategy in ['QW', 'BT', 'RULE']:
+            for strategy in ['QW', 'RULE']:
                 stats = accuracy_stats[difficulty][strategy]
                 if stats['total'] > 0:
                     rate = stats['correct'] / stats['total'] * 100

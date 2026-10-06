@@ -21,7 +21,6 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
     
     策略：
     - 优先使用 Qwen API（语义理解能力强）
-    - 降级到 BERT 本地模型（无需网络）
     - 保底使用规则引擎（纯关键词匹配）
     """
     permission_classes = [AIAnalysisAccessPermission, IsConsultantOrAdmin]

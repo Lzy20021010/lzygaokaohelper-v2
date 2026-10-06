@@ -21,44 +21,32 @@ class MixedDispatcherTest(DemandAnalysisTestCase):
             self.assertEqual(result['test'], 'qwen_result')
             mock_qwen.assert_called_once()
 
-    # 测试降级到 BERT
-    def test_fallback_to_bert(self):
-        # Qwen 失败，降级到 BERT
-        with patch.object(self.dispatcher, '_try_qwen_analysis') as mock_qwen, \
-             patch.object(self.dispatcher, '_try_bert_analysis') as mock_bert:
+    # v2（M1-2）：降级链路收敛为 Qwen -> Rule，BERT 已摘除
+    def test_fallback_order_config(self):
+        self.assertEqual(self.dispatcher.fallback_order, ['qwen', 'rule'])
 
+    def test_bert_entries_removed(self):
+        self.assertFalse(hasattr(self.dispatcher, '_try_bert_analysis'))
+        self.assertFalse(hasattr(self.dispatcher, 'bert_analyzer'))
+        self.assertNotIn('bert_calls', self.dispatcher.get_performance_stats())
+
+    # 测试 Qwen 失败时直接降级到规则引擎（原"降级到 BERT"用例改写）
+    def test_fallback_to_rule_when_qwen_fails(self):
+        with patch.object(self.dispatcher, '_try_qwen_analysis') as mock_qwen:
             mock_qwen.side_effect = Exception("API Error")
-            mock_bert.return_value = {'test': 'bert_result'}
 
             result = self.dispatcher.analyze(
                 student_id=self.test_student.id,
-                text="想报计算机专业"
-            )
-
-            self.assertEqual(result['test'], 'bert_result')
-            mock_qwen.assert_called_once()
-            mock_bert.assert_called_once()
-
-    # 测试降级到规则引擎
-    def test_fallback_to_rule(self):
-        # Qwen 和 BERT 都失败，降级到 Rule
-        with patch.object(self.dispatcher, '_try_qwen_analysis') as mock_qwen, \
-             patch.object(self.dispatcher, '_try_bert_analysis') as mock_bert:
-
-            mock_qwen.side_effect = Exception("API Error")
-            mock_bert.side_effect = Exception("Model Error")
-
-            result = self.dispatcher.analyze(
-                student_id=self.test_student.id,
-                text="想报计算机专业"
+                text="想报计算机专业-降级验证用例"
             )
 
             self.assertIsInstance(result, dict)
             self.assertEqual(result['metadata']['src'], 'RULE')
+            mock_qwen.assert_called_once()
 
     # 测试缓存命中
     def test_cache_hit(self):
-        text = "测试缓存命中文本"
+        text = "测试缓存命中文本-M1-2"
 
         # 第一次分析
         result1 = self.dispatcher.analyze(
@@ -79,7 +67,7 @@ class MixedDispatcherTest(DemandAnalysisTestCase):
 
     # 测试不同年份缓存隔离
     def test_cache_miss_different_year(self):
-        text = "测试不同年份"
+        text = "测试不同年份-M1-2"
 
         result1 = self.dispatcher.analyze(
             student_id=self.test_student.id,

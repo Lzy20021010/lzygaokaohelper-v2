@@ -38,24 +38,6 @@ class PerformanceTest(DemandAnalysisTestCase):
         # P50 < 1.5s, P95 < 3.0s
         self.assertLess(duration, 3.0, "Qwen API 响应时间超过 3 秒")
 
-    # 测试 BERT 推理时间
-    def test_bert_inference_time(self):
-        try:
-            start = time.time()
-            self.dispatcher._try_bert_analysis(
-                self.test_student.id,
-                self.test_text,
-                2025
-            )
-            duration = time.time() - start
-
-            print(f"\nBERT 推理时间：{duration:.2f}s")
-
-            # CPU: <2.0s, GPU: <1.0s
-            self.assertLess(duration, 2.0, "BERT 推理时间超过 2 秒")
-
-        except Exception as e:
-            self.skipTest(f"BERT模型不可用：{e}")
 
     # 测试规则引擎响应时间
     def test_rule_engine_time(self):
