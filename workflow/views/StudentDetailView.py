@@ -122,7 +122,7 @@ class StudentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
             'role': getattr(request.user, 'role', None),
             'client_ip': self._get_client_ip(request),
             'student_id': kwargs.get('pk'),
-            'partial_update': kwargs.pop('partial', False),
+            'partial_update': kwargs.get('partial', False),  # R15: 日志只读，不消费 kwargs
             'updated_fields': list(request.data.keys()) if request.data else []
         })
         
