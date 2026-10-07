@@ -269,7 +269,8 @@ INSTALLED_APPS = [
     "core_data",
     "user_role",
     "workflow",
-    "ai_analysis"
+    "ai_analysis",
+    "rag",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
