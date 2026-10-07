@@ -55,7 +55,7 @@ class PaymentListView(BaseWorkflowView, generics.ListCreateAPIView):
         })
 
         # 使用缓存方法获取数据
-        payments = Payment.get_list_by_order_cached(order_id)
+        payments = Payment.get_list_by_order_cached(order_id, user=request.user)  # R12: 补传 user，避免恒空分支
         
         logger.info("成功获取支付记录列表", extra={
             'order_id': order_id,
