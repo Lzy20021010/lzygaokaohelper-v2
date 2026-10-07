@@ -114,8 +114,9 @@ class OrderDetailView(BaseWorkflowView, generics.RetrieveUpdateAPIView):
             
             self.perform_update(serializer)
             
-            # 如果是支付相关更新，触发支付状态更新
-            if 'paid_amount' in request.data or 'total_amount' in request.data:
+            # 如果是金额相关更新，触发支付状态重算
+            # WF-CONTRACT-20261007-src(W-1): paid_amount 已在序列化器层 400 拦截，此处仅保留 total_amount 入口
+            if 'total_amount' in request.data:
                 instance.refresh_from_db()  # 重新加载实例以获取最新数据
                 instance.update_payment_status()
                 

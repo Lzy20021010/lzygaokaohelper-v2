@@ -1,8 +1,9 @@
 from datetime import date
+from decimal import Decimal
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 from rest_framework import status
-from ..models import Student, ServiceOrder
+from ..models import Student, ServiceOrder, Payment
 
 User = get_user_model()
 
@@ -36,8 +37,7 @@ class OrderDetailViewTest(APITestCase):
             student=self.student1,
             service_type='VP',
             total_amount=1200.00,
-            paid_amount=600.00,
-            notes='高考志愿填报咨询服务'
+            notes='高考志愿填报咨询服务'  # W-1: paid_amount 为只读派生字段，夹具不再直写
         )
 
     # 测试咨询师可以查看自己负责学生的订单详情
@@ -78,19 +78,19 @@ class OrderDetailViewTest(APITestCase):
         self.assertEqual(response.data['message'], '订单更新成功')
         self.assertEqual(response.data['data']['total_amount'], '1500.00')
 
-    # 测试订单支付状态自动更新
+    # 测试订单支付状态自动更新（W-1：由支付记录驱动，payments 汇总为唯一真相来源）
     def test_order_payment_status_update(self):
         self.client.force_authenticate(user=self.consultant)
-        data = {
-            'paid_amount': 1200.00  # 付清全款
-        }
+        # 创建支付记录 -> Payment.save() 钩子自动调用 order.update_payment_status()
+        Payment.objects.create(order=self.order, amount=1200.00, payment_method='WC')
 
-        response = self.client.patch(f'/workflow/api/orders/{self.order.id}/', data, format='json')
+        response = self.client.get(f'/workflow/api/orders/{self.order.id}/')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        # 验证支付状态是否更新为已付清
+        # 验证派生结果：已付=1200 -> 已付清
         self.assertEqual(response.data['data']['payment_status'], 'PD')
         self.assertEqual(response.data['data']['payment_status_display'], '已付清')
+        self.assertEqual(response.data['data']['paid_amount'], '1200.00')
 
     # 测试订单数据验证
     def test_order_update_validation(self):
@@ -102,3 +102,19 @@ class OrderDetailViewTest(APITestCase):
         response = self.client.patch(f'/workflow/api/orders/{self.order.id}/', data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    # 测试 paid_amount 为只读派生字段：请求携带返回 400（WF-CONTRACT-20261007-src）
+    def test_paid_amount_is_read_only(self):
+        self.client.force_authenticate(user=self.consultant)
+        data = {
+            'paid_amount': 1200.00
+        }
+
+        response = self.client.patch(f'/workflow/api/orders/{self.order.id}/', data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('paid_amount', response.data['errors'])
+
+        # 显式拒绝后，派生字段未被改写（订单初始无支付记录，应为 0.00）
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.paid_amount, Decimal('0.00'))

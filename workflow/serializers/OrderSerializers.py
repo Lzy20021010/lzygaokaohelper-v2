@@ -66,18 +66,22 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
         fields = '__all__'
         read_only_fields = ['id', 'payment_status', 'created_at', 'updated_at',
                            'payment_status_display', 'service_type_display', 
-                           'payments', 'student_name', 'consultant_name', 'student_id']
+                           'payments', 'student_name', 'consultant_name', 'student_id',
+                           'paid_amount']  # WF-CONTRACT-20261007-src(W-1): 只读派生字段，唯一真相来源=payments 汇总
     
     def validate_total_amount(self, value):
         if value <= 0:
             raise serializers.ValidationError("订单总额必须大于0")
         return value
     
-    def validate_paid_amount(self, value):
-        if value < 0:
-            raise serializers.ValidationError("已付金额不能为负数")
-        return value
-    
+    def validate(self, attrs):
+        # WF-CONTRACT-20261007-src(W-1): 契约显式条款——宁可报错，不静默丢弃
+        if 'paid_amount' in self.initial_data:
+            raise serializers.ValidationError({
+                'paid_amount': '已付金额为只读派生字段（由支付记录汇总），请通过“新增支付记录”接口变更。'
+            })
+        return attrs
+
     def create(self, validated_data):
         # 创建订单时自动设置支付状态
         order = ServiceOrder.objects.create(**validated_data)
@@ -89,11 +93,8 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        
-        # 如果涉及支付金额的更新，重新计算支付状态
-        if 'paid_amount' in validated_data:
-            instance.update_payment_status()
-            
+        # WF-CONTRACT-20261007-src(W-1): paid_amount 已收为只读派生，状态重算入口收敛到
+        # Payment 模型钩子与 OrderDetailView 的 total_amount 分支，此处不再接受 validated_data 驱动
         return instance
 
 class OrderStatisticsSerializer(serializers.Serializer):
