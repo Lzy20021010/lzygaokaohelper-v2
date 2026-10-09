@@ -114,7 +114,9 @@ Desktop.ini
 $RECYCLE.BIN/
 
 # ---------- 临时与备份 ----------
+# 依赖/配置备份文件（*.bak 覆盖 x.bak；*.bak.* 覆盖 x.bak.YYYYMMDD 形式，L4 2026-10-09）
 *.bak
+*.bak.*
 *.backup
 *.tmp
 *.temp
