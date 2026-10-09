@@ -1,0 +1,44 @@
+﻿from django.db import models
+
+
+class ScoreRankTable(models.Model):
+    """
+    一分一段表（位次<->分数换算）。数据来源＝WPS 知识库（G-5），由 import_score_rank 导入。
+
+    业务约束（M3-8）：
+    - BC-1：福建高职分类考试（VE）官方不提供一分一段表，本表本次仅含 GK（物理/历史组）。
+    - CF-1：VE 民间位次数据系统内全禁，不得导入本表。
+    - R16：无外键、无隐式默认外键。
+    """
+    PROVINCE_DEFAULT = '福建'
+    SOURCE_CHOICES = [
+        ('wps_kb', 'WPS知识库'),
+        ('official', '官方公布'),
+    ]
+
+    province = models.CharField(max_length=20, default='福建', verbose_name="省份")
+    exam_type = models.CharField(max_length=10, verbose_name="考试类型")            # GK（本次只导 GK）
+    candidate_type = models.CharField(max_length=20, verbose_name="考生类别")      # 与 AdmissionMajorCode.candidate_type 同口径
+    admission_year = models.PositiveIntegerField(verbose_name="年份")
+    score = models.IntegerField(verbose_name="分数")
+    count = models.IntegerField(null=True, blank=True, verbose_name="本分数段人数")
+    cumulative = models.IntegerField(verbose_name="累计人数（该分数位次上限）")
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default='wps_kb', verbose_name="数据来源")
+    remark = models.CharField(max_length=200, blank=True, default='', verbose_name="备注")
+
+    class Meta:
+        verbose_name = "一分一段表"
+        verbose_name_plural = "一分一段表"
+        constraints = [
+            models.UniqueConstraint(
+                fields=['province', 'exam_type', 'candidate_type', 'admission_year', 'score'],
+                name='unique_score_rank_row',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['exam_type', 'candidate_type', 'admission_year'], name='idx_srt_group'),
+            models.Index(fields=['exam_type', 'candidate_type', 'admission_year', 'score'], name='idx_srt_group_score'),
+        ]
+
+    def __str__(self):
+        return f"{self.province}-{self.exam_type}-{self.candidate_type}-{self.admission_year}-{self.score}分"

@@ -19,7 +19,7 @@
 前置条件：
     - Redis 服务正常运行（默认 localhost:6379）
     - 数据库中存在测试用户：testia（管理员）
-    - 招生专业已录入历年录取数据（位次区间规则）
+    - 一分一段表已导入（测试用合成种子，M3-8）
     - settings.py 中启用了缓存配置：
       AI_ANALYSIS_CONFIG['prediction']['cache_predictions'] = True
 """
@@ -35,6 +35,8 @@ class PredictionCacheAPITestCase(APITestCase):
     # 设置测试数据（所有测试共享）
     @classmethod
     def setUpTestData(cls):
+        from .score_rank_seed import seed_score_rank_table
+        seed_score_rank_table()
         # 使用现有测试用户
         cls.test_user = User.objects.get(username='testia')
 

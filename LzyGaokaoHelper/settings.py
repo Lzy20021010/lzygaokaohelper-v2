@@ -201,11 +201,37 @@ AI_ANALYSIS_CONFIG = {
     'prediction': {
         'min_confidence': 0.6,  # 最小置信度阈值
         'cache_predictions': True,  # 是否缓存预测结果
-        'gradient_thresholds': {  # 冲稳保梯度阈值
+        'gradient_thresholds': {  # 冲稳保梯度阈值（⚠️ M3-8 起已被 ['gradient'] 分差口径取代，仅保留兼容）
             'rush': {'min': 0.0, 'max': 0.4},      # 冲刺：概率 < 0.4
             'stable': {'min': 0.4, 'max': 0.7},    # 稳妥：0.4 <= 概率 < 0.7
             'safe': {'min': 0.7, 'max': 1.0},      # 保底：概率 >= 0.7
         },
+    },
+    
+    # 冲稳保定档内核配置（M3-8 / BC-2 / BC-3）：
+    # 注意：区间仅为「默认值 + 合法域」，生效值优先级 = 入参 > 已保存配置(本期缺省) > 此处默认；
+    # 前端界面注入通道见 GradientCalculator.resolve_params / predict(gradient_params=...)，不得写死。
+    'gradient': {
+        'method': 'score_gap',            # GK 定档方法（等效分分差）
+        'lookback_years': 3,              # 【默认值】回看年数（可被入参覆盖，合法域见 param_limits）
+        'gap_aggregate': 'mean',          # 【默认值】'mean' | 'latest' | 'weighted'
+        'active_profile': 'default',      # 【默认值】未指定 profile 时使用
+        'profiles': {                     # 【默认值集】前端可下发覆盖，无需改代码
+            # Δ = 考生等效分 − 院校录取最低分（正=考生更高、更稳）
+            # ⚠️ PM 建议默认值，待业务校准（TD-G1）；业务调整在前端界面内进行（BC-3）
+            'default': {
+                'rush':   {'max': -5},                  # Δ < -5  -> 冲刺
+                'stable': {'min': -5, 'max': 5},        # -5 <= Δ < 5 -> 稳妥
+                'safe':   {'min': 5},                   # Δ >= 5  -> 保底
+            },
+        },
+        'param_limits': {                 # 【合法域】仅用于校验，不是取值
+            'gap_abs_max': 200,
+            'lookback_years': {'min': 1, 'max': 6},
+            'gap_aggregate': ['mean', 'latest', 'weighted'],
+        },
+        'band_soft_bounds': {'rush': -20, 'safe': 30},  # 超界仅标注 band_over，不改变归档
+        'similar_reference': {'enabled': True, 'same_region_field': 'university.region'},  # D-2 无历史兜底
     },
     
     # 缓存配置

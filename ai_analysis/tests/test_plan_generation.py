@@ -21,7 +21,7 @@
 
 前置条件：
     - 数据库中存在测试用户：testcs (咨询师), testas (分析师), testia (管理员)
-    - 招生专业已录入历年录取数据（admission_rank 供位次区间规则使用）
+    - 一分一段表已导入（测试用合成种子，M3-8）
     - ai_analysis 模块已启用且路由配置正确
 """
 from datetime import date
@@ -37,6 +37,8 @@ class PlanGenerationAPITestCase(APITestCase):
     # 设置测试数据（所有测试共享，只执行一次）
     @classmethod
     def setUpTestData(cls):
+        from .score_rank_seed import seed_score_rank_table
+        seed_score_rank_table()
         # 使用现有测试用户
         cls.consultant = User.objects.get(username='testcs')
         cls.analyst = User.objects.get(username='testas')

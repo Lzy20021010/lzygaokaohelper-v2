@@ -245,7 +245,7 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
 
             # 按概率降序排序
             valid_predictions = [p for p in predictions if 'probability' in p]
-            valid_predictions.sort(key=lambda x: x['probability'], reverse=True)
+            valid_predictions.sort(key=lambda x: x['probability'] or 0.0, reverse=True)  # M3-8: 未定档 probability=None 防御（兼容字段，排序仍按降序）
             logger.debug("完成预测结果排序", extra={
                 'valid_count': len(valid_predictions),
                 'invalid_count': len(predictions) - len(valid_predictions)
