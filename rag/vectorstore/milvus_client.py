@@ -45,6 +45,7 @@ class MilvusVectorStore:
         self.metric = cfg['METRIC']
         self.index_pref = cfg.get('INDEX_TYPE', 'HNSW')
         self.pk_field = cfg.get('ID_FIELD', 'admission_data_id')
+        self._loaded = False  # 进程内 load 状态缓存（D1 修复：load 惰性且幂等）
         try:
             self._client = MilvusClient(uri=self.uri)
         except Exception as e:
@@ -53,10 +54,37 @@ class MilvusVectorStore:
 
     # ---------- schema / 生命周期 ----------
 
+    def _ensure_loaded(self):
+        """D1 修复：对外读方法入口保证集合就绪（幂等；新进程冷启动自动 load）。"""
+        if not self._client.has_collection(self.collection):
+            raise VectorStoreError(
+                f'集合 {self.collection} 不存在，请先运行 build_vector_index 建库')
+        if self._loaded:
+            return
+        try:
+            state = self._client.get_load_state(self.collection)
+        except Exception as e:
+            logger.warning('get_load_state 查询失败，按未加载处理: %s', e)
+            state = None
+        st = state.get('state') if isinstance(state, dict) else state
+        if 'Loaded' in str(st) and 'NotLoad' not in str(st):
+            self._loaded = True
+            return
+        try:
+            self._client.load_collection(self.collection)
+        except Exception as e:
+            raise VectorStoreError(f'load_collection 失败: {e}') from e
+        self._loaded = True
+
     def ensure_collection(self):
         DT = self._DataType
         if self._client.has_collection(self.collection):
-            self._client.load_collection(self.collection)
+            self._ensure_loaded()
+            try:  # M2-5-OC-1：既有集合上回填实际索引名（仅展示用途；失败不影响功能）
+                desc = self._client.describe_index(self.collection, 'vector')
+                self.index_used = desc.get('index_type') or self.index_used
+            except Exception as e:
+                logger.warning('describe_index 获取索引类型失败（不影响功能）: %s', e)
             return False
         schema = self._client.create_schema(auto_id=False, enable_dynamic_field=False)
         schema.add_field(self.pk_field, DataType := DT.INT64, is_primary=True)
@@ -88,6 +116,7 @@ class MilvusVectorStore:
                                            schema=schema, index_params=ip)
             self.index_used = 'FLAT'
         self._client.load_collection(self.collection)
+        self._loaded = True
         return True
 
     def drop_collection(self):
@@ -132,6 +161,7 @@ class MilvusVectorStore:
             return int(r[0]['count(*)'])
 
     def query_by_id(self, admission_data_id):
+        self._ensure_loaded()  # D1 守卫
         r = self._client.get(self.collection, ids=[int(admission_data_id)])
         if not r:
             return None
@@ -140,6 +170,7 @@ class MilvusVectorStore:
 
     def search(self, vector, top_k=10, filter_expr=None, output_fields=None):
         """向量检索（COSINE distance 即相似度，越大越相似）。供 M2-8/M2-10 复用。"""
+        self._ensure_loaded()  # D1 守卫
         params = {'collection_name': self.collection, 'data': [list(vector)], 'limit': int(top_k)}
         if filter_expr:
             params['filter'] = filter_expr
