@@ -259,6 +259,17 @@ AI_ANALYSIS_CONFIG = {
     },
 }
 
+# 向量库配置（M2-5：Milvus Lite 嵌入式起步，迁移 Standalone 仅改 MILVUS_URI）
+VECTOR_DB_CONFIG = {
+    'PROVIDER': 'milvus',
+    # Lite：本地 .db 文件（默认）；Standalone：'http://127.0.0.1:19530'（可 env 覆盖）
+    'URI': os.getenv('MILVUS_URI', str(BASE_DIR / 'rag_index' / 'milvus_admission.db')),
+    'COLLECTION': 'admission_corpus',
+    'DIM': 1024,
+    'METRIC': 'COSINE',
+    'INDEX_TYPE': 'HNSW',  # Lite 支持 FLAT/HNSW；HNSW 失败会自动回退 FLAT（见回执）
+    'ID_FIELD': 'admission_data_id',
+}
 #其他配置
 
 #以下为Django项目配置，如无需要请勿修改
