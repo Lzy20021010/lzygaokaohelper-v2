@@ -16,7 +16,7 @@ click-repl==0.3.0
 colorama==0.4.6
 coverage==7.13.4
 cryptography==46.0.5
-dashscope==1.25.13
+dashscope==1.27.6
 DateTime==6.0
 diff-match-patch==20241021
 Django==6.0.1

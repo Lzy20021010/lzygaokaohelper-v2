@@ -1,6 +1,8 @@
 from common.utils.CacheManager import CacheManager
 from datetime import datetime
 from dashscope import MultiModalConversation
+from .dashscope_setup import setup_dashscope
+setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from django.conf import settings
 from django.utils import timezone
 from typing import Dict
@@ -375,10 +377,10 @@ class AIGCReportGenerator:
         """
         logger.info("准备调用 Qwen API 生成报告", extra={
             'prompt_length': len(prompt),
-            'model': settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.5-plus')
+            'model': settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.8-flash')
         })
 
-        model_name = settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.5-plus')
+        model_name = settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.8-flash')
         api_key = settings.ALIYUN_BAILIAN_CONFIG.get('API_KEY')
 
         if not api_key:

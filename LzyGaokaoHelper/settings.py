@@ -177,12 +177,16 @@ SESSION_COOKIE_AGE = 86400 * 7  # 7 天
 # 阿里云百炼配置
 ALIYUN_BAILIAN_CONFIG = {
     'API_KEY': os.getenv('ALIYUN_API_KEY', ''),  # 建议从环境变量读取：os.getenv('ALIYUN_API_KEY')
-    'DEFAULT_MODEL': 'qwen3.5-plus',  # 默认使用千问 Plus 模型
+    # M2-4 百炼专属域名（原生 SDK 路径 /api/v1，勿用 compatible-mode）
+    'BASE_URL': os.getenv('ALIYUN_BASE_URL',
+                          'https://llm-c5x6ej54zfga9hrs.cn-beijing.maas.aliyuncs.com/api/v1'),
+    'DEFAULT_MODEL': 'qwen3.8-flash',  # Lzy 定稿（2026-10-10）：默认=最新轻量档（qwen3.5-plus 旧代弃用）
     'MODELS': {
-        'flash': 'qwen3.5-flash',  # 速度快，成本低
-        'plus': 'qwen3.5-plus',  # 理解能力强
-        'max': 'qwen3-max',  # 最强模型
+        'flash': 'qwen3.8-flash',  # 最新轻量（0.8/2.7 元），效果接近旗舰、1M 上下文
+        # 已删除 'plus' 键：qwen3.8 系列仅 max/flash 两档（Lzy 裁定 2026-10-10；全库无引用，零风险）
+        'max': 'qwen3.8-max',  # 最新旗舰（原 qwen3-max 已于 2026-10-10 官方下线）
     },
+    'EMBEDDING_MODEL': 'qwen3.7-text-embedding',  # Lzy 定稿：最新向量模型（dim=1024，原生 SDK）
     'TIMEOUT': 30,  # API 调用超时时间（秒）
     'MAX_RETRIES': 3,  # 最大重试次数
     'TEMPERATURE': 0.1,  # 生成随机性（0-1，越低越稳定）

@@ -1,5 +1,7 @@
 from common.utils.CacheManager import CacheManager
 from dashscope import MultiModalConversation
+from .dashscope_setup import setup_dashscope
+setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from datetime import datetime
 from django.conf import settings
 from typing import Dict, Optional
@@ -16,7 +18,7 @@ logger = logging.getLogger(__name__)
 class QwenDemandAnalyzer:
     def __init__(self):
         self.api_key = settings.ALIYUN_BAILIAN_CONFIG.get('API_KEY')
-        self.model = settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.5-plus')
+        self.model = settings.ALIYUN_BAILIAN_CONFIG.get('DEFAULT_MODEL', 'qwen3.8-flash')
         self.timeout = settings.ALIYUN_BAILIAN_CONFIG.get('TIMEOUT', 10)
         self.max_retries = settings.ALIYUN_BAILIAN_CONFIG.get('MAX_RETRIES', 2)
 
