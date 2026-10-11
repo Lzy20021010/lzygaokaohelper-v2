@@ -21,6 +21,7 @@ RAG metadata 契约（代码化唯一真相来源）
 【缺失判定纪律】字符串缺失现状有两种表示（空串 "" 与 null），以本模块 is_missing() 统一收口
 （技术债 TD-1：不重跑语料）。任何消费方禁止用 `if v:` 或 `== ""` 单条件判断缺失。
 """
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -83,6 +84,24 @@ RANK_EXPECTED_NON_EMPTY_EXAM_TYPES = ("GK",)   # VE 不期望有位次（BC-1 �
 CITATION_FIELDS = ("admission_data_id", "university_name", "major_name",
                    "admission_year", "exam_type", "candidate_type_display")
 
+
+# 数值口径真相源＝本模块；build_rag_corpus 与 M2-9 溯源共用（勿另立）。
+RE_NONNUM = re.compile(r'[^\d.]')
+
+def to_num(raw, integer=False):
+    # 字符串 -> 数值（失败 None，绝不编造）；原件另存，数值仅供取数
+    if raw is None:
+        return None
+    s = RE_NONNUM.sub('', str(raw))
+    if not s or s == '.':
+        return None
+    try:
+        f = float(s)
+    except ValueError:
+        return None
+    if integer and f.is_integer():
+        return int(f)
+    return round(f, 2)
 
 def is_missing(v: Any) -> bool:
     """契约规定的缺失判定：None 或 空白字符串 均视为缺失。所有消费方统一使用本函数。"""

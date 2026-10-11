@@ -296,6 +296,14 @@ RAG_HYBRID_CONFIG = {
     'STRUCTURED_MODE': 'filter',  # 'filter'(硬约束，经 sql.ids 全集交集) | 'boost'(第三秩列表) | 'none'
     'WEIGHTS': {'dense': 0.6, 'sparse': 0.4},  # 仅 'weighted' 用；结构化不参与打分
 }
+# M2-9：引用溯源输出
+RAG_CITATION_CONFIG = {
+    'MAX_RESULTS': 100,          # 溯源输出结果上限（有界，超出截断 + warning）
+    'DEGRADED_MESSAGE': '未检索到与该查询匹配的招生数据，请调整检索条件或转由咨询师人工核实（系统不编造来源）。',
+    'INCLUDE_RAW': False,        # 默认只给最小引用集；True 时附 raw 原文（DB 回查）
+    'INCLUDE_NUMERIC': False,    # True 时附 *_num（口径 = rag.contracts.metadata.to_num）
+    'CITATION_TEMPLATE': '{university_name} · {major_name} · {admission_year}年 · {candidate_type_display}（{exam_type_display}）',
+}
 #其他配置
 
 #以下为Django项目配置，如无需要请勿修改

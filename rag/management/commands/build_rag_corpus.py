@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from core_data.models import AdmissionData, University
+from rag.contracts.metadata import to_num  # 数值口径单一真相源（M2-9 §6.1 纯上移，勿另立）
 
 NATURE_MAP = dict(University.SCHOOL_NATURE_CHOICES)
 LEVEL_MAP = dict(University.EDUCATION_LEVEL_CHOICES)
@@ -17,8 +18,6 @@ RE_WS = re.compile(r'\s+')
 RE_PHONE = re.compile(r'1[3-9]\d{9}')
 RE_IDCARD = re.compile(r'\d{15,18}[0-9Xx]')
 RE_URL = re.compile(r'https?://\S+')
-RE_NONNUM = re.compile(r'[^\d.]')
-
 
 def clean_remarks(raw, limit=100):
     # remarks 清洗（M2-1 §四定稿）：URL/手机号/证件号脱敏，空白折叠，超长截断
@@ -31,22 +30,6 @@ def clean_remarks(raw, limit=100):
     if len(t) > limit:
         t = t[:limit] + '…'
     return t
-
-
-def to_num(raw, integer=False):
-    # 字符串 -> 数值（失败 None，绝不编造）；原件另存，数值仅供 calc_gradient 取数
-    if raw is None:
-        return None
-    s = RE_NONNUM.sub('', str(raw))
-    if not s or s == '.':
-        return None
-    try:
-        f = float(s)
-    except ValueError:
-        return None
-    if integer and f.is_integer():
-        return int(f)
-    return round(f, 2)
 
 
 class Command(BaseCommand):
