@@ -285,6 +285,17 @@ RAG_SQL_CONFIG = {
     'MAX_LIMIT': 1000,        # 硬上限（防无界全表返回）
     'CACHE_TTL_KEY': 'rag',   # 复用 CacheManager 的模块键（rag 未显式配置 -> 落 CACHE_TIMEOUT['default']=300s）
 }
+# M2-8：三路召回融合 + 重排
+RAG_HYBRID_CONFIG = {
+    'STRATEGY': 'rrf',            # 'rrf' | 'weighted'（默认纯秩融合，免疫量纲差异）
+    'RRF_K': 60,                  # RRF 平滑常数（业界默认 60）
+    'DEFAULT_TOP_K': 10,
+    'MAX_TOP_K': 100,             # 硬上限（有界，防无界返回）
+    'CANDIDATE_K': 50,            # 每路单通道候选深度（融合前）
+    'MAX_CANDIDATE_K': 200,       # 候选深度硬上限
+    'STRUCTURED_MODE': 'filter',  # 'filter'(硬约束，经 sql.ids 全集交集) | 'boost'(第三秩列表) | 'none'
+    'WEIGHTS': {'dense': 0.6, 'sparse': 0.4},  # 仅 'weighted' 用；结构化不参与打分
+}
 #其他配置
 
 #以下为Django项目配置，如无需要请勿修改

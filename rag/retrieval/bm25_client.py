@@ -138,9 +138,11 @@ class BM25Retriever:
                 continue
             item = {'admission_data_id': int(ids[i]), 'score': float(sc)}
             if output_fields:
+                unknown_out = set(output_fields) - FILTERABLE_KEYS
+                if unknown_out:  # M2-6-OC-3（M2-8 §6.2 PM 裁决）：未知标量键报错从严，与 M2-7 对齐
+                    raise BM25Error(f'output_fields 含未知标量键 {sorted(unknown_out)}')
                 for f in output_fields:
-                    if f in FILTERABLE_KEYS:
-                        item[f] = row_scalars.get(f)
+                    item[f] = row_scalars.get(f)
             hits.append(item)
         hits.sort(key=lambda x: (-x['score'], x['admission_data_id']))
         return hits[:k]

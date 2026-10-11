@@ -175,6 +175,13 @@ class StructuredRetriever:
         crit = _validate_criteria(criteria)
         return self._build_qs(crit).count()
 
+    def ids(self, criteria=None):
+        """返回满足 criteria 的【全部】admission_data_id（升序、无 limit 截断）。
+        供 M2-8 硬约束模式取白名单集合；先校验 criteria（同 search），非法抛 StructuredError。
+        只读、不缓存。"""
+        crit = _validate_criteria(criteria)
+        return list(self._build_qs(crit).order_by('id').values_list('id', flat=True))
+
     def close(self):
         """预留：无连接资源（与其余通道接口一致）。"""
         pass

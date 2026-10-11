@@ -2,6 +2,8 @@
 from .tokenizer import tokenize
 from .bm25_client import BM25Retriever, BM25Error, FILTERABLE_KEYS
 from .sql_recall import StructuredRetriever, StructuredError, CRITERIA_KEYS, SCALAR_KEYS
+from .hybrid import HybridRetriever, HybridError
 
 __all__ = ['tokenize', 'BM25Retriever', 'BM25Error', 'FILTERABLE_KEYS',
-           'StructuredRetriever', 'StructuredError', 'CRITERIA_KEYS', 'SCALAR_KEYS']
+           'StructuredRetriever', 'StructuredError', 'CRITERIA_KEYS', 'SCALAR_KEYS',
+           'HybridRetriever', 'HybridError']
