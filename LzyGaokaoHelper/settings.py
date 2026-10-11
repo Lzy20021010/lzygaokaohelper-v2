@@ -279,6 +279,12 @@ RAG_BM25_CONFIG = {
     'B': 0.75,                     # BM25 长度归一参数
     'TOP_K': 10,                   # 默认召回条数
 }
+# M2-7：结构化（SQL/ORM）召回通道配置
+RAG_SQL_CONFIG = {
+    'DEFAULT_LIMIT': 50,      # 默认返回上限
+    'MAX_LIMIT': 1000,        # 硬上限（防无界全表返回）
+    'CACHE_TTL_KEY': 'rag',   # 复用 CacheManager 的模块键（rag 未显式配置 -> 落 CACHE_TIMEOUT['default']=300s）
+}
 #其他配置
 
 #以下为Django项目配置，如无需要请勿修改
