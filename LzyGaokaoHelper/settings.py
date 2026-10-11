@@ -270,6 +270,15 @@ VECTOR_DB_CONFIG = {
     'INDEX_TYPE': 'HNSW',  # Lite 支持 FLAT/HNSW；HNSW 失败会自动回退 FLAT（见回执）
     'ID_FIELD': 'admission_data_id',
 }
+# M2-6：BM25 关键词召回通道配置（常量集中，勿散落）
+RAG_BM25_CONFIG = {
+    'CORPUS_DIR': BASE_DIR / 'rag_corpus',
+    'INDEX_DIR': BASE_DIR / 'rag_index',
+    'TOKENIZER': 'jieba-search',   # 固定 = jieba.lcut_for_search（搜索模式，提升召回）
+    'K1': 1.5,                     # BM25 词频饱和参数
+    'B': 0.75,                     # BM25 长度归一参数
+    'TOP_K': 10,                   # 默认召回条数
+}
 #其他配置
 
 #以下为Django项目配置，如无需要请勿修改
