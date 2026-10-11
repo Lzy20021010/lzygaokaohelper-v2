@@ -10,6 +10,7 @@ urlpatterns = [
     path('user_role/', include('user_role.urls')),
     path('workflow/', include('workflow.urls')),
     path('ai_analysis/', include('ai_analysis.urls')),
+    path('rag/', include('rag.urls')),
 ]
 
 #以下为Django项目配置，如无需要请勿修改

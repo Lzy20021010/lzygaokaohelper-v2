@@ -304,6 +304,14 @@ RAG_CITATION_CONFIG = {
     'INCLUDE_NUMERIC': False,    # True 时附 *_num（口径 = rag.contracts.metadata.to_num）
     'CITATION_TEMPLATE': '{university_name} · {major_name} · {admission_year}年 · {candidate_type_display}（{exam_type_display}）',
 }
+# M2-10：RAG 检索接口（output_fields 不放配置——须由 CITATION_FIELDS 派生，见 rag/services）
+RAG_SEARCH_CONFIG = {
+    'DEFAULT_TOP_K': 10,          # 未传 top_k 时的默认（服务层缺省交由 hybrid 层，此值供文档口径）
+    'MAX_TOP_K': 100,             # 硬上限（与 RAG_HYBRID_CONFIG['MAX_TOP_K'] 同值，两层一致）
+    'INCLUDE_TEXT': True,         # 响应是否附语料 text（默认开；关闭则不含 text 键）
+    'CORPUS_DIR': BASE_DIR / 'rag_corpus',
+    'INDEX_DIR': BASE_DIR / 'rag_index',
+}
 #其他配置
 
 #以下为Django项目配置，如无需要请勿修改

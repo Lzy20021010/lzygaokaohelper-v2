@@ -13,5 +13,5 @@ __all__ = [
     "METADATA_KEYS", "KEY_ROLES", "REQUIRED_NON_EMPTY", "NULLABLE_KEYS",
     "TYPE_INT", "TYPE_INT_OR_NONE", "TYPE_FLOAT_OR_NONE", "TYPE_STR",
     "RANK_KEYS", "RANK_EXPECTED_NON_EMPTY_EXAM_TYPES", "CITATION_FIELDS",
-    "Issue", "is_missing", "validate_record",
+    "Issue", "is_missing", "validate_record", "to_num",
 ]
