@@ -139,6 +139,21 @@ class StudentListView(BaseWorkflowView, generics.ListCreateAPIView):
                 'assigned_to_self': True
             })
         
+        # WF-CONTRACT-20261007-src(W-5): 兼容前端 form.vue 的 consultant_id 口径
+        # 序列化器字段名为 consultant；consultant_id 原会被静默忽略 → 在此归一
+        if 'consultant_id' in request.data and 'consultant' not in request.data:
+            # request.data 可能是不可变 QueryDict → 先 copy 变可变再写回
+            # （DRF Request.data 为只读属性无 setter：copy 后写 _full_data；
+            #   纯 dict 同样适用，统一代码路径。提示词字面写法在 DRF 3.16 不可执行，此为等效修正。）
+            data = request.data.copy()
+            data['consultant'] = data.get('consultant_id')
+            request._full_data = data
+            logger.info("已归一 consultant_id → consultant", extra={
+                'user_id': request.user.id if request.user.is_authenticated else None,
+                'role': getattr(request.user, 'role', None),
+                'consultant_id': request.data.get('consultant_id'),
+            })
+
         # 预验证考试类型与再选科目的关系
         exam_type = request.data.get('exam_type', 'GK')
         optional_subjects = request.data.get('optional_subjects', '')

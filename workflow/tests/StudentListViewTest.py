@@ -102,3 +102,59 @@ class StudentListViewTest(APITestCase):
     #     self.assertEqual(response.status_code, status.HTTP_200_OK)
     #     self.assertEqual(len(response.data['data']), 1)
     #     self.assertEqual(response.data['data'][0]['name'], '张三')
+
+    # W-5 回归护栏①：管理员带 consultant_id 创建考生 → 负责咨询师真正落库（缺陷本体）
+    def test_admin_create_student_with_consultant_id_assigns_owner(self):
+        self.client.force_authenticate(user=self.admin)
+        data = {
+            'name': '赵六',
+            'gender': 'F',
+            'mobile': '13900139001',
+            'wechat': 'w5-regress-owner-01',
+            'admission_year': 2026,
+            'exam_type': 'GK',
+            'candidate_type': 'WL',
+            'optional_subjects': 'CH,BI',
+            'score': '600',
+            'rank': '3000',
+            'health_restrictions': '无',
+            'order_date': date.today().isoformat(),
+            'consultant_id': self.consultant.id,
+        }
+
+        response = self.client.post('/workflow/api/students/', data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['data']['consultant_name'], self.consultant.username)
+        new_student = Student.objects.get(wechat='w5-regress-owner-01')
+        self.assertEqual(new_student.consultant_id, self.consultant.id)
+
+    # W-5 回归护栏②：consultant_id 指向数据分析师(AS) → 400（校验未被归一层绕过）
+    def test_admin_create_student_with_analyst_consultant_rejected(self):
+        self.client.force_authenticate(user=self.admin)
+        data = {
+            'name': '钱七',
+            'gender': 'M',
+            'mobile': '13900139002',
+            'wechat': 'w5-regress-as-01',
+            'admission_year': 2026,
+            'exam_type': 'GK',
+            'candidate_type': 'WL',
+            'optional_subjects': 'CH,BI',
+            'score': '610',
+            'rank': '2900',
+            'health_restrictions': '无',
+            'order_date': date.today().isoformat(),
+            'consultant_id': self.analyst.id,
+        }
+
+        response = self.client.post('/workflow/api/students/', data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 对照：既有 consultant 键名同样被 AS 校验拒绝（行为一致）
+        data['consultant'] = data.pop('consultant_id')
+        data['wechat'] = 'w5-regress-as-02'
+        response2 = self.client.post('/workflow/api/students/', data, format='json')
+
+        self.assertEqual(response2.status_code, status.HTTP_400_BAD_REQUEST)
