@@ -198,3 +198,39 @@ class PaymentListViewTest(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['count'], 0)
         self.assertEqual(len(response.data['data']), 0)
+
+    # W-3: 已付清（PD）订单新增支付 -> 400 且不落库
+    def test_cannot_add_payment_when_order_fully_paid(self):
+        Payment.objects.create(order=self.order, amount=Decimal('600.00'), payment_method='WC')
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.payment_status, 'PD')
+
+        self.client.force_authenticate(user=self.admin)
+        data = {
+            'amount': '100.00',
+            'payment_method': 'AL',
+            'notes': 'W-3 已付清拦截测试'
+        }
+
+        response = self.client.post(f'/workflow/api/orders/{self.order.id}/payments/', data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('已付清', response.data['message'])
+        # 被拒不写库：400+200+600 三笔，未新增
+        self.assertEqual(Payment.objects.filter(order=self.order).count(), 3)
+
+    # W-3: 部分支付（PL）订单仍可新增支付（回归护栏）
+    def test_can_add_payment_when_order_partially_paid(self):
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.payment_status, 'PL')
+
+        self.client.force_authenticate(user=self.admin)
+        data = {
+            'amount': '100.00',
+            'payment_method': 'AL',
+            'notes': 'W-3 PL 回归护栏'
+        }
+
+        response = self.client.post(f'/workflow/api/orders/{self.order.id}/payments/', data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)

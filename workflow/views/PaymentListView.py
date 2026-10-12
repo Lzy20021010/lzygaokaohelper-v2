@@ -107,6 +107,22 @@ class PaymentListView(BaseWorkflowView, generics.ListCreateAPIView):
                 'message': '订单不存在'
             }, status=status.HTTP_404_NOT_FOUND)
 
+        # WF-CONTRACT-20261007-src(W-3): 已付清（PD）订单不允许再新增支付记录
+        if order.payment_status == 'PD':
+            logger.warning("订单已付清，拒绝新增支付记录", extra={
+                'user_id': request.user.id if request.user.is_authenticated else None,
+                'role': getattr(request.user, 'role', None),
+                'order_id': order_id,
+                'payment_status': order.payment_status,
+                'paid_amount': str(order.paid_amount),
+                'total_amount': str(order.total_amount),
+            })
+            return Response({
+                'success': False,
+                'message': '订单已付清，不能新增支付记录',
+                'errors': {'order': ['订单已付清，不能新增支付记录']}
+            }, status=status.HTTP_400_BAD_REQUEST)
+
         serializer = PaymentCreateSerializer(data=request.data)
         if serializer.is_valid():
             payment = serializer.save()
