@@ -1,6 +1,14 @@
 from django.utils import timezone
 from rest_framework import serializers
 from ..models import ServiceOrder, Payment
+# WF-CONTRACT-20261007-src(W-2): 考试类型 → 唯一允许的服务类型（业务规则）
+EXAM_TYPE_TO_SERVICE_TYPE = {
+    'GK': 'VP',  # 普通高考 → 福建高考志愿填报规划1V1咨询
+    'VE': 'GP',  # 高职分类考试 → 福建高职分类考试志愿填报规划1V1咨询
+}
+# 服务类型显示名：只读反射自模型 choices，避免与模型定义漂移
+_SERVICE_TYPE_NAMES = dict(ServiceOrder._meta.get_field('service_type').choices)
+
 
 class PaymentSerializer(serializers.ModelSerializer):
     payment_method_display = serializers.CharField(source='get_payment_method_display', read_only=True)
@@ -80,6 +88,25 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 'paid_amount': '已付金额为只读派生字段（由支付记录汇总），请通过“新增支付记录”接口变更。'
             })
+
+        # WF-CONTRACT-20261007-src(W-2): 考生考试类型 × 订单服务类型 一致性
+        #   仅当 service_type 或 student 将被写入时才校验（避免影响历史数据上无关字段的更新）
+        if 'service_type' in attrs or 'student' in attrs:
+            student = attrs.get('student')
+            if student is None and self.instance is not None:
+                student = self.instance.student
+            service_type = attrs.get('service_type')
+            if service_type is None and self.instance is not None:
+                service_type = self.instance.service_type
+            if student is not None and service_type:
+                expected = EXAM_TYPE_TO_SERVICE_TYPE.get(student.exam_type)
+                if expected is not None and service_type != expected:
+                    raise serializers.ValidationError({
+                        'service_type': (
+                            f'服务类型与考生考试类型不匹配：考生「{student.get_exam_type_display()}」'
+                            f'只能创建「{_SERVICE_TYPE_NAMES.get(expected, expected)}」类型的订单。'
+                        )
+                    })
         return attrs
 
     def create(self, validated_data):
