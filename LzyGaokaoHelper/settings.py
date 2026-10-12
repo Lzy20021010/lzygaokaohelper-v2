@@ -354,6 +354,7 @@ INSTALLED_APPS = [
     "workflow",
     "ai_analysis",
     "rag",
+    "agent",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -463,6 +464,15 @@ WORKFLOW_PERMISSIONS = {
 
 # Token过期时间设置（可选）
 TOKEN_EXPIRE_TIME = timedelta(days=7)
+
+# M3-1：Agent 编排层（常量集中于此，不得散落硬编码）
+AGENT_CONFIG = {
+    'DEFAULT_MODEL': 'qwen3.8-flash',     # 复用 ALIYUN_BAILIAN_CONFIG 档位；M3-1 不使用
+    'MAX_STEPS': 8,                       # 单次会话最大步骤
+    'MAX_REPLANS': 2,                     # 重规划次数上限（防无限循环）
+    'LOCK_TTL': 30,                       # Redis 锁 TTL 秒（M3-10 使用）
+    'WPS_DEFAULT_KUID': '0s_3175167079',  # 福建高招研究（M3-7 使用）
+}
 
 # 测试配置 - 强制使用当前数据库
 if 'test' in sys.argv:
