@@ -3,7 +3,8 @@ Lzy高招咨询业务智能平台 综合配置文件
 """
 import os
 import sys
-from pathlib import Pathfrom dotenv import load_dotenv
+from pathlib import Path
+from dotenv import load_dotenv
 from import_export.formats.base_formats import CSV,XLSX
 from datetime import timedelta
 
@@ -474,13 +475,18 @@ AGENT_CONFIG = {
     'WPS_DEFAULT_KUID': '0s_3175167079',  # 福建高招研究（M3-7 使用）
 }
 
-# 测试配置 - 强制使用当前数据库
+# 测试配置 - 使用独立测试库（严禁与任何生产库同名）
 if 'test' in sys.argv:
-    # 完全覆盖数据库配置
+    _PROD_DB = DATABASES['default']['NAME']
+    _TEST_DB = 'lzygaokaohelper-v2-test'          # 独立命名，永不等同生产库
+    assert _TEST_DB != _PROD_DB, (
+        f'致命配置：测试库名 {_TEST_DB!r} 与生产库名 {_PROD_DB!r} 相同，'
+        f'运行 manage.py test 会 DROP 掉生产库！'
+    )
     DATABASES['default'].update({
         'TEST': {
-            'NAME': 'lzygaokaohelper',  # 明确指定使用当前数据库名
-            'CREATE_DB': False,
+            'NAME': _TEST_DB,
+            # 注意：'CREATE_DB' 仅为 Oracle 后端参数，MySQL 下无效，已移除
         }
     })
 
