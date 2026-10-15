@@ -10,7 +10,7 @@
 - commit_plan：🔴 **全项目唯一 Plan 写入口**——写库前必须先过
   statemachine.assert_can_write（非 已确认 必抛）；空候选拒写（不落空壳）；
   类型白名单 AI/CS/SD；方案名四级回退、超 50 截断（Plan.name max_length）；
-  **不迁移 已导出**（导出归 M4-6，不伪造终态）；本函数**不加锁**（并发归 M3-10）。
+  **不迁移 已导出**（导出归 M4-6，不伪造终态）；本函数写库临界区由 M3-10 `locking.plan_lock` 保护（仅 create 进锁；抢不到锁立即 PlanLockError）。
 - run_demo：跑图 → 人工确认/退回 → （仅确认后）commit_plan。🔴 不自动确认。
 """
 
@@ -111,8 +111,11 @@ def commit_plan(state, *, plan_type="AI", plan_name=None):
     except (Student.DoesNotExist, TypeError, ValueError):
         raise ScenarioError("student_id=%s 不存在" % sid)
     name = _resolve_plan_name(state, plan_name)
-    plan = Plan.objects.create(student=student, name=name, type=plan_type,
-                               content=build_plan_content(state), is_final=False)
+    content = build_plan_content(state)      # 只读、锁外构建（§6.2：仅 create 进锁）
+    from .locking import plan_lock            # M3-10：仅写路径加锁
+    with plan_lock(sid):
+        plan = Plan.objects.create(student=student, name=name, type=plan_type,
+                                   content=content, is_final=False)
     logger.info("M3-9 唯一落库完成 plan_id=%s name=%s rows=%s", plan.id, plan.name, len(rows))
     return {"plan_id": plan.id, "plan_name": plan.name}
 
