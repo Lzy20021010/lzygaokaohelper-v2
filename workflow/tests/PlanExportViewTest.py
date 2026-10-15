@@ -108,7 +108,6 @@ class PlanExportViewTest(APITestCase):
                     'rush': {'count': 1, 'label': '冲刺', 'percentage': 50.0},
                     'stable': {'count': 1, 'label': '稳妥', 'percentage': 50.0}
                 },
-                'success_rate': 0.85,
                 'total_slots': 2
             },
             is_final=False
@@ -131,7 +130,6 @@ class PlanExportViewTest(APITestCase):
                         'probability': 0.85
                     }
                 ],
-                'success_rate': 0.95
             },
             is_final=True
         )

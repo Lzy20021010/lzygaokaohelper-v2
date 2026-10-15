@@ -72,7 +72,6 @@ class BatchExportViewTest(APITestCase):
                 'optimal_plan': [
                     {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺', 'probability': 0.35}
                 ],
-                'success_rate': 0.85
             },
             is_final=False
         )
@@ -85,7 +84,6 @@ class BatchExportViewTest(APITestCase):
                 'optimal_plan': [
                     {'volunteer_index': 1, 'university_name': '清华大学', 'major_name': '软件', 'gradient_label': '稳妥', 'probability': 0.60}
                 ],
-                'success_rate': 0.75
             },
             is_final=True
         )
@@ -99,7 +97,6 @@ class BatchExportViewTest(APITestCase):
                 'optimal_plan': [
                     {'volunteer_index': 1, 'university_name': '复旦大学', 'major_name': '金融', 'gradient_label': '稳妥', 'probability': 0.70}
                 ],
-                'success_rate': 0.90
             },
             is_final=True
         )
@@ -422,7 +419,6 @@ class BatchExportViewTest(APITestCase):
                 'optimal_plan': [
                     {'volunteer_index': 1, 'university_name': '浙江大学', 'major_name': '计算机', 'gradient_label': '冲刺', 'probability': 0.40}
                 ],
-                'success_rate': 0.80
             },
             is_final=False
         )

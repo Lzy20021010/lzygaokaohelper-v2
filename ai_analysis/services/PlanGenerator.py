@@ -68,7 +68,7 @@ class HungarianPlanGenerator:
         Returns:
             dict: {
                 'optimal_plan': [...], 'gradient_distribution': {...},
-                'total_slots': int, 'success_rate': float,
+                'total_slots': int,
                 'ungraded_count': int, 'gradient_params_effective': {...}|None
             }
         """
@@ -148,8 +148,7 @@ class HungarianPlanGenerator:
             effective_params,
         )
         logger.info("志愿方案生成成功", extra={
-            'plan_size': len(result['optimal_plan']),
-            'success_rate': result['success_rate']
+            'plan_size': len(result['optimal_plan'])
         })
 
         # 缓存结果
@@ -700,10 +699,6 @@ class HungarianPlanGenerator:
         # 按志愿序号排序
         optimal_plan.sort(key=lambda x: x['volunteer_index'])
 
-        # 计算预估成功率（兼容展示：仍基于 probability，非业务决策依据）
-        success_rate = self._calculate_success_rate(optimal_plan)
-        logger.debug("预估成功率计算完成", extra={'success_rate': success_rate})
-
         # 确保所有数值都是 Python 原生类型（用于 JSON 序列化）
         total_slots = len(optimal_plan)
         rush_count = int(gradient_counts['rush'])
@@ -736,7 +731,6 @@ class HungarianPlanGenerator:
             },
             'ungraded_count': ungraded_count,  # M3-8：未定档数（VE人工定档/数据不足），计入 total_slots 不计入三档
             'total_slots': total_slots,
-            'success_rate': round(float(success_rate), 4),
             'generated_at': None,  # 由视图层添加
             # BC-3 留痕：本方案生效的定档参数（可复现/可审计）；全 VE/未注入时为 None（读 settings 默认）
             'gradient_params_effective': effective_params,
@@ -744,7 +738,6 @@ class HungarianPlanGenerator:
 
         logger.info("最终方案结果生成完成", extra={
             'plan_size': total_slots,
-            'success_rate': success_rate,
             'gradient_distribution': gradient_counts,
             'ungraded_count': ungraded_count
         })
@@ -801,33 +794,6 @@ class HungarianPlanGenerator:
         except (ValueError, TypeError):
             logger.warning("学费字段解析失败", extra={'input_value': tuition_value})
             return None
-
-    def _calculate_success_rate(self, optimal_plan):
-        """
-        计算预估成功率
-        简化算法：1 - 所有志愿都失败的概率
-
-        Args:
-            optimal_plan: 最优方案列表
-
-        Returns:
-            float: 预估成功率（0-1）
-        """
-        logger.debug("开始计算预估成功率", extra={'plan_size': len(optimal_plan)})
-
-        if not optimal_plan:
-            logger.warning("空方案，预估成功率为 0")
-            return 0.0
-
-        # 假设各志愿录取独立（简化假设）
-        all_fail_probability = 1.0
-        for item in optimal_plan:
-            fail_prob = 1.0 - item['probability']
-            all_fail_probability *= fail_prob
-
-        success_rate = 1.0 - all_fail_probability
-        logger.info("预估成功率计算完成", extra={'success_rate': success_rate})
-        return success_rate
 
     # 生成缓存键
     def _generate_cache_key(self, student_id, risk_preference, gradient_params=None):

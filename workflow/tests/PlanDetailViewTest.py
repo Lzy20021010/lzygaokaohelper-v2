@@ -68,7 +68,6 @@ class PlanDetailViewTest(APITestCase):
                     {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺', 'probability': 0.35}
                 ],
                 'gradient_distribution': {'rush': {'count': 1}},
-                'success_rate': 0.85,
                 'total_slots': 1
             },
             is_final=False

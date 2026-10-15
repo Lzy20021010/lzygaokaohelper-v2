@@ -79,7 +79,6 @@ class ReportGenerationViewTest(APITestCase):
                         'rush': {'count': 1, 'label': '冲刺', 'percentage': 50.0},
                         'stable': {'count': 1, 'label': '稳妥', 'percentage': 50.0}
                     },
-                    'success_rate': 0.85,
                     'total_slots': 1
                 },
                 is_final=False

@@ -233,7 +233,6 @@ class AIGCReportGenerator:
         # 提取关键数据
         optimal_plan = plan_content.get('optimal_plan', [])
         gradient_distribution = plan_content.get('gradient_distribution', {})
-        success_rate = plan_content.get('success_rate', 0) * 100
 
         # 构建完整提示词
         prompt = f"""你是一名经验丰富的高考志愿规划师。请根据以下信息，为考生生成一份专业的志愿方案报告。
@@ -260,7 +259,6 @@ class AIGCReportGenerator:
         
         【志愿方案概览】
         - 总志愿数：{len(optimal_plan)}个
-        - 整体成功率：{success_rate:.1f}%
         - 梯度分布：
           · 冲刺院校：{gradient_distribution.get('rush', {}).get('count', 0)}个 ({gradient_distribution.get('rush', {}).get('percentage', 0)}%)
           · 稳妥院校：{gradient_distribution.get('stable', {}).get('count', 0)}个 ({gradient_distribution.get('stable', {}).get('percentage', 0)}%)

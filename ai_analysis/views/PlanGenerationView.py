@@ -101,7 +101,6 @@ class PlanGenerationView(BaseAIAnalysisView, APIView):
                 'student_id': student_id,
                 'risk_preference': risk_preference,
                 'optimal_plan_count': len(result.get('optimal_plan', [])),
-                'success_rate': result.get('success_rate'),
                 'gradient_distribution': result.get('gradient_distribution')
             })
             

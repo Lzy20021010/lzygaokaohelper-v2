@@ -77,7 +77,6 @@ class StudentPlanListViewTest(APITestCase):
                     'stable': {'count': 2, 'label': '稳妥', 'percentage': 40.0},
                     'safe': {'count': 1, 'label': '保底', 'percentage': 20.0},
                 },
-                'success_rate': 0.85,
                 'total_slots': 5,
                 'generated_at': '2026-03-18T10:00:00Z'
             },
@@ -189,7 +188,6 @@ class StudentPlanListViewTest(APITestCase):
         self.assertIn('optimal_plan_summary', ai_plan_data)
         self.assertEqual(len(ai_plan_data['optimal_plan_summary']), 5)
         self.assertIn('gradient_distribution', ai_plan_data)
-        self.assertEqual(ai_plan_data['success_rate'], 0.85)
 
     # 测试咨询师可以为自己负责的学生创建方案
     def test_consultant_can_create_plan_for_own_student(self):

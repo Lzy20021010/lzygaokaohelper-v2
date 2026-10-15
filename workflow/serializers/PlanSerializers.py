@@ -21,11 +21,6 @@ class PlanSerializer(serializers.ModelSerializer):
     gradient_distribution = serializers.SerializerMethodField(
         help_text="梯度分布统计"
     )
-    success_rate = serializers.FloatField(
-        source='content.success_rate',
-        read_only=True,
-        help_text="预估成功率"
-    )
     total_slots = serializers.IntegerField(
         source='content.total_slots',
         read_only=True,
@@ -89,7 +84,6 @@ class PlanSerializer(serializers.ModelSerializer):
             # AI 方案特有字段
             'optimal_plan_summary',
             'gradient_distribution',
-            'success_rate',
             'total_slots',
             'generated_at',
         ]
@@ -102,7 +96,6 @@ class PlanSerializer(serializers.ModelSerializer):
             'student_name',
             'optimal_plan_summary',
             'gradient_distribution',
-            'success_rate',
             'total_slots',
             'generated_at',
         ]

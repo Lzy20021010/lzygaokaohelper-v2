@@ -252,7 +252,6 @@ class PlanExportView(BaseWorkflowView, APIView):
         student = plan.student
         content = plan.content if isinstance(plan.content, dict) else {}
         optimal_plan = content.get('optimal_plan', [])
-        success_rate = content.get('success_rate', 0) * 100
         
         template = f"""
         【考生概况】
@@ -261,7 +260,7 @@ class PlanExportView(BaseWorkflowView, APIView):
         
         【方案概况】
         本方案名称：{plan.name}，方案类型：{plan.get_type_display()}。
-        方案共包含{len(optimal_plan)}个志愿，整体成功率约为{success_rate:.1f}%。
+        方案共包含{len(optimal_plan)}个志愿。
         
         【梯度分布】
         """

@@ -91,7 +91,6 @@ class PlanExportViewAIGCTest(APITestCase):
                     'gradient_distribution': {
                         'rush': {'count': 1, 'label': '冲刺', 'percentage': 100.0}
                     },
-                    'success_rate': 0.80,
                     'total_slots': 1
                 },
                 is_final=False

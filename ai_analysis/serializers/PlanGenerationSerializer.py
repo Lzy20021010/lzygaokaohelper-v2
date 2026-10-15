@@ -67,12 +67,6 @@ class PlanGenerationResponseSerializer(serializers.Serializer):
         help_text="总志愿数"
     )
 
-    success_rate = serializers.FloatField(
-        source='data.success_rate',
-        read_only=True,
-        help_text="预估成功率"
-    )
-
     generated_at = serializers.DateTimeField(
         source='data.generated_at',
         read_only=True,
