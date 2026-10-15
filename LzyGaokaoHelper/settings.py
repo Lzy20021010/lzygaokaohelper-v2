@@ -473,6 +473,7 @@ AGENT_CONFIG = {
     'MAX_REPLANS': 2,                     # 重规划次数上限（防无限循环）
     'LOCK_TTL': 30,                       # Redis 锁 TTL 秒（M3-10 使用）
     'WPS_DEFAULT_KUID': '0s_3175167079',  # 福建高招研究（M3-7 使用）
+    'TOOL_DEFAULT_TOP_K': 20,                # 检索工具默认 top_k（上限由工具层 MAX_TOP_K=50 钳制；M3-2）
 }
 
 # 测试配置 - 使用独立测试库（严禁与任何生产库同名）
