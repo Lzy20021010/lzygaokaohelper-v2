@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 
-"""assemble 节点（M3-4 最小更新）：tool_result → candidates/sources/answer 透传。
+"""assemble 节点（M3-4 最小更新；M3-5 起 status 置位经状态机幂等保持）。
 
-本步**不引入**梯度/排序/概率组装（归后续步骤）；status 仍置 待生成（状态机归 M3-5）。
+candidates/sources/answer 透传（梯度/排序归后续）；status 经
+statemachine.transition 复核置位（待生成→待生成 幂等；若上游把状态弄成其它值，
+此处**显式抛 StateTransitionError** 而非静默覆盖——不可跳变的意义）。
 🔴 不编造：空候选/degraded → 显式降级文案（优先透传上游 message）；有 error → 带出摘要。
 """
 
-from ..state import AgentState, NODE_ASSEMBLE, STATUS_PENDING_GENERATION, append_trace
+from ..state import AgentState, NODE_ASSEMBLE, STATUS_PENDING_GENERATION
 
 
 def _row_source(row):
@@ -15,6 +17,8 @@ def _row_source(row):
 
 
 def assemble_node(state: AgentState) -> dict:
+    from .. import statemachine as sm
+
     tr = state.get("tool_result") or {}
     error = tr.get("error")
     if error:
@@ -42,6 +46,12 @@ def assemble_node(state: AgentState) -> dict:
             if len(candidates) > 3:
                 answer += " ……"
     summary = "组装：candidates=%d sources=%d" % (len(candidates), len(sources))
-    return {"candidates": candidates, "sources": sources,
-            "answer": answer, "status": STATUS_PENDING_GENERATION,
-            "trace": append_trace(state, NODE_ASSEMBLE, summary)}
+    # M3-5：幂等复核置位经状态机（非法上游状态在此显式抛错）
+    delta = {
+        "candidates": candidates,
+        "sources": sources,
+        "answer": answer,
+    }
+    delta.update(sm.transition(state, STATUS_PENDING_GENERATION, reason=summary,
+                               node=NODE_ASSEMBLE))
+    return delta

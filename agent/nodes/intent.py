@@ -1,18 +1,17 @@
 # -*- coding: utf-8 -*-
 
-"""intent 节点（M3-4）：NL → intent + criteria（经 M3-3 map_tool_call）。
+"""intent 节点（M3-4 真实化；M3-5 起 status 置位一律经状态机）。
 
-- dry_run=True（agent_smoke / agent_run --dry-run）：use_llm=False，仅确定性规则映射；
-  真机路径缺省走 LLM 主路径（LLM 不可用由 M3-3 内部**显式**降级 fallback）。
-- 意图即所选工具名（intent = tool_name）；criteria 仅留白名单 16 键子集（留痕通道）。
-- 映射失败**不崩图**：写 error + intent=unknown + criteria/tool_* 置空（M3-1-OC-1 口径：
-  error 由错误处理路径显式落状态），下游按 unknown 走最泛兜底或终止。
+- NL → intent + criteria：经 M3-3 map_tool_call；dry_run=True 仅确定性规则映射（零 LLM）。
+- status 初始化经 statemachine.transition（未设置→待生成 唯一入口；不可跳变）。
+- 映射失败不崩图：error/intent=unknown 照常写，状态初始化仍执行。
 """
 
-from ..state import AgentState, NODE_INTENT, STATUS_PENDING_GENERATION, append_trace
+from ..state import AgentState, NODE_INTENT, append_trace
 
 
 def intent_node(state: AgentState) -> dict:
+    from .. import statemachine as sm
     from ..function_calling import FunctionCallError, map_tool_call
     from ..planning import extract_criteria
     from ..tools import ToolError
@@ -32,7 +31,6 @@ def intent_node(state: AgentState) -> dict:
             "tool_name": tool_name,
             "tool_args": tool_args,
             "raw": mapped.get("raw") or {},
-            "status": STATUS_PENDING_GENERATION,
         }
     except (ToolError, FunctionCallError) as e:
         summary = "intent=unknown｜映射失败：%s" % e
@@ -42,8 +40,8 @@ def intent_node(state: AgentState) -> dict:
             "tool_name": "",
             "tool_args": {},
             "raw": {},
-            "status": STATUS_PENDING_GENERATION,
             "error": str(e),
         }
-    delta["trace"] = append_trace(state, NODE_INTENT, summary)
+    # M3-5：状态初始化经状态机（未设置→待生成），迁移留痕合并为本节点唯一 trace 条目
+    delta.update(sm.transition(state, sm.initial_status(), reason=summary, node=NODE_INTENT))
     return delta
