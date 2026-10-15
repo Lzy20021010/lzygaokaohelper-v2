@@ -120,6 +120,11 @@ class AgentState(TypedDict, total=False):
     raw: dict
 
 
+    # M3-6 HITL：hitl_gate 产出的待写入清单（只读摘要；不含任何写动作）。
+
+    pending_write: dict
+
+
 
 
 
