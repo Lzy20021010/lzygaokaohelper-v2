@@ -125,6 +125,11 @@ class AgentState(TypedDict, total=False):
     pending_write: dict
 
 
+    # M3-9 多步执行游标：tool_exec 内部推进；终值为已执行步骤数（可观测）。
+
+    step_index: int
+
+
 
 
 
