@@ -115,3 +115,43 @@ class StudentDetailViewTest(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['data']['consultant_name'], self.consultant.username)
+
+    # CR-005 扩③：详情三键可空返回 → PATCH 更新后 ORM/缓存/详情再查逐字一致（防假通过B/C）
+    def test_detail_and_patch_cr005_fields_roundtrip(self):
+        self.client.force_authenticate(user=self.consultant)
+
+        # 历史考生（setUp 未带新字段）→ 详情返回 3 键为 null（非缺键、非空串）
+        response = self.client.get(f'/workflow/api/students/{self.student1.id}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for key in ('source_platform', 'exam_province', 'high_school'):
+            self.assertIn(key, response.data['data'])
+            self.assertIsNone(response.data['data'][key])
+
+        # PATCH 更新三字段
+        patch_data = {
+            'source_platform': '嗨写志愿',
+            'exam_province': '江苏',
+            'high_school': '南京外国语学校',
+        }
+        patched = self.client.patch(
+            f'/workflow/api/students/{self.student1.id}/', patch_data, format='json'
+        )
+        self.assertEqual(patched.status_code, status.HTTP_200_OK)
+
+        # 防假通过B：ORM 直查与入参逐字一致
+        self.student1.refresh_from_db()
+        self.assertEqual(self.student1.source_platform, '嗨写志愿')
+        self.assertEqual(self.student1.exam_province, '江苏')
+        self.assertEqual(self.student1.high_school, '南京外国语学校')
+
+        # 防假通过C：缓存字典已随 save 失效重建，为新值
+        cached = Student.get_cached(self.student1.id)
+        self.assertEqual(cached['source_platform'], '嗨写志愿')
+        self.assertEqual(cached['exam_province'], '江苏')
+        self.assertEqual(cached['high_school'], '南京外国语学校')
+
+        # 详情再查（视图层 get_cached 路径）与入参逐字一致
+        refetch = self.client.get(f'/workflow/api/students/{self.student1.id}/')
+        self.assertEqual(refetch.status_code, status.HTTP_200_OK)
+        for key, value in patch_data.items():
+            self.assertEqual(refetch.data['data'][key], value)

@@ -158,3 +158,79 @@ class StudentListViewTest(APITestCase):
         response2 = self.client.post('/workflow/api/students/', data, format='json')
 
         self.assertEqual(response2.status_code, status.HTTP_400_BAD_REQUEST)
+
+    # CR-005 扩①：带 3 新字段创建考生 → API 返回与入参逐字相等 + ORM 真实落库 + 缓存字典含 3 键（防假通过B/C）
+    def test_create_student_with_cr005_fields_roundtrip(self):
+        self.client.force_authenticate(user=self.consultant)
+        data = {
+            'name': '孙六',
+            'gender': 'F',
+            'mobile': '13900139005',
+            'wechat': 'cr005-fields-01',
+            'admission_year': 2026,
+            'exam_type': 'GK',
+            'candidate_type': 'WL',
+            'optional_subjects': 'CH,BI',
+            'score': '595',
+            'rank': '3100',
+            'health_restrictions': '无',
+            'order_date': date.today().isoformat(),
+            'source_platform': '学业桥',
+            'exam_province': '江苏',
+            'high_school': '南京市第一中学',
+        }
+
+        response = self.client.post('/workflow/api/students/', data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        # ?????????? StudentListSerializer????????????CR-005 ??????
+        # ???????????5.2.5????????????????
+        detail = self.client.get(f"/workflow/api/students/{response.data['data']['id']}/")
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        for key in ('source_platform', 'exam_province', 'high_school'):
+            self.assertEqual(detail.data['data'][key], data[key])
+
+        # 防假通过B：ORM 直查落库，不只看序列化层
+        student = Student.objects.get(pk=response.data['data']['id'])
+        self.assertEqual(student.source_platform, '学业桥')
+        self.assertEqual(student.exam_province, '江苏')
+        self.assertEqual(student.high_school, '南京市第一中学')
+
+        # 防假通过C：Student.get_cached 字典含 3 键且值正确
+        cached = Student.get_cached(student.id)
+        self.assertEqual(cached['source_platform'], '学业桥')
+        self.assertEqual(cached['exam_province'], '江苏')
+        self.assertEqual(cached['high_school'], '南京市第一中学')
+
+    # CR-005 扩②：三字段全部省略 → 创建成功且返回 null（非 ""/缺键）
+    def test_create_student_without_cr005_fields_returns_null(self):
+        self.client.force_authenticate(user=self.consultant)
+        data = {
+            'name': '周七',
+            'gender': 'M',
+            'mobile': '13900139006',
+            'wechat': 'cr005-null-01',
+            'admission_year': 2026,
+            'exam_type': 'GK',
+            'candidate_type': 'LS',
+            'optional_subjects': 'PO,GE',
+            'score': '580',
+            'rank': '3200',
+            'health_restrictions': '无',
+            'order_date': date.today().isoformat(),
+        }
+
+        response = self.client.post('/workflow/api/students/', data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        # ??????????????????????? null
+        detail = self.client.get(f"/workflow/api/students/{response.data['data']['id']}/")
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        for key in ('source_platform', 'exam_province', 'high_school'):
+            self.assertIn(key, detail.data['data'])
+            self.assertIsNone(detail.data['data'][key])
+
+        student = Student.objects.get(wechat='cr005-null-01')
+        self.assertIsNone(student.source_platform)
+        self.assertIsNone(student.exam_province)
+        self.assertIsNone(student.high_school)

@@ -53,6 +53,30 @@ class Student(models.Model):
         verbose_name="来源地"
     )
 
+    # 来源平台（友商/渠道标识，CR-005；自由文本可空，无 choices）
+    source_platform = models.CharField(
+        max_length=50,
+        blank=True,
+        null=True,
+        verbose_name="来源平台",
+    )
+
+    # 高考省份（考生高考所在省；与 candidate_type 的省份维度独立并存、不做交叉校验，CR-005）
+    exam_province = models.CharField(
+        max_length=20,
+        blank=True,
+        null=True,
+        verbose_name="高考省份",
+    )
+
+    # 高中阶段毕业学校（CR-005）
+    high_school = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        verbose_name="高中阶段毕业学校",
+    )
+
     # 招生年份
     admission_year = models.PositiveIntegerField(
         validators=[RegexValidator(r'^\d{4}$', message="招生年份必须为4位数字")],
@@ -306,6 +330,9 @@ class Student(models.Model):
                 'mobile': student.mobile,
                 'wechat': student.wechat,
                 'origin_area': student.origin_area,
+                'source_platform': student.source_platform,
+                'exam_province': student.exam_province,
+                'high_school': student.high_school,
                 'admission_year': student.admission_year,
                 'exam_type': student.exam_type,
                 'exam_type_display': student.get_exam_type_display(),
