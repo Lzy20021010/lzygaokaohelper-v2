@@ -2,7 +2,7 @@ from rest_framework import generics, status
 from rest_framework.response import Response
 from . import BaseWorkflowView
 from ..models import Plan
-from ..serializers.PlanSerializers import PlanSerializer
+from ..serializers.PlanSerializers import PlanDetailSerializer
 from ..permissions import WorkflowAccessPermission, IsConsultantOrAdmin
 import logging
 
@@ -22,7 +22,7 @@ class PlanDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView):
     - 咨询师（CS）：只能访问自己负责学生的方案
     - 数据分析师（AS）：无权限
     """
-    serializer_class = PlanSerializer
+    serializer_class = PlanDetailSerializer
     permission_classes = [WorkflowAccessPermission, IsConsultantOrAdmin]
 
     # 获取方案详情，基于角色过滤

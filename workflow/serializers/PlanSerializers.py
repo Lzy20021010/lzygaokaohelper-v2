@@ -1,5 +1,10 @@
+import logging
+
+from core_data.models import AdmissionMajorCode
 from rest_framework import serializers
 from ..models import Plan
+
+logger = logging.getLogger(__name__)
 
 class PlanSerializer(serializers.ModelSerializer):
     """
@@ -99,3 +104,155 @@ class PlanSerializer(serializers.ModelSerializer):
             'total_slots',
             'generated_at',
         ]
+
+
+class PlanDetailSerializer(PlanSerializer):
+    """
+    方案详情序列化器（W-8）
+
+    在 PlanSerializer 基础上新增只读字段 admission_detail：
+    按考生 admission_year 回查录取数据，供前端展示院校代码/专业代码/分数/位次。
+
+    设计约束：
+    - 只读，不写库；content 保持原始快照不被污染
+    - 批量查询，禁止 N+1（1 次专业代码查询 + 1 次 prefetch 招生数据，共 2 次）
+    - 数据缺失一律返回 None，禁止补 0 或用其它年份冒充
+    """
+
+    admission_detail = serializers.SerializerMethodField(
+        help_text="志愿录取数据明细（按考生年份回查，只读）"
+    )
+
+    class Meta(PlanSerializer.Meta):
+        fields = PlanSerializer.Meta.fields + ['admission_detail']
+        read_only_fields = PlanSerializer.Meta.read_only_fields + ['admission_detail']
+
+    @staticmethod
+    def _parse_keys(item):
+        """解析单条志愿的匹配键（容错，不抛异常）：返回 (招生代号 pc, 拆出的专业码 mc, 考生类别 ct)"""
+        pc = str(item.get('admission_code') or '').strip()      # 4 位招生院校（项目）代号
+        full = str(item.get('major_code') or '').strip()        # 拼接码，如 8448001
+        ct = item.get('candidate_type')
+        mc = ''
+        if full:
+            mc = full[len(pc):] if pc and full.startswith(pc) else full
+        return (pc or None, mc or None, ct)
+
+    @staticmethod
+    def _ad_dict(ad, year):
+        """AdmissionData → 展示字典；分数/位次为 CharField 原值字符串，禁止数值转换"""
+        if ad is None:
+            return None
+        return {
+            'year': year,
+            'planned_enrollment': ad.planned_enrollment,
+            'highest_score': ad.highest_score,
+            'lowest_score': ad.lowest_score,
+            'average_score': ad.average_score,
+            'admission_rank': ad.admission_rank,
+            'tuition_fee': ad.tuition_fee,
+            'remarks': ad.remarks,
+        }
+
+    def get_admission_detail(self, obj):
+        items = (obj.content or {}).get('optimal_plan') or []
+        if not items:
+            return []
+
+        student = obj.student
+        Y = getattr(student, 'admission_year', None)
+
+        logger.debug("开始组装方案录取数据明细", extra={
+            'plan_id': obj.id, 'year': Y, 'items': len(items),
+        })
+
+        # 1) 逐条解析匹配键（保持与 optimal_plan 等长、同序）
+        parsed = [self._parse_keys(it) if isinstance(it, dict) else (None, None, None) for it in items]
+
+        # 2) 一次性批量查询建索引：{(project_code, major_code, candidate_type, year): (major_row, admission_data)}
+        index = {}
+        if Y:
+            pcs = sorted({pc for pc, _, _ in parsed if pc})
+            if pcs:
+                qs = (AdmissionMajorCode.objects
+                      .filter(admission_code__project_code__in=pcs,
+                              admission_code__admission_year__in=[Y, Y - 1])
+                      .select_related('admission_code', 'admission_code__university', 'major')
+                      .prefetch_related('admission_plans'))
+                for m in qs:
+                    y = m.admission_code.admission_year
+                    key = (m.admission_code.project_code, m.major_code, m.candidate_type, y)
+                    if key in index:
+                        # UniqueConstraint 理论上不允许同年同键多条；兜底取第一条
+                        logger.warning("同年同键录取记录重复，取第一条", extra={
+                            'plan_id': obj.id, 'key': str(key),
+                        })
+                        continue
+                    plans = list(m.admission_plans.all())
+                    if len(plans) > 1:
+                        # 同一专业代码下多条招生数据：取第一条并留痕（理论上不应出现）
+                        logger.warning("同一专业代码存在多条招生数据，取第一条", extra={
+                            'plan_id': obj.id, 'key': str(key), 'count': len(plans),
+                        })
+                    index[key] = (m, plans[0] if plans else None)
+
+        # 3) 组装（缺失一律 None；matched=False 亦返回同结构）
+        result = []
+        matched_count = 0
+        previous_available = 0
+        for it, (pc, mc, ct) in zip(items, parsed):
+            vi = it.get('volunteer_index') if isinstance(it, dict) else None
+            entry = {
+                'volunteer_index': vi,
+                'matched': False,
+                'major_code_only': mc,
+                'admission_code': pc,
+                'admission_year': Y,
+                'prev_year': (Y - 1) if Y else None,
+                'exam_type': None,
+                'project_name': None,
+                'candidate_type': ct,
+                'target_region': None,
+                'major_direction': None,
+                'university': None,
+                'current': None,
+                'previous': None,
+            }
+            cur = index.get((pc, mc, ct, Y)) if (Y and pc and mc and ct) else None
+            prev = index.get((pc, mc, ct, Y - 1)) if (Y and pc and mc and ct) else None
+
+            m = (cur[0] if cur else None) or (prev[0] if prev else None)
+            if m is not None:
+                ac = m.admission_code
+                entry['matched'] = True
+                matched_count += 1
+                entry['exam_type'] = ac.exam_type
+                entry['project_name'] = ac.project_name
+                entry['target_region'] = m.target_region
+                entry['major_direction'] = m.major_direction
+                u = ac.university
+                if u is not None:
+                    entry['university'] = {
+                        'school_code': u.school_code,
+                        'name': u.name,
+                        'region': u.region,
+                        'city': u.city,
+                        'city_type': u.city_type,
+                        'education_level': u.education_level,
+                        'school_nature': u.school_nature,
+                        'governing_body': u.governing_body,
+                    }
+            if cur and cur[1] is not None:
+                entry['current'] = self._ad_dict(cur[1], Y)
+            if prev and prev[1] is not None:
+                entry['previous'] = self._ad_dict(prev[1], Y - 1)
+                previous_available += 1
+
+            result.append(entry)
+
+        logger.info("方案录取数据明细组装完成", extra={
+            'plan_id': obj.id,
+            'matched': matched_count,
+            'previous_available': previous_available,
+        })
+        return result
