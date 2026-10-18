@@ -1,6 +1,7 @@
 import logging
 
-from core_data.models import AdmissionMajorCode
+from django.db.models import Q
+from core_data.models import AdmissionCode, AdmissionData, AdmissionMajorCode
 from rest_framework import serializers
 from ..models import Plan
 
@@ -106,6 +107,19 @@ class PlanSerializer(serializers.ModelSerializer):
         ]
 
 
+def _project_suffix(project_name) -> str:
+    """W-11：取 project_name 末尾括号内的内容；无括号返回空串（普通类）。唯一实现，禁止另写一份。"""
+    if not project_name:
+        return ''
+    s = str(project_name).strip()
+    for lb, rb in (('（', '）'), ('(', ')')):
+        if s.endswith(rb):
+            i = s.rfind(lb)
+            if i > 0:
+                return s[i + 1:-1].strip()
+    return ''
+
+
 class PlanDetailSerializer(PlanSerializer):
     """
     方案详情序列化器（W-8）
@@ -115,8 +129,16 @@ class PlanDetailSerializer(PlanSerializer):
 
     设计约束：
     - 只读，不写库；content 保持原始快照不被污染
-    - 批量查询，禁止 N+1（1 次专业代码查询 + 1 次 prefetch 招生数据，共 2 次）
+    - 批量查询，禁止 N+1（W-11：AdmissionCode/AdmissionMajorCode/AdmissionData 共 3 次，与志愿条数无关）
     - 数据缺失一律返回 None，禁止补 0 或用其它年份冒充
+
+    W-11 跨年匹配口径（修复 W-8-OC-2 / W-11-OC-2 错配）：
+    - 当年（Y）键不变：project_code + major_code + candidate_type
+    - 前一年（Y-1）键：university_id + 项目后缀 + 专业名 + candidate_type；
+      project_code 跨年被回收复用、major_code 为院校内流水号会整段重排，均禁止跨年使用
+    - 同键多命中先用 major_code 消歧（恰 1 条才采用），否则弃权 None；严禁取第一条/挑最高分
+    - 项目后缀不入库：读取时由当年命中的 AdmissionCode.project_name 现解析（_project_suffix）
+    - 院校名展示一律取 University.name（当前名）；更名就地更新，university_id 跨年稳定
     """
 
     admission_detail = serializers.SerializerMethodField(
@@ -166,37 +188,61 @@ class PlanDetailSerializer(PlanSerializer):
             'plan_id': obj.id, 'year': Y, 'items': len(items),
         })
 
-        # 1) 逐条解析匹配键（保持与 optimal_plan 等长、同序）
+        # 1) 逐条解析匹配键（沿用 _parse_keys；保持与 optimal_plan 等长、同序）
         parsed = [self._parse_keys(it) if isinstance(it, dict) else (None, None, None) for it in items]
 
-        # 2) 一次性批量查询建索引：{(project_code, major_code, candidate_type, year): (major_row, admission_data)}
-        index = {}
+        # 2) 三次批量查询（W-11，无 N+1；第 3 次单独查 AdmissionData，
+        #    不用反向 JOIN，否则「有码无数据」行取不到专业名/后缀）
+        cur_index = {}     # Y 年：{(project_code, major_code, candidate_type): AdmissionMajorCode}
+        prev_index = {}    # Y-1 年：{(university_id, suffix, major_name, candidate_type): [AdmissionMajorCode]}
+        data_by_amid = {}  # {admission_major_id: AdmissionData}
+        prev_dup = 0
         if Y:
             pcs = sorted({pc for pc, _, _ in parsed if pc})
             if pcs:
-                qs = (AdmissionMajorCode.objects
-                      .filter(admission_code__project_code__in=pcs,
-                              admission_code__admission_year__in=[Y, Y - 1])
-                      .select_related('admission_code', 'admission_code__university', 'major')
-                      .prefetch_related('admission_plans'))
-                for m in qs:
-                    y = m.admission_code.admission_year
-                    key = (m.admission_code.project_code, m.major_code, m.candidate_type, y)
-                    if key in index:
-                        # UniqueConstraint 理论上不允许同年同键多条；兜底取第一条
-                        logger.warning("同年同键录取记录重复，取第一条", extra={
-                            'plan_id': obj.id, 'key': str(key),
+                # 查询①：Y 年项目映射（(年,考试类型,project_code) 全库唯一）；
+                # project_name 用于当年命中后现解析后缀（不入库）
+                pc2uid = {}
+                for row in (AdmissionCode.objects
+                            .filter(admission_year=Y, project_code__in=pcs)
+                            .values('project_code', 'university_id', 'project_name')):
+                    pc2uid[row['project_code']] = row['university_id']
+
+                uids = sorted({uid for uid in pc2uid.values() if uid})
+
+                # 查询②：两年专业码（AdmissionMajorCode 为主表，select_related 携带院校与专业名）
+                majors = (AdmissionMajorCode.objects
+                          .filter(
+                              Q(admission_code__admission_year=Y,
+                                admission_code__project_code__in=pcs) |
+                              Q(admission_code__admission_year=Y - 1,
+                                admission_code__university_id__in=uids)
+                          )
+                          .select_related('admission_code', 'admission_code__university', 'major'))
+                amids = []
+                for m in majors:
+                    ac = m.admission_code
+                    if ac.admission_year == Y:
+                        cur_index[(ac.project_code, m.major_code, m.candidate_type)] = m
+                    else:
+                        # Y-1 年按新键建索引；major 外键为空（无专业名可匹配，全库仅 0.9%）一律不入索、弃权
+                        mname = m.major.major_name if m.major else None
+                        if mname:
+                            key = (ac.university_id, _project_suffix(ac.project_name), mname, m.candidate_type)
+                            prev_index.setdefault(key, []).append(m)
+                    amids.append(m.id)
+
+                # 查询③：录取数据
+                for ad in AdmissionData.objects.filter(admission_major_id__in=amids).order_by('id'):
+                    if ad.admission_major_id in data_by_amid:
+                        # 同一专业代码多条招生数据：取第一条并留痕（理论上不应出现）
+                        logger.warning("同一专业代码存在多条招生数据，取第一条", extra={
+                            'plan_id': obj.id, 'admission_major_id': ad.admission_major_id,
                         })
                         continue
-                    plans = list(m.admission_plans.all())
-                    if len(plans) > 1:
-                        # 同一专业代码下多条招生数据：取第一条并留痕（理论上不应出现）
-                        logger.warning("同一专业代码存在多条招生数据，取第一条", extra={
-                            'plan_id': obj.id, 'key': str(key), 'count': len(plans),
-                        })
-                    index[key] = (m, plans[0] if plans else None)
+                    data_by_amid[ad.admission_major_id] = ad
 
-        # 3) 组装（缺失一律 None；matched=False 亦返回同结构）
+        # 3) 组装（缺失一律 None；matched=False 亦返回同结构；键集合与 W-8 一致）
         result = []
         matched_count = 0
         previous_available = 0
@@ -218,18 +264,16 @@ class PlanDetailSerializer(PlanSerializer):
                 'current': None,
                 'previous': None,
             }
-            cur = index.get((pc, mc, ct, Y)) if (Y and pc and mc and ct) else None
-            prev = index.get((pc, mc, ct, Y - 1)) if (Y and pc and mc and ct) else None
-
-            m = (cur[0] if cur else None) or (prev[0] if prev else None)
-            if m is not None:
-                ac = m.admission_code
+            cur = cur_index.get((pc, mc, ct)) if (pc and mc and ct) else None
+            if cur is not None:
+                # 当年命中：current 与展示信息一律来自 Y 年记录（project_code 键不变）
+                ac = cur.admission_code
                 entry['matched'] = True
                 matched_count += 1
                 entry['exam_type'] = ac.exam_type
                 entry['project_name'] = ac.project_name
-                entry['target_region'] = m.target_region
-                entry['major_direction'] = m.major_direction
+                entry['target_region'] = cur.target_region
+                entry['major_direction'] = cur.major_direction
                 u = ac.university
                 if u is not None:
                     entry['university'] = {
@@ -242,17 +286,43 @@ class PlanDetailSerializer(PlanSerializer):
                         'school_nature': u.school_nature,
                         'governing_body': u.governing_body,
                     }
-            if cur and cur[1] is not None:
-                entry['current'] = self._ad_dict(cur[1], Y)
-            if prev and prev[1] is not None:
-                entry['previous'] = self._ad_dict(prev[1], Y - 1)
-                previous_available += 1
+                cur_ad = data_by_amid.get(cur.id)
+                if cur_ad is not None:
+                    entry['current'] = self._ad_dict(cur_ad, Y)
 
+                # 前一年（Y-1）：university_id + 项目后缀 + 专业名 + candidate_type；
+                # 严禁用 project_code / 仅用 major_code 跨年兜底
+                sfx = _project_suffix(ac.project_name)
+                mname = cur.major.major_name if cur.major else (
+                    it.get('major_name') if isinstance(it, dict) else None)
+                if mname:
+                    cands = prev_index.get((ac.university_id, sfx, mname, ct)) or []
+                    prev_row = None
+                    if len(cands) == 1:
+                        prev_row = cands[0]
+                    elif len(cands) >= 2:
+                        # 同名多码：先用 major_code 精确消歧；仍非唯一 → 弃权 null，严禁取第一条
+                        prev_dup += 1
+                        exact = [r for r in cands if r.major_code == mc]
+                        if len(exact) == 1:
+                            prev_row = exact[0]
+                        else:
+                            logger.warning('跨年同键多命中且无法用专业码消歧，弃权', extra={
+                                'plan_id': obj.id, 'university_id': ac.university_id,
+                                'suffix': sfx, 'major_name': mname,
+                                'candidate_type': ct, 'count': len(cands),
+                            })
+                    if prev_row is not None:
+                        prev_ad = data_by_amid.get(prev_row.id)
+                        if prev_ad is not None:
+                            entry['previous'] = self._ad_dict(prev_ad, Y - 1)
+                            previous_available += 1
             result.append(entry)
 
         logger.info("方案录取数据明细组装完成", extra={
             'plan_id': obj.id,
             'matched': matched_count,
             'previous_available': previous_available,
+            'prev_dup': prev_dup,
         })
         return result
