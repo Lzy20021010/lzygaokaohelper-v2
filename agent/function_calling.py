@@ -187,6 +187,8 @@ def _norm_format(text):
         return "pdf"
     if "excel" in low or "表格" in (text or ""):
         return "excel"
+    if "word" in low or "docx" in low:   # M4-6 三格式统一：规则侧同集合（docx 为输入别名→word，不是格式值）
+        return "word"
     return None
 
 

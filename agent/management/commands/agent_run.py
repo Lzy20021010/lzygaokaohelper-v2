@@ -6,6 +6,7 @@
                                [--simulate-insufficient] [--json] [--strict]
 
 - --dry-run：零 LLM、零真实执行（intent 走规则映射、tool_exec 占位）——PM 确定性验收；
+- --status/--confirmed-by：会话态种子（M4-6 CLI 探针；种子不经状态机，生产路径必须经 hitl.approve 逐级迁移）。
 - --simulate-insufficient：dry_run 下置结果不足，驱动重规划分支（配合 trace 观察放宽）；
 - --strict：终态 error 非空 → 退出码 1（默认图跑完即 0，工具错误落 tool_result 不抛）。
 退出码：0 图跑完；1 --strict 且终态 error 非空；2 前置参数错误 / 图未预期异常。
@@ -35,18 +36,28 @@ class Command(BaseCommand):
                             help="输出完整终态 JSON")
         parser.add_argument("--strict", action="store_true",
                             help="终态 error 非空时退出码 1")
+        parser.add_argument("--status", choices=["待生成", "待确认", "已确认"], default="待生成",
+                            help="会话态种子（仅 CLI 探针用；生产路径必须经 hitl.approve 逐级迁移）")
+        parser.add_argument("--confirmed-by", dest="confirmed_by", type=int, default=None,
+                            help="与 --status 已确认 同用，写入会话态 confirmed_by（审计留痕用）")
 
     def handle(self, *args, **options):
         if options["simulate"] and not options["dry_run"]:
             self.stderr.write("--simulate-insufficient 仅可与 --dry-run 同用")
             raise SystemExit(2)
+        if options["status"] == "已确认" and options["confirmed_by"] is None:
+            self.stderr.write("--status 已确认 必须同时提供 --confirmed-by（审计留痕）")
+            raise SystemExit(2)
+        # M4-6：--status 种子不经状态机（会话态初值，不是迁移）；缺省 待生成 与 HEAD 行为一致
         initial = {
             "user_input": options["input"],
-            "status": STATUS_PENDING_GENERATION,
+            "status": options["status"],
             "trace": [],
             "dry_run": bool(options["dry_run"]),
             "simulate_insufficient": bool(options["simulate"]),
         }
+        if options["confirmed_by"] is not None:
+            initial["confirmed_by"] = options["confirmed_by"]
         if options["student_id"] is not None:
             initial["student_id"] = options["student_id"]
         try:

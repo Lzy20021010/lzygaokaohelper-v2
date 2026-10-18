@@ -18,7 +18,9 @@
 from ai_analysis.services.GradientCalculator import GradientCalculator, GradientParamsError
 from ai_analysis.services.PlanGenerator import HungarianPlanGenerator
 from core_data.models import AdmissionData, AdmissionMajorCode
-from workflow.models import Student
+from workflow.models import Plan, Student
+
+from datetime import datetime
 
 from .base import ToolError, ToolNotReadyError, wrap_tool
 
@@ -57,7 +59,8 @@ SCHEMA_EXPORT_REPORT = {
     "required": ["plan_id", "export_format"],
     "properties": {
         "plan_id": {"type": "integer", "minimum": 1},
-        "export_format": {"type": "string", "enum": ["pdf", "excel"]},
+        # 🔴 与 HTTP 视图 / build_export 同一集合；顺序按 pdf,word,excel（与视图分支顺序一致）
+        "export_format": {"type": "string", "enum": ["pdf", "word", "excel"]},
     },
 }
 
@@ -157,8 +160,55 @@ def batch_fill(student_id, rows, plan_name=None, risk_preference=None, gradient_
 
 
 @wrap_tool(SCHEMA_EXPORT_REPORT,
-           "方案报告导出（pdf/excel）。依赖 M4-6（报告导出整合），本步仅注册契约、显式未就绪",
-           ready=False,
-           not_ready_message="export_report 依赖 M4-6（报告导出整合），本期未就绪")
+           "方案报告导出（pdf/word/excel）：按 plan_id 生成报告文件并落盘到 exports/，"
+           "返回文件名/体积/来源（aigc 或 template）；导出成功由编排层迁移 已确认→已导出",
+           side_effect=True, ready=True)
 def export_report(plan_id, export_format):
-    raise ToolNotReadyError("export_report 依赖 M4-6（报告导出整合），本期未就绪")
+    """M4-6 真实化：渲染复用 workflow/services（与 HTTP 视图同源），落盘 exports/。
+
+    🔴 格式集合与后缀映射唯一来源 = 服务层 _EXT（schema enum 管枚举，工具层
+    不再写第二张表）；不吞渲染/落盘异常；返回值禁 degraded/count 键（防触发重规划）。
+    """
+    from pathlib import Path
+
+    from django.conf import settings
+
+    from workflow.services import PlanExportService
+
+    plan = Plan.objects.select_related('student').filter(id=int(plan_id)).first()
+    if plan is None:
+        raise ToolError("plan_id=%s 不存在" % plan_id)
+
+    try:
+        built = PlanExportService.build_export(plan, export_format)
+    except Exception as e:
+        raise ToolError("%s 渲染失败：%s: %s" % (export_format.upper(), type(e).__name__, e)) from e
+
+    try:
+        export_dir = Path(settings.BASE_DIR) / 'exports'
+        export_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        stored_name = "plan%d_%s.%s" % (int(plan_id), ts, built['ext'])   # 后缀取服务层 ext（单点映射）
+        out_path = export_dir / stored_name
+        out_path.write_bytes(built['bytes'])
+        relative_path = "exports/%s" % stored_name
+        size_on_disk = out_path.stat().st_size
+    except Exception as e:
+        raise ToolError("%s 落盘失败：%s: %s" % (export_format.upper(), type(e).__name__, e)) from e
+
+    fmt_label = {'pdf': 'PDF', 'word': 'Word', 'excel': 'Excel'}.get(export_format, export_format)  # 展示名（非后缀映射，后缀单点在服务层）
+    size_kb = '%.1f' % (size_on_disk / 1024.0)
+    return {
+        "exported": True,
+        "plan_id": int(plan_id),
+        "export_format": export_format,
+        "download_name": built['filename'],
+        "stored_name": stored_name,
+        "relative_path": relative_path,
+        "size_bytes": size_on_disk,
+        "content_type": built['content_type'],
+        "report_source": built['report_source'],
+        "download_endpoint": "POST /workflow/api/plans/%d/export/?export_format=%s" % (int(plan_id), export_format),
+        "status_after": "已导出",
+        "message": "已导出 %s（%s KB），方案状态 已确认 → 已导出" % (fmt_label, size_kb),
+    }

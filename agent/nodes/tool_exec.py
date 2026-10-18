@@ -34,7 +34,9 @@ def _chain_trace(state, summaries):
 def tool_exec_node(state: AgentState) -> dict:
     from django.conf import settings
 
+    from .. import exports
     from ..planning import is_sufficient
+    from ..statemachine import StateTransitionError
     from ..tools import TOOL_REGISTRY, ToolError, validate_and_call
 
     steps = list(state.get("plan_steps") or [])
@@ -69,6 +71,8 @@ def tool_exec_node(state: AgentState) -> dict:
     top_cap = int(settings.AGENT_CONFIG.get("TOOL_DEFAULT_TOP_K", 20))
     accumulated, last_rows, summaries = [], [], []
     error = None
+    export_status = None
+    export_trace = None
     executed = 0
     single_r = None
     single_name = ""
@@ -80,6 +84,15 @@ def tool_exec_node(state: AgentState) -> dict:
         args = dict(step.get("args") or {})
         entry = TOOL_REGISTRY.get(name)
         executed += 1
+        # ① M4-6：仅 export_report——前置校验（非法即 ToolError，不执行、不落盘、不迁移）
+        if name == "export_report":
+            try:
+                exports.assert_can_export(state)
+                exports.assert_plan_scope(state, args.get("plan_id"))
+            except exports.ExportPreconditionError as e:
+                error = "ToolError: %s" % e
+                summaries.append("执行 step %d/%d tool=%s → rows=0｜error=%s" % (idx + 1, n_total, name, error[:80]))
+                break
         if entry is None:
             error = "ToolError: 未知工具 %s" % name
             summaries.append("执行 step %d/%d tool=%s → rows=0｜error=%s" % (idx + 1, n_total, name or "n/a", error))
@@ -106,6 +119,21 @@ def tool_exec_node(state: AgentState) -> dict:
             last_rows = list(rows)
         accumulated.extend(rows)
         summaries.append("执行 step %d/%d tool=%s → rows=%d" % (idx + 1, n_total, name, len(rows)))
+        # ② M4-6：成功且确实产出文件 → 迁移 已确认→已导出；失败分支绝不执行此段
+        if name == "export_report" and isinstance(r, dict) and r.get("exported") is True:
+            chained = dict(state)
+            chained["trace"] = _chain_trace(state, summaries)
+            try:
+                export_delta = exports.mark_exported(
+                    chained, reason="导出成功：%s（%s）"
+                    % (r.get("stored_name"), r.get("report_source")))
+            except StateTransitionError as e:      # 理论上已被 ① 挡住，防御性显式失败
+                error = "StateTransitionError: %s" % e
+                summaries.append("执行 step %d/%d tool=%s → rows=0｜error=%s" % (idx + 1, n_total, name, error[:80]))
+                break
+            export_status = export_delta["status"]
+            export_trace = export_delta["trace"]
+
         last_args = args
         if n_total == 1:
             single_r, single_name = r, name
@@ -132,8 +160,11 @@ def tool_exec_node(state: AgentState) -> dict:
             result["error"] = error
         end_index = (start + executed - 1) if error else n_total
 
-    return {"tool_name": (steps[start] or {}).get("tool") or state.get("tool_name") or "",
-            "tool_args": last_args or dict((steps[start] or {}).get("args") or {}),
-            "tool_result": result,
-            "step_index": end_index,
-            "trace": _chain_trace(state, summaries)}
+    out = {"tool_name": (steps[start] or {}).get("tool") or state.get("tool_name") or "",
+           "tool_args": last_args or dict((steps[start] or {}).get("args") or {}),
+           "tool_result": result,
+           "step_index": end_index,
+           "trace": export_trace or _chain_trace(state, summaries)}
+    if export_status is not None:
+        out.setdefault("status", export_status)   # M4-6：导出成功迁移 已导出（随 delta 带出）
+    return out

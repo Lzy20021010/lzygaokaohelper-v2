@@ -24,6 +24,8 @@ from .state import (
     NODE_PLANNER,
     NODE_TOOL,
     AgentState,
+    STATUS_CONFIRMED,
+    STATUS_EXPORTED,
 )
 
 
@@ -40,6 +42,14 @@ def route_after_tool(state: AgentState) -> str:
     return NODE_PLANNER if replans < max_replans else NODE_ASSEMBLE
 
 
+def route_after_assemble(state: AgentState) -> str:
+    """M4-6：导出终态（已导出）不再过 HITL 确认门，直接 END；其余保持 组装→确认门。
+    偏差 D-5：CLI 探针种子态（已确认+前置拒绝，不迁移）若放行 hitl_gate 将触发
+    已确认→待确认 非法迁移崩图（反例5），故种子态同样 END 收尾（正常会话流状态恒为
+    待生成/待确认，路由行为与 HEAD 逐字一致）。"""
+    return END if state.get("status") in (STATUS_EXPORTED, STATUS_CONFIRMED) else NODE_HITL
+
+
 def build_graph():
     """构建 StateGraph(AgentState) → 编译返回可执行图。"""
     g = StateGraph(AgentState)
@@ -53,7 +63,7 @@ def build_graph():
     g.add_edge(NODE_INTENT, NODE_PLANNER)
     g.add_edge(NODE_PLANNER, NODE_TOOL)
     g.add_conditional_edges(NODE_TOOL, route_after_tool, [NODE_ASSEMBLE, NODE_PLANNER])
-    g.add_edge(NODE_ASSEMBLE, NODE_HITL)
+    g.add_conditional_edges(NODE_ASSEMBLE, route_after_assemble, [NODE_HITL, END])
     g.add_edge(NODE_HITL, END)
     return g.compile()
 

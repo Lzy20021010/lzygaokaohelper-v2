@@ -8,7 +8,8 @@ statemachine.transition 复核置位（待生成→待生成 幂等；若上游�
 🔴 不编造：空候选/degraded → 显式降级文案（优先透传上游 message）；有 error → 带出摘要。
 """
 
-from ..state import AgentState, NODE_ASSEMBLE, STATUS_PENDING_GENERATION
+from ..state import (AgentState, NODE_ASSEMBLE, STATUS_CONFIRMED, STATUS_EXPORTED,
+                   STATUS_PENDING_GENERATION, append_trace)
 
 
 def _row_source(row):
@@ -21,9 +22,13 @@ def assemble_node(state: AgentState) -> dict:
 
     tr = state.get("tool_result") or {}
     error = tr.get("error")
+    exported = bool(tr.get("exported"))   # M4-6：导出结果识别
     if error:
         candidates, sources = [], []
         answer = "执行未成功：%s（系统不编造结果）" % str(error)[:200]
+    elif exported:
+        candidates, sources = [], []
+        answer = tr.get("message") or "已生成导出件（%s）" % tr.get("download_name", "")
     else:
         candidates = list(tr.get("results") or tr.get("rows") or [])
         seen, keys = [], set()
@@ -45,13 +50,19 @@ def assemble_node(state: AgentState) -> dict:
             answer = "检索到 %d 条候选（含引用溯源）：%s" % (len(candidates), " / ".join(cites))
             if len(candidates) > 3:
                 answer += " ……"
-    summary = "组装：candidates=%d sources=%d" % (len(candidates), len(sources))
+    if exported:
+        summary = "组装：导出件 %s（%s）" % (tr.get("download_name") or tr.get("stored_name") or "", tr.get("report_source") or "excel")
+    else:
+        summary = "组装：candidates=%d sources=%d" % (len(candidates), len(sources))
     # M3-5：幂等复核置位经状态机（非法上游状态在此显式抛错）
     delta = {
         "candidates": candidates,
         "sources": sources,
         "answer": answer,
     }
-    delta.update(sm.transition(state, STATUS_PENDING_GENERATION, reason=summary,
-                               node=NODE_ASSEMBLE))
+    if state.get("status") in (STATUS_EXPORTED, STATUS_CONFIRMED):   # M4-6：终态/CLI 种子态不迁移（→待生成 非法；已确认+前置拒绝为合法探针流）
+        delta["trace"] = append_trace(state, NODE_ASSEMBLE, summary)
+    else:
+        delta.update(sm.transition(state, STATUS_PENDING_GENERATION, reason=summary,
+                                   node=NODE_ASSEMBLE))
     return delta

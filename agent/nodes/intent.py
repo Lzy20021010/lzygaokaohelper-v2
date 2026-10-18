@@ -7,7 +7,8 @@
 - 映射失败不崩图：error/intent=unknown 照常写，状态初始化仍执行。
 """
 
-from ..state import AgentState, NODE_INTENT, append_trace
+from ..state import (AgentState, NODE_INTENT, STATUS_CONFIRMED,
+                   STATUS_PENDING_CONFIRM, append_trace)
 
 
 def intent_node(state: AgentState) -> dict:
@@ -43,5 +44,12 @@ def intent_node(state: AgentState) -> dict:
             "error": str(e),
         }
     # M3-5：状态初始化经状态机（未设置→待生成），迁移留痕合并为本节点唯一 trace 条目
+    # M4-6（§3.8 推论·偏差 D-1）：CLI 探针种子 待确认/已确认 为"会话态初值"，不经状态机
+    #（已确认→待生成 属非法迁移，直传必抛 StateTransitionError）；待生成/未设置 路径与
+    #  HEAD 逐字一致（幂等/初始化仍走状态机，trace 条数与文案不受影响）。
+    seed = state.get("status") or None
+    if seed in (STATUS_PENDING_CONFIRM, STATUS_CONFIRMED):
+        delta["trace"] = append_trace(state, NODE_INTENT, summary)
+        return delta
     delta.update(sm.transition(state, sm.initial_status(), reason=summary, node=NODE_INTENT))
     return delta
