@@ -285,15 +285,12 @@ class PlanExportView(BaseWorkflowView, APIView):
             university = vol.get('university_name', '未知')
             major = vol.get('major_name', '未知')
             gradient = vol.get('gradient_label', '')
-            probability = vol.get('probability', 0) * 100
             
             template += f"{i}. {university} - {major}"
-            if gradient or probability > 0:
+            if gradient:
                 parts = []
                 if gradient:
                     parts.append(gradient)
-                if probability > 0:
-                    parts.append(f"录取概率{probability:.1f}%")
                 template += f"（{', '.join(parts)}）"
             template += "\n"
         
@@ -438,17 +435,16 @@ class PlanExportView(BaseWorkflowView, APIView):
                                         ParagraphStyle('Heading', parent=styles['Heading2'], 
                                                      fontName=font_name, fontSize=14)))
                 
-                vol_data = [['序号', '院校', '专业', '梯度', '概率']]
+                vol_data = [['序号', '院校', '专业', '梯度']]
                 for vol in optimal_plan[:5]:
                     vol_data.append([
                         str(vol.get('volunteer_index', '')),
                         vol.get('university_name', ''),
                         vol.get('major_name', ''),
-                        vol.get('gradient_label', ''),
-                        f"{vol.get('probability', 0)*100:.1f}%"
+                        vol.get('gradient_label', '')
                     ])
                 
-                vol_table = Table(vol_data, colWidths=[2*cm, 4*cm, 4*cm, 2*cm, 2*cm])
+                vol_table = Table(vol_data, colWidths=[2*cm, 5*cm, 5*cm, 3*cm])
                 vol_table.setStyle(TableStyle([
                     ('FONTNAME', (0, 0), (-1, -1), font_name),
                     ('FONTSIZE', (0, 0), (-1, -1), 10),
@@ -564,11 +560,11 @@ class PlanExportView(BaseWorkflowView, APIView):
             
             if optimal_plan:
                 doc.add_heading('四、重点志愿推荐（前 5 个）', level=3)
-                vol_table = doc.add_table(rows=min(6, len(optimal_plan)+1), cols=5)
+                vol_table = doc.add_table(rows=min(6, len(optimal_plan)+1), cols=4)
                 vol_table.style = 'Table Grid'
                 
                 # 表头
-                headers = ['序号', '院校', '专业', '梯度', '概率']
+                headers = ['序号', '院校', '专业', '梯度']
                 header_row = vol_table.rows[0].cells
                 for i, header in enumerate(headers):
                     header_row[i].text = header
@@ -581,7 +577,6 @@ class PlanExportView(BaseWorkflowView, APIView):
                     row[1].text = vol.get('university_name', '')
                     row[2].text = vol.get('major_name', '')
                     row[3].text = vol.get('gradient_label', '')
-                    row[4].text = f"{vol.get('probability', 0)*100:.1f}%"
             
             # 保存到响应
             buffer = BytesIO()
@@ -619,7 +614,7 @@ class PlanExportView(BaseWorkflowView, APIView):
         内容包括：
         1. 考生基本信息
         2. 完整的模拟志愿填报表
-        3. 各志愿录取概率
+        3. 各志愿梯度档位
         """
         logger.info("开始导出Excel格式报告", extra={
             'plan_id': plan.id,
@@ -679,7 +674,7 @@ class PlanExportView(BaseWorkflowView, APIView):
             ws.row_dimensions[7].height = 10
             
             # 志愿表头
-            headers = ['志愿序号', '院校代码', '院校名称', '专业代码', '专业名称', '录取概率']
+            headers = ['志愿序号', '院校代码', '院校名称', '专业代码', '专业名称']
             for col, header in enumerate(headers, start=1):
                 cell = ws.cell(row=8, column=col, value=header)
                 cell.font = header_font
@@ -697,11 +692,9 @@ class PlanExportView(BaseWorkflowView, APIView):
                 ws.cell(row=row_idx, column=3, value=vol.get('university_name', '')).alignment = left_alignment
                 ws.cell(row=row_idx, column=4, value=vol.get('major_code', '')).alignment = center_alignment
                 ws.cell(row=row_idx, column=5, value=vol.get('major_name', '')).alignment = left_alignment
-                probability = vol.get('probability', 0)
-                ws.cell(row=row_idx, column=6, value=f"{probability*100:.1f}%").alignment = center_alignment
                 
                 # 设置所有单元格的边框
-                for col in range(1, 7):
+                for col in range(1, 6):
                     ws.cell(row=row_idx, column=col).border = thin_border
             
             # 调整列宽
@@ -710,7 +703,6 @@ class PlanExportView(BaseWorkflowView, APIView):
             ws.column_dimensions['C'].width = 25
             ws.column_dimensions['D'].width = 15
             ws.column_dimensions['E'].width = 25
-            ws.column_dimensions['F'].width = 12
             
             # 保存到响应
             buffer = BytesIO()

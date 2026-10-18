@@ -5,7 +5,7 @@ from rest_framework.exceptions import PermissionDenied
 from core_data.models import AdmissionMajorCode
 from workflow.models import Student
 from .BaseAIAnalysisView import BaseAIAnalysisView
-from ..services.ProbabilityPredictor import AdmissionProbabilityPredictor
+from ..services.GradientPredictor import GradientPredictor
 from ..permissions import AIAnalysisAccessPermission, IsConsultantOrAdmin
 import logging
 
@@ -13,12 +13,12 @@ logger = logging.getLogger(__name__)
 
 class BatchPredictionView(BaseAIAnalysisView, APIView):
     """
-    批量录取概率预测API
+    批量录取档位预测API
 
     功能：
     1. 对同一学生的多个专业进行批量预测
     2. 自动分类冲、稳、保梯度
-    3. 按概率排序
+    3. 按代表分差 Δ 降序排序
 
     权限要求：同上
     """
@@ -26,7 +26,7 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
 
     def post(self, request):
         """
-        批量预测录取概率
+        批量预测录取档位
 
         请求参数：
         {
@@ -47,20 +47,20 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
                 "rush_count": 1,                      # 冲刺院校数
                 "stable_count": 1,                    # 稳妥院校数
                 "safe_count": 1,                      # 保底院校数
-                "predictions": [                      # 预测结果列表（按概率降序）
+                "predictions": [                      # 预测结果列表（按代表分差 Δ 降序）
                     {
                         "admission_major_id": 123,
-                        "probability": 0.8532,
                         "gradient": "safe",
                         "gradient_label": "保底",
-                        "confidence": 0.9234
+                        "confidence": 0.9234,
+                        "score_gap": -3.5
                     },
                     ...
                 ]
             }
         }
         """
-        logger.info("收到批量录取概率预测请求", extra={
+        logger.info("收到批量录取档位预测请求", extra={
             'user_id': request.user.id if request.user.is_authenticated else None,
             'username': getattr(request.user, 'username', None),
             'role': getattr(request.user, 'role', None),
@@ -179,7 +179,7 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
                 logger.debug("将使用各专业的默认招生年份")
 
             # 初始化预测器（可能抛出 FileNotFoundError）
-            predictor = AdmissionProbabilityPredictor()
+            predictor = GradientPredictor()
             logger.info("初始化批量预测器", extra={
                 'predictor_instance': id(predictor),
                 'student_id': student_id,
@@ -213,8 +213,8 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
 
                     predictions.append({
                         'admission_major_id': major_id,
-                        'probability': result['probability'],
                         'gradient': result['gradient'],
+                        'score_gap': (result.get('score_gap') or {}).get('gap_rep'),
                         'gradient_label': result['gradient_label'],
                         'confidence': result['confidence'],
                         'scenario': result.get('scenario', 2)
@@ -222,7 +222,6 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
 
                     logger.info("单个专业预测成功", extra={
                         'admission_major_id': major_id,
-                        'probability': result['probability'],
                         'gradient': result['gradient']
                     })
 
@@ -243,9 +242,9 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
                         'error': str(e)
                     })
 
-            # 按概率降序排序
-            valid_predictions = [p for p in predictions if 'probability' in p]
-            valid_predictions.sort(key=lambda x: x['probability'] or 0.0, reverse=True)  # M3-8: 未定档 probability=None 防御（兼容字段，排序仍按降序）
+            # 按代表分差 Δ 降序排序（未定档 score_gap=None 排尾；Δ 可负，不可用 `or 0.0`）
+            valid_predictions = [p for p in predictions if 'error' not in p]
+            valid_predictions.sort(key=lambda x: (x.get('score_gap') is not None, x.get('score_gap') or 0.0), reverse=True)
             logger.debug("完成预测结果排序", extra={
                 'valid_count': len(valid_predictions),
                 'invalid_count': len(predictions) - len(valid_predictions)

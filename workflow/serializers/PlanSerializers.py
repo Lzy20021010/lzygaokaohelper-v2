@@ -50,7 +50,6 @@ class PlanSerializer(serializers.ModelSerializer):
                     'university_name': v.get('university_name'),
                     'major_name': v.get('major_name'),
                     'gradient_label': v.get('gradient_label'),
-                    'probability': v.get('probability'),
                 }
                 for v in optimal_plan[:5]
             ]

@@ -66,11 +66,11 @@ class StudentPlanListViewTest(APITestCase):
             content={
                 'student_id': self.student1.id,
                 'optimal_plan': [
-                    {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺', 'probability': 0.35},
-                    {'volunteer_index': 2, 'university_name': '清华大学', 'major_name': '软件', 'gradient_label': '冲刺', 'probability': 0.30},
-                    {'volunteer_index': 3, 'university_name': '复旦大学', 'major_name': '人工智能', 'gradient_label': '稳妥', 'probability': 0.55},
-                    {'volunteer_index': 4, 'university_name': '上海交大', 'major_name': '电子', 'gradient_label': '稳妥', 'probability': 0.60},
-                    {'volunteer_index': 5, 'university_name': '浙江大学', 'major_name': '自动化', 'gradient_label': '保底', 'probability': 0.75},
+                    {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺'},
+                    {'volunteer_index': 2, 'university_name': '清华大学', 'major_name': '软件', 'gradient_label': '冲刺'},
+                    {'volunteer_index': 3, 'university_name': '复旦大学', 'major_name': '人工智能', 'gradient_label': '稳妥'},
+                    {'volunteer_index': 4, 'university_name': '上海交大', 'major_name': '电子', 'gradient_label': '稳妥'},
+                    {'volunteer_index': 5, 'university_name': '浙江大学', 'major_name': '自动化', 'gradient_label': '保底'},
                 ],
                 'gradient_distribution': {
                     'rush': {'count': 2, 'label': '冲刺', 'percentage': 40.0},

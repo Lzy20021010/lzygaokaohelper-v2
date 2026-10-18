@@ -290,7 +290,7 @@ class BatchExportView(BaseWorkflowView, APIView):
                 ws.cell(row=4, column=2, value=str(student.rank) if student.rank else '未填写').font = normal_font
                 
                 # 志愿表头
-                headers = ['志愿序号', '院校名称', '专业名称', '梯度', '概率']
+                headers = ['志愿序号', '院校名称', '专业名称', '梯度']
                 for col, header in enumerate(headers, start=1):
                     cell = ws.cell(row=6, column=col, value=header)
                     cell.font = header_font
@@ -307,10 +307,8 @@ class BatchExportView(BaseWorkflowView, APIView):
                     ws.cell(row=row_idx, column=2, value=vol.get('university_name', '')).alignment = left_alignment
                     ws.cell(row=row_idx, column=3, value=vol.get('major_name', '')).alignment = left_alignment
                     ws.cell(row=row_idx, column=4, value=vol.get('gradient_label', '')).alignment = center_alignment
-                    probability = vol.get('probability', 0)
-                    ws.cell(row=row_idx, column=5, value=f"{probability*100:.1f}%").alignment = center_alignment
                     
-                    for col in range(1, 6):
+                    for col in range(1, 5):
                         ws.cell(row=row_idx, column=col).border = thin_border
             
             # 保存

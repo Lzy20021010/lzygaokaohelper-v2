@@ -71,8 +71,7 @@ class ReportGenerationViewTest(APITestCase):
                             'major_name': '计算机科学与技术',
                             'admission_code': '10001',
                             'major_code': '080901',
-                            'gradient_label': '冲刺',
-                            'probability': 0.35
+                            'gradient_label': '冲刺'
                         }
                     ],
                     'gradient_distribution': {

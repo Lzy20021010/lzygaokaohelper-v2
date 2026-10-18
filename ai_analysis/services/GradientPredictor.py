@@ -8,25 +8,23 @@ from .GradientCalculator import GradientCalculator, GradientParamsError  # noqa:
 logger = logging.getLogger(__name__)
 
 
-class AdmissionProbabilityPredictor:
+class GradientPredictor:
     """
-    录取概率预测器（统一入口，M3-8 起内核＝等效分分差法 BC-2/Q7）
+    录取档位预测器（统一入口，内核＝等效分分差法 BC-2/Q7）。
+    不计算概率，只产 gradient / gradient_label / confidence / score_gap。
 
     接口红线（保持不破）：
     - predict() 既有参数（student/admission_major/year/score/rank）名称、顺序、语义不变，
       双调用风格兼容：A) predict(student, admission_major, year)（PlanGenerator/testscripts）
       B) predict(score=..., rank=..., admission_major=..., year=...)（两个预测视图）
-    - 既有返回键保留：probability / gradient / confidence / scenario / model_version /
-      hist_years_used / rank_anchors / gradient_label（probability 自 M3-8 起为兼容字段，
-      业务决策以 gradient 为准——§4.7.1）
-    - 末尾追加可选关键字参数 gradient_params（BC-3 注入通道），返回键只增不减
+    - 既有返回键（CR-006 减键后）：gradient / confidence / scenario / model_version /
+      hist_years_used / rank_anchors / gradient_label
+    - 末尾追加可选关键字参数 gradient_params（BC-3 注入通道）
     """
 
     def __init__(self):
-        self.config = settings.AI_ANALYSIS_CONFIG.get('prediction', {})
         self.kernel = GradientCalculator()
-        logger.info("AdmissionProbabilityPredictor 初始化完成（内核：等效分分差 M3-8）",
-                    extra={'config_keys': list(self.config.keys())})
+        logger.info("GradientPredictor 初始化完成（内核：等效分分差 M3-8）")
 
     def predict(self, student=None, admission_major=None, year=None,
                 score=None, rank=None, gradient_params=None) -> Dict:

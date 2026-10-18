@@ -1,4 +1,4 @@
-"""
+﻿"""
 志愿方案报告生成与导出 API 测试
 
 测试范围：
@@ -92,7 +92,6 @@ class PlanExportViewTest(APITestCase):
                         'admission_code': '10001',
                         'major_code': '080901',
                         'gradient_label': '冲刺',
-                        'probability': 0.35
                     },
                     {
                         'volunteer_index': 2,
@@ -101,7 +100,6 @@ class PlanExportViewTest(APITestCase):
                         'admission_code': '10002',
                         'major_code': '080902',
                         'gradient_label': '稳妥',
-                        'probability': 0.65
                     }
                 ],
                 'gradient_distribution': {
@@ -127,7 +125,6 @@ class PlanExportViewTest(APITestCase):
                         'admission_code': '10003',
                         'major_code': '120201',
                         'gradient_label': '保底',
-                        'probability': 0.85
                     }
                 ],
             },
@@ -411,8 +408,8 @@ class PlanExportViewTest(APITestCase):
         self.assertIn(self.student1.name, str(title_cell))
         
         # 检查表头
-        headers = [ws.cell(row=8, column=col).value for col in range(1, 7)]
-        expected_headers = ['志愿序号', '院校代码', '院校名称', '专业代码', '专业名称', '录取概率']
+        headers = [ws.cell(row=8, column=col).value for col in range(1, 6)]
+        expected_headers = ['志愿序号', '院校代码', '院校名称', '专业代码', '专业名称']
         self.assertEqual(headers, expected_headers)
         
         # 检查志愿数据行数（2 个志愿 + 1 行表头 = 第 9-10 行）

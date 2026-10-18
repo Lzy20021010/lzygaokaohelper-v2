@@ -346,15 +346,12 @@ class AIGCReportGenerator:
             university_name = v.get('university_name', '未知')
             major_name = v.get('major_name', '未知')
             gradient = v.get('gradient_label', '')
-            probability = v.get('probability', 0) * 100
 
             line = f"{i}. {university_name} - {major_name}"
-            if gradient or probability > 0:
+            if gradient:
                 parts = []
                 if gradient:
                     parts.append(gradient)
-                if probability > 0:
-                    parts.append(f"录取概率：{probability:.1f}%")
                 line += f" ({', '.join(parts)})"
             lines.append(line)
 

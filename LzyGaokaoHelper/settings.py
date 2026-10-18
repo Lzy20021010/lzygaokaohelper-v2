@@ -202,16 +202,6 @@ AI_ANALYSIS_CONFIG = {
     'fallback_order': ['qwen', 'rule'],  # 降级顺序（v2：Qwen 主链路，规则引擎保底）
 
     
-    # 录取概率预测配置（v2：位次区间规则）
-    'prediction': {
-        'min_confidence': 0.6,  # 最小置信度阈值
-        'cache_predictions': True,  # 是否缓存预测结果
-        'gradient_thresholds': {  # 冲稳保梯度阈值（⚠️ M3-8 起已被 ['gradient'] 分差口径取代，仅保留兼容）
-            'rush': {'min': 0.0, 'max': 0.4},      # 冲刺：概率 < 0.4
-            'stable': {'min': 0.4, 'max': 0.7},    # 稳妥：0.4 <= 概率 < 0.7
-            'safe': {'min': 0.7, 'max': 1.0},      # 保底：概率 >= 0.7
-        },
-    },
     
     # 冲稳保定档内核配置（M3-8 / BC-2 / BC-3）：
     # 注意：区间仅为「默认值 + 合法域」，生效值优先级 = 入参 > 已保存配置(本期缺省) > 此处默认；

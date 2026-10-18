@@ -4,8 +4,8 @@ from .QwenAnalyzer import QwenDemandAnalyzer
 # 混合策略调度器
 from .DemandAnalysisDispatcher import DemandAnalysisDispatcher
 
-# 录取概率预测服务（位次区间规则）
-from .ProbabilityPredictor import AdmissionProbabilityPredictor
+# 录取档位预测服务（等效分分差）
+from .GradientPredictor import GradientPredictor
 
 # 匈牙利算法志愿方案生成服务
 from .PlanGenerator import HungarianPlanGenerator

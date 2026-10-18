@@ -70,7 +70,7 @@ class BatchExportViewTest(APITestCase):
             type='AI',
             content={
                 'optimal_plan': [
-                    {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺', 'probability': 0.35}
+                    {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺'}
                 ],
             },
             is_final=False
@@ -82,7 +82,7 @@ class BatchExportViewTest(APITestCase):
             type='CS',
             content={
                 'optimal_plan': [
-                    {'volunteer_index': 1, 'university_name': '清华大学', 'major_name': '软件', 'gradient_label': '稳妥', 'probability': 0.60}
+                    {'volunteer_index': 1, 'university_name': '清华大学', 'major_name': '软件', 'gradient_label': '稳妥'}
                 ],
             },
             is_final=True
@@ -95,7 +95,7 @@ class BatchExportViewTest(APITestCase):
             type='SD',
             content={
                 'optimal_plan': [
-                    {'volunteer_index': 1, 'university_name': '复旦大学', 'major_name': '金融', 'gradient_label': '稳妥', 'probability': 0.70}
+                    {'volunteer_index': 1, 'university_name': '复旦大学', 'major_name': '金融', 'gradient_label': '稳妥'}
                 ],
             },
             is_final=True
@@ -417,7 +417,7 @@ class BatchExportViewTest(APITestCase):
             type='AI',
             content={
                 'optimal_plan': [
-                    {'volunteer_index': 1, 'university_name': '浙江大学', 'major_name': '计算机', 'gradient_label': '冲刺', 'probability': 0.40}
+                    {'volunteer_index': 1, 'university_name': '浙江大学', 'major_name': '计算机', 'gradient_label': '冲刺'}
                 ],
             },
             is_final=False

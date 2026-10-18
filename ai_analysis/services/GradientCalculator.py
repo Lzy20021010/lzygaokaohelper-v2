@@ -16,7 +16,7 @@ class GradientCalculator:
     """
     等效分分差定档内核（M3-8，BC-2/Q7 已冻结业务口径）：
     位次 ->（一分一段表 G-5）-> 等效分 -> 与院校历年录取最低分比 Δ -> 冲/稳/保。
-    - 不涉概率；probability 仅为兼容归一化字段（§4.7.1，非业务依据）。
+    - 不涉概率：只产档位（冲/稳/保）与分差 Δ，不计算、不返回任何概率值。
     - VE：BC-1 官方无一分一段表 -> method='manual'，陈列近三年数据，不抛错、不定档（CF-1）。
     - 参数优先级：入参 gradient_params > 已保存配置(本期缺省跳过) > settings 默认（BC-3）。
     - 不编造：换算/取数失败一律跳过并计数；无可用数据 gradient=None。
@@ -239,13 +239,6 @@ class GradientCalculator:
             c *= 0.8
         return round(max(0.30, min(1.0, c)), 4)
 
-    def _probability_compat(self, gap_rep):
-        """§4.7.1 兼容归一化（仅保前端"成功率"展示，非业务决策依据）。"""
-        soft = self._cfg().get('band_soft_bounds', {})
-        s = abs(soft.get('rush', -20)) or 20
-        p = 0.5 + gap_rep / (2.0 * s)
-        return round(min(1.0, max(0.0, p)), 4)
-
     # ---------- 主入口 ----------
 
     def calculate(self, student=None, admission_major=None, year=None,
@@ -264,7 +257,7 @@ class GradientCalculator:
         # ---- VE 分支（BC-1/CF-1）：不抛错、只陈列、人工定档 ----
         if exam_type != 'GK':
             return {
-                'probability': None, 'gradient': None, 'gradient_label': None,
+                'gradient': None, 'gradient_label': None,
                 'confidence': 0.0, 'scenario': scenario,
                 'model_version': self.MODEL_VERSION_VE, 'hist_years_used': 0, 'rank_anchors': None,
                 'method': 'manual', 'grading': 'manual',
@@ -288,7 +281,7 @@ class GradientCalculator:
             converted = student_rank is not None
         if student_rank is None:
             return {
-                'probability': None, 'gradient': None, 'gradient_label': None,
+                'gradient': None, 'gradient_label': None,
                 'confidence': 0.0, 'scenario': scenario,
                 'model_version': self.MODEL_VERSION_GK, 'hist_years_used': 0, 'rank_anchors': None,
                 'method': 'score_gap',
@@ -351,7 +344,7 @@ class GradientCalculator:
         hist_years_used = n_used
         if not gaps:
             return {
-                'probability': None, 'gradient': None, 'gradient_label': None,
+                'gradient': None, 'gradient_label': None,
                 'confidence': round(self.CONFIDENCE_BY_YEARS[0] * (0.8 ** len(skipped_years)), 4),
                 'scenario': scenario,
                 'model_version': self.MODEL_VERSION_GK, 'hist_years_used': hist_years_used, 'rank_anchors': None,
@@ -397,7 +390,6 @@ class GradientCalculator:
             basis.append('无该专业直接历史，采用同地区同类院校参照（D-2）')
 
         return {
-            'probability': self._probability_compat(gap_rep),   # 兼容字段，非业务决策依据（§4.7.1）
             'gradient': band_name,
             'gradient_label': self.GRADIENT_LABELS[band_name],
             'confidence': confidence,

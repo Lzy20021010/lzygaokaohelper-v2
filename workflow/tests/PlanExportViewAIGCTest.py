@@ -85,7 +85,6 @@ class PlanExportViewAIGCTest(APITestCase):
                             'admission_code': '10002',
                             'major_code': '080901',
                             'gradient_label': '冲刺',
-                            'probability': 0.40
                         }
                     ],
                     'gradient_distribution': {

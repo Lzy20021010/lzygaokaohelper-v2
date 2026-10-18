@@ -5,7 +5,7 @@ from rest_framework.exceptions import PermissionDenied
 from core_data.models import AdmissionMajorCode
 from workflow.models import Student
 from .BaseAIAnalysisView import BaseAIAnalysisView
-from ..services.ProbabilityPredictor import AdmissionProbabilityPredictor
+from ..services.GradientPredictor import GradientPredictor
 from ..permissions import AIAnalysisAccessPermission, IsConsultantOrAdmin
 import logging
 
@@ -13,10 +13,10 @@ logger = logging.getLogger(__name__)
 
 class AdmissionPredictionView(BaseAIAnalysisView, APIView):
     """
-    录取概率预测API
+    录取档位预测API
     
     功能：
-    1. 单个专业录取概率预测
+    1. 单个专业梯度档位预测
     2. 批量专业预测（冲稳保梯度分析）
     3. 预测历史记录查询
     
@@ -29,7 +29,7 @@ class AdmissionPredictionView(BaseAIAnalysisView, APIView):
     
     def post(self, request):
         """
-        预测录取概率
+        预测录取档位
         
         请求参数：
         {
@@ -44,18 +44,17 @@ class AdmissionPredictionView(BaseAIAnalysisView, APIView):
         返回结果：
         {
             "success": true,
-            "message": "录取概率预测完成",
+            "message": "录取档位预测完成",
             "data": {
-                "probability": 0.8532,                # 录取概率
                 "gradient": "stable",                 # 梯度标签
                 "gradient_label": "稳妥",             # 中文说明
                 "confidence": 0.9234,                 # 置信度
                 "scenario": 1,                        # 场景（1=当年数据可用，2=参考往年）
-                "model_version": 178                  # 模型版本（树的数量）
+                "model_version": "score-gap-rule-v1"     # 内核版本（规则法）
             }
         }
         """
-        logger.info("收到录取概率预测请求", extra={
+        logger.info("收到录取档位预测请求", extra={
             'user_id': request.user.id if request.user.is_authenticated else None,
             'method': request.method,
             'path': request.path,
@@ -169,8 +168,8 @@ class AdmissionPredictionView(BaseAIAnalysisView, APIView):
                 })
             
             # 执行预测
-            predictor = AdmissionProbabilityPredictor()
-            logger.info("开始执行录取概率预测", extra={
+            predictor = GradientPredictor()
+            logger.info("开始执行录取档位预测", extra={
                 'student_id': student_id,
                 'admission_major_id': admission_major_id,
                 'score': score,
@@ -189,7 +188,6 @@ class AdmissionPredictionView(BaseAIAnalysisView, APIView):
             logger.info("预测成功", extra={
                 'student_id': student_id,
                 'admission_major_id': admission_major_id,
-                'probability': result['probability'],
                 'gradient': result['gradient'],
                 'confidence': result['confidence'],
                 'model_version': result.get('model_version'),
@@ -198,7 +196,7 @@ class AdmissionPredictionView(BaseAIAnalysisView, APIView):
             
             return Response({
                 'success': True,
-                'message': '录取概率预测完成',
+                'message': '录取档位预测完成',
                 'data': result
             }, status=status.HTTP_200_OK)
             

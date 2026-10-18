@@ -65,7 +65,7 @@ class PlanDetailViewTest(APITestCase):
             type='AI',
             content={
                 'optimal_plan': [
-                    {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺', 'probability': 0.35}
+                    {'volunteer_index': 1, 'university_name': '北京大学', 'major_name': '计算机', 'gradient_label': '冲刺'}
                 ],
                 'gradient_distribution': {'rush': {'count': 1}},
                 'total_slots': 1
@@ -280,7 +280,7 @@ class PlanDetailViewTest(APITestCase):
     def _w11_item(self, pc, full, major_name, ct='WL'):
         return {'volunteer_index': 1, 'admission_code': pc, 'major_code': full,
                 'candidate_type': ct, 'university_name': '院校占位', 'major_name': major_name,
-                'gradient_label': '稳', 'probability': 0.3}
+                'gradient_label': '稳'}
 
     def _w11_plan(self, tag, items):
         student = Student.objects.create(

@@ -9,7 +9,7 @@ from django.test import TestCase
 
 from core_data.models import (University, MajorCatalog, AdmissionCode,
                               AdmissionMajorCode, AdmissionData)
-from ai_analysis.services.ProbabilityPredictor import AdmissionProbabilityPredictor
+from ai_analysis.services.GradientPredictor import GradientPredictor
 from ai_analysis.services.GradientCalculator import GradientCalculator, GradientParamsError
 from .score_rank_seed import seed_score_rank_table
 
@@ -64,7 +64,7 @@ class GradientScoreGapTest(TestCase):
                                                          major_code='20', major=cls.maj)
         AdmissionData.objects.create(admission_major=cls.ve_major, planned_enrollment='20',
                                      highest_score='650', lowest_score='640', tuition_fee='6000')
-        cls.entry = AdmissionProbabilityPredictor()
+        cls.entry = GradientPredictor()
 
     # ---------- 内核主链路 ----------
 
@@ -80,8 +80,6 @@ class GradientScoreGapTest(TestCase):
         self.assertEqual(sg['gaps'][2024], 130.0)
         self.assertEqual(sg['reference'], 'direct')
         self.assertIsNotNone(sg['band_over'])              # 140 >= 软上界 30
-        # probability 兼容字段 = clamp(0.5+gap_rep/40)
-        self.assertEqual(r['probability'], 1.0)
 
     def test_gk_rush(self):
         r = self.entry.predict(admission_major=self.majors[2025], year=2025, rank='120000')
@@ -97,7 +95,7 @@ class GradientScoreGapTest(TestCase):
 
     def test_redline_keys_present(self):
         r = self.entry.predict(admission_major=self.majors[2025], year=2025, rank='30000')
-        for k in ('probability', 'gradient', 'confidence', 'scenario', 'model_version',
+        for k in ('gradient', 'confidence', 'scenario', 'model_version',
                   'hist_years_used', 'rank_anchors', 'gradient_label'):
             self.assertIn(k, r)
 
@@ -130,7 +128,6 @@ class GradientScoreGapTest(TestCase):
     def test_insufficient_no_fabrication(self):
         r = self.entry.predict(admission_major=self.majors[2025], year=2025)
         self.assertIsNone(r['gradient'])
-        self.assertIsNone(r['probability'])
         self.assertEqual(r['score_gap']['status'], 'insufficient_input')
         self.assertIn('display_data', r)
 
@@ -141,7 +138,6 @@ class GradientScoreGapTest(TestCase):
         self.assertEqual(r['method'], 'manual')
         self.assertEqual(r['grading'], 'manual')
         self.assertIsNone(r['gradient'])
-        self.assertIsNone(r['probability'])
         self.assertEqual(r['model_version'], 've-manual-v1')
         self.assertTrue(r['display_data'])
         # CF-1：不产生任何位次换算痕迹
@@ -191,7 +187,7 @@ class GradientScoreGapTest(TestCase):
         cfg = self._deep_cfg()
         cfg['gradient']['profiles']['default'] = {'rush': {'max': 150}, 'stable': {'min': 150, 'max': 190}, 'safe': {'min': 190}}
         with override_settings(AI_ANALYSIS_CONFIG=cfg):
-            r = AdmissionProbabilityPredictor().predict(
+            r = GradientPredictor().predict(
                 admission_major=self.majors[2025], year=2025, rank='30000')
         self.assertEqual(r['gradient'], 'rush')      # gap_rep 140 < 200
 

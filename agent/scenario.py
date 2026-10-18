@@ -6,7 +6,7 @@
 - build_plan_content：candidates → Plan.content（顶层键对齐 PlanGenerator 既有输出：
   source/student_id/optimal_plan/gradient_distribution/ungraded_count/total_slots/
   generated_at）；🔴 纯函数只读、**只填候选行实际存在的键**（缺项不占位不臆造）、
-  **不含 success_rate**（CR-004 全量移除口径）；probability 为兼容展示字段可保留。
+  **不含 success_rate**（CR-004）；**不含 probability**（CR-006）。
 - commit_plan：🔴 **全项目唯一 Plan 写入口**——写库前必须先过
   statemachine.assert_can_write（非 已确认 必抛）；空候选拒写（不落空壳）；
   类型白名单 AI/CS/SD；方案名四级回退、超 50 截断（Plan.name max_length）；
@@ -29,7 +29,7 @@ ALLOWED_PLAN_TYPES = ("AI", "CS", "SD")
 # optimal_plan 项直接取候选行的键（只填存在者）；梯度四键取自 row["gradient"] 子字典
 _ROW_KEYS = ("admission_data_id", "admission_major_id", "university_name", "major_name",
              "admission_year", "exam_type", "candidate_type_display", "citation")
-_GRADIENT_KEYS = ("gradient", "gradient_label", "probability", "score_gap")
+_GRADIENT_KEYS = ("gradient", "gradient_label", "score_gap")
 _BAND_LABELS = {"rush": "冲刺", "stable": "稳妥", "safe": "保底"}
 
 

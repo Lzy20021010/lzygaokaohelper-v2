@@ -157,14 +157,11 @@ class AdmissionPredictionAPITestCase(APITestCase):
 
         # 断言预测结果包含必要字段
         prediction = result['data']
-        self.assertIn('probability', prediction)
+        self.assertNotIn('probability', prediction)  # CR-006：契约已删键
         self.assertIn('gradient', prediction)
         self.assertIn('gradient_label', prediction)
         self.assertIn('confidence', prediction)
 
-        # 断言概率值范围
-        self.assertGreaterEqual(prediction['probability'], 0.0)
-        self.assertLessEqual(prediction['probability'], 1.0)
 
     # 测试缺少必要参数
     def test_single_prediction_missing_params(self):
@@ -259,13 +256,13 @@ class AdmissionPredictionAPITestCase(APITestCase):
         # 验证：如果有成功的预测，则验证其结构和排序
         predictions = result['predictions']
         if len(predictions) > 0:
-            # 验证按概率降序排序（M3-8：未定档 probability=None 视为最低，排尾）
-            probs = [(p['probability'] if p['probability'] is not None else 0.0) for p in predictions]
-            for a, b in zip(probs, probs[1:]):
+            # 验证按代表分差 Δ 降序排序（未定档 score_gap=None 一律排尾）
+            keys = [(p.get('score_gap') is not None, p.get('score_gap') or 0.0) for p in predictions]
+            for a, b in zip(keys, keys[1:]):
                 self.assertGreaterEqual(a, b)
             for p2 in predictions:
-                if p2['probability'] is None:
-                    self.assertIsNone(p2['gradient'], 'probability=None 时档位必须为 None（未定档）')
+                if p2.get('score_gap') is None:
+                    self.assertIsNone(p2['gradient'], 'score_gap=None 时档位必须为 None（未定档）')
 
     # 测试空专业列表
     def test_batch_prediction_empty_list(self):

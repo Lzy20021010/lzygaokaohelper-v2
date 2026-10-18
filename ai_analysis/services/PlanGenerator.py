@@ -2,7 +2,7 @@ from common.utils.CacheManager import CacheManager
 from django.conf import settings
 from scipy.optimize import linear_sum_assignment
 from core_data.models import AdmissionMajorCode, AdmissionData
-from .ProbabilityPredictor import AdmissionProbabilityPredictor
+from .GradientPredictor import GradientPredictor
 import numpy as np
 import hashlib
 import logging
@@ -29,7 +29,7 @@ class HungarianPlanGenerator:
     }
     
     def __init__(self):
-        self.predictor = AdmissionProbabilityPredictor()
+        self.predictor = GradientPredictor()
         
         # 风险偏好权重配置
         self.risk_weights = {
@@ -114,16 +114,15 @@ class HungarianPlanGenerator:
             logger.warning("未找到符合条件的招生专业", extra={'student_id': student.id})
             raise ValueError("未找到符合条件的招生专业")
 
-        # 一次预测：概率(兼容)/梯度(分差内核)/Δ/生效参数留痕
-        probabilities, gradients, gaps, effective_params = self._predict_all_probabilities(
+        # 一次预测：梯度(分差内核)/Δ/生效参数留痕
+        gradients, gaps, effective_params = self._predict_all_gradients(
             student, candidate_majors, gradient_params)
-        logger.info("完成所有候选专业档位计算", extra={'predicted_count': len(probabilities)})
+        logger.info("完成所有候选专业档位计算", extra={'predicted_count': len(gradients)})
 
         # 构建代价矩阵（分差口径）
         cost_matrix = self._build_cost_matrix(
             student,
             candidate_majors,
-            probabilities,
             gradients,
             gaps,
             preferences,
@@ -140,7 +139,7 @@ class HungarianPlanGenerator:
         result = self._generate_result(
             student,
             candidate_majors,
-            probabilities,
+            None,
             gradients,
             gaps,
             optimal_assignment,
@@ -212,10 +211,10 @@ class HungarianPlanGenerator:
             logger.warning("无符合条件的候选专业", extra={'student_id': student.id})
             return []
 
-        # 一次预测：概率(兼容)/梯度(分差内核)/Δ/生效参数留痕
-        probabilities, gradients, gaps, _effective = self._predict_all_probabilities(
+        # 一次预测：梯度(分差内核)/Δ/生效参数留痕
+        gradients, gaps, _effective = self._predict_all_gradients(
             student, candidate_majors, gradient_params)
-        logger.info("完成所有候选专业档位计算", extra={'predicted_count': len(probabilities)})
+        logger.info("完成所有候选专业档位计算", extra={'predicted_count': len(gradients)})
 
         # 构建完整的参考数据
         reference_data = []
@@ -265,10 +264,10 @@ class HungarianPlanGenerator:
                     'tuition_fee': self._parse_tuition_fee(admission_data.tuition_fee) if admission_data else None,  # 收费标准
                     'remarks': str(admission_data.remarks) if admission_data and admission_data.remarks else None,  # 备注
                     
-                    # 录取概率（兼容字段）与 M3-8 分差档位
-                    'probability': float(probabilities.get(major.id, 0.0)),
+                    # M3-8 分差档位与代表分差
                     'gradient': gradients.get(major.id),
                     'gradient_label': self._get_gradient_chinese_label(gradients.get(major.id)),
+                    'score_gap': gaps.get(major.id),
                 }
                 
                 reference_data.append(item)
@@ -287,8 +286,8 @@ class HungarianPlanGenerator:
             'final_count': len(reference_data)
         })
 
-        # 按录取概率降序排序
-        reference_data.sort(key=lambda x: x['probability'] or 0.0, reverse=True)
+        # 按代表分差 Δ 降序排序（未定档 score_gap=None 一律排尾；Δ 可负，不可用 `or 0.0`）
+        reference_data.sort(key=lambda x: (x['score_gap'] is not None, x['score_gap'] or 0.0), reverse=True)
 
         # 添加序号
         for i, item in enumerate(reference_data, 1):
@@ -426,28 +425,25 @@ class HungarianPlanGenerator:
         logger.info("候选专业筛选完成", extra={'result_count': len(result), 'max_limit': max_limit})
         return result
 
-    # 批量预测所有候选专业的录取概率
-    def _predict_all_probabilities(self, student, candidate_majors, gradient_params=None):
+    def _predict_all_gradients(self, student, candidate_majors, gradient_params=None):
         """
-        批量计算所有候选专业的档位与分差（M3-8：一次预测同时收集 概率/梯度/Δ/生效参数留痕）
+        批量计算所有候选专业的档位与分差（M3-8）
 
         Returns:
-            tuple: (probabilities, gradients, gaps, effective_params)
+            tuple: (gradients, gaps, effective_params)
         """
         logger.info("开始批量录取档位计算", extra={
             'student_id': student.id,
             'candidate_count': len(candidate_majors)
         })
 
-        probabilities, gradients, gaps = {}, {}, {}
+        gradients, gaps = {}, {}
         effective_params = None
         success_count = fail_count = 0
 
         for major in candidate_majors:
             try:
                 pred_result = self.predictor.predict(student, major, gradient_params=gradient_params)
-                prob = pred_result.get('probability')
-                probabilities[major.id] = float(prob) if prob is not None else 0.0
                 gradients[major.id] = pred_result.get('gradient')
                 sg = pred_result.get('score_gap') or {}
                 gaps[major.id] = sg.get('gap_rep')
@@ -465,7 +461,6 @@ class HungarianPlanGenerator:
                     'major_id': major.id,
                     'major_name': getattr(getattr(major, 'major', None), 'major_name', '未知')
                 })
-                probabilities[major.id] = 0.0
                 gradients[major.id] = None
                 gaps[major.id] = None
                 fail_count += 1
@@ -475,12 +470,12 @@ class HungarianPlanGenerator:
             'fail_count': fail_count,
             'total_count': len(candidate_majors)
         })
-        return probabilities, gradients, gaps, effective_params
+        return gradients, gaps, effective_params
 
-    def _build_cost_matrix(self, student, candidate_majors, probabilities, gradients, gaps,
+    def _build_cost_matrix(self, student, candidate_majors, gradients, gaps,
                            preferences, risk_preference, effective_gap_ranges=None):
         """
-        构建代价矩阵（M3-8 口径：梯度适配度使用分差 fit；probability 不参与定档）
+        构建代价矩阵（M3-8 口径：梯度适配度使用分差 fit）
 
         代价 = 1 - (梯度适配 × 0.6 + 地域匹配 × 0.2 + 专业匹配 × 0.2)
         """
@@ -635,7 +630,7 @@ class HungarianPlanGenerator:
     def _generate_result(self, student, candidate_majors, probabilities, gradients, gaps,
                          assignment, risk_preference, effective_params=None):
         """
-        生成最终志愿方案结果（M3-8：梯度/分差来自等效分分差内核；probability 为兼容字段）
+        生成最终志愿方案结果（M3-8：梯度/分差来自等效分分差内核）
         """
         logger.info("开始生成最终方案结果", extra={
             'student_id': student.id,
@@ -650,7 +645,6 @@ class HungarianPlanGenerator:
 
         for i, j in zip(row_ind, col_ind):
             major = candidate_majors[j]
-            prob = probabilities.get(major.id, 0.0)
             gradient = gradients.get(major.id)   # 内核档位；None=未定档（VE人工/数据不足）
 
             if gradient in gradient_counts:
@@ -687,8 +681,7 @@ class HungarianPlanGenerator:
                 'tuition_fee': self._parse_tuition_fee(admission_data.tuition_fee) if admission_data else None,
                 'remarks': str(admission_data.remarks) if admission_data and admission_data.remarks else None,
 
-                # 预测数据（probability 为兼容字段；业务决策以 gradient 为准——M3-8/Q9）
-                'probability': float(round(prob, 4)),
+                # 预测数据（M3-8/Q9：档位与代表分差）
                 'gradient': gradient,
                 'gradient_label': self._get_gradient_chinese_label(gradient),
                 'score_gap': gaps.get(major.id),  # 代表分差Δ（可空；供前端/审计展示）
@@ -742,16 +735,6 @@ class HungarianPlanGenerator:
             'ungraded_count': ungraded_count
         })
         return result
-
-    # 根据概率获取梯度标签
-    # 取梯度标签（M3-8：档位由内核分差法产出，本函数不再按概率判档）
-    def _get_gradient_label(self, probability, thresholds=None, gradient=None):
-        """
-        【M3-8 / Q9 口径统一】不再使用概率阈值判档。
-        probability / thresholds 参数仅为历史调用签名兼容保留，已不参与决策；
-        实际档位由调用方传入的内核结果 gradient（'rush'/'stable'/'safe'）给出，缺失时 None（未定档）。
-        """
-        return gradient if gradient in ('rush', 'stable', 'safe') else None
 
     # 获取梯度中文标签
     def _get_gradient_chinese_label(self, gradient):

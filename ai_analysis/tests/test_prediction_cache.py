@@ -107,10 +107,9 @@ class PredictionCacheAPITestCase(APITestCase):
         self.assertEqual(response1.status_code, status.HTTP_200_OK)
         self.assertEqual(response2.status_code, status.HTTP_200_OK)
 
-        # 概率值应该相同
-        prob1 = response1.data['data']['probability']
-        prob2 = response2.data['data']['probability']
-        self.assertEqual(prob1, prob2)
+        # 档位与置信度应该相同（缓存命中判据不变）
+        for key in ('gradient', 'confidence'):
+            self.assertEqual(response1.data['data'][key], response2.data['data'][key])
 
     # 测试不同参数不会命中缓存
     def test_cache_invalidates_on_different_params(self):
