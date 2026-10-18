@@ -1,4 +1,5 @@
 import logging
+import re
 
 from django.db.models import Q
 from core_data.models import AdmissionCode, AdmissionData, AdmissionMajorCode
@@ -119,6 +120,27 @@ def _project_suffix(project_name) -> str:
     return ''
 
 
+
+_REGION_BRACKET_RE = re.compile(r'[（(].*?[)）]')
+
+
+def _norm_region(value):
+    """W-12：地市/定向地区归一化，用于跨年匹配键（不入库、不改数据）。
+
+    规则：
+      1. None / 空串 -> None
+      2. 取换行前首行（兼容 '福州\n（不含平潭）' 存储形态）
+      3. 去掉中英文括号及其内容：'福州（不含平潭）' -> '福州'
+      4. strip；结果为空串 -> None
+    严禁模糊匹配、严禁把 '泉州台商投资区' 归并成 '泉州'（不同招生单元，宁可不匹配）。
+    """
+    if not value:
+        return None
+    text = str(value).split('\n')[0]
+    text = _REGION_BRACKET_RE.sub('', text).strip()
+    return text or None
+
+
 class PlanDetailSerializer(PlanSerializer):
     """
     方案详情序列化器（W-8）
@@ -133,7 +155,7 @@ class PlanDetailSerializer(PlanSerializer):
 
     W-11 跨年匹配口径（修复 W-8-OC-2 / W-11-OC-2 错配）：
     - 当年（Y）键不变：project_code + major_code + candidate_type
-    - 前一年（Y-1）键：university_id + 项目后缀 + 专业名 + candidate_type；
+    - 前一年（Y-1）键：university_id + 项目后缀 + 专业名 + candidate_type + 地市（W-12）；
       project_code 跨年被回收复用、major_code 为院校内流水号会整段重排，均禁止跨年使用
     - 同键多命中先用 major_code 消歧（恰 1 条才采用），否则弃权 None；严禁取第一条/挑最高分
     - 项目后缀不入库：读取时由当年命中的 AdmissionCode.project_name 现解析（_project_suffix）
@@ -160,12 +182,13 @@ class PlanDetailSerializer(PlanSerializer):
         return (pc or None, mc or None, ct)
 
     @staticmethod
-    def _ad_dict(ad, year):
+    def _ad_dict(ad, year, region=None):
         """AdmissionData → 展示字典；分数/位次为 CharField 原值字符串，禁止数值转换"""
         if ad is None:
             return None
         return {
             'year': year,
+            'target_region': region,      # W-12：原始值（非归一化），供前端标注地市
             'planned_enrollment': ad.planned_enrollment,
             'highest_score': ad.highest_score,
             'lowest_score': ad.lowest_score,
@@ -193,7 +216,7 @@ class PlanDetailSerializer(PlanSerializer):
         # 2) 三次批量查询（W-11，无 N+1；第 3 次单独查 AdmissionData，
         #    不用反向 JOIN，否则「有码无数据」行取不到专业名/后缀）
         cur_index = {}     # Y 年：{(project_code, major_code, candidate_type): AdmissionMajorCode}
-        prev_index = {}    # Y-1 年：{(university_id, suffix, major_name, candidate_type): [AdmissionMajorCode]}
+        prev_index = {}    # Y-1 年：{(university_id, suffix, major_name, candidate_type, region): [AdmissionMajorCode]}
         data_by_amid = {}  # {admission_major_id: AdmissionData}
         prev_dup = 0
         if Y:
@@ -227,7 +250,13 @@ class PlanDetailSerializer(PlanSerializer):
                         # Y-1 年按新键建索引；major 外键为空（无专业名可匹配，全库仅 0.9%）一律不入索、弃权
                         mname = m.major.major_name if m.major else None
                         if mname:
-                            key = (ac.university_id, _project_suffix(ac.project_name), mname, m.candidate_type)
+                            key = (
+                                ac.university_id,
+                                _project_suffix(ac.project_name),
+                                mname,
+                                m.candidate_type,
+                                _norm_region(m.target_region),   # ← W-12：地市级招生单元
+                            )
                             prev_index.setdefault(key, []).append(m)
                     amids.append(m.id)
 
@@ -287,15 +316,16 @@ class PlanDetailSerializer(PlanSerializer):
                     }
                 cur_ad = data_by_amid.get(cur.id)
                 if cur_ad is not None:
-                    entry['current'] = self._ad_dict(cur_ad, Y)
+                    entry['current'] = self._ad_dict(cur_ad, Y, cur.target_region)
 
-                # 前一年（Y-1）：university_id + 项目后缀 + 专业名 + candidate_type；
-                # 严禁用 project_code / 仅用 major_code 跨年兜底
+                # 前一年（Y-1）：university_id + 项目后缀 + 专业名 + candidate_type + 地市（W-12）；
+                # 严禁用 project_code / 仅用 major_code 跨年兜底；cur_region 无匹配即弃权（严禁跨地市兜底）
                 sfx = _project_suffix(ac.project_name)
                 mname = cur.major.major_name if cur.major else (
                     it.get('major_name') if isinstance(it, dict) else None)
                 if mname:
-                    cands = prev_index.get((ac.university_id, sfx, mname, ct)) or []
+                    cur_region = _norm_region(cur.target_region)      # 当年地市，取 Y 年命中行
+                    cands = prev_index.get((ac.university_id, sfx, mname, ct, cur_region)) or []
                     prev_row = None
                     if len(cands) == 1:
                         prev_row = cands[0]
@@ -310,11 +340,12 @@ class PlanDetailSerializer(PlanSerializer):
                                 'plan_id': obj.id, 'university_id': ac.university_id,
                                 'suffix': sfx, 'major_name': mname,
                                 'candidate_type': ct, 'count': len(cands),
+                                'cur_region': cur_region,
                             })
                     if prev_row is not None:
                         prev_ad = data_by_amid.get(prev_row.id)
                         if prev_ad is not None:
-                            entry['previous'] = self._ad_dict(prev_ad, Y - 1)
+                            entry['previous'] = self._ad_dict(prev_ad, Y - 1, prev_row.target_region)
                             previous_available += 1
             result.append(entry)
 

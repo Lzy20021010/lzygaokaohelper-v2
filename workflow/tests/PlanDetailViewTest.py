@@ -1,4 +1,4 @@
-"""
+﻿"""
 志愿方案详情 API 测试
 
 测试范围：
@@ -388,3 +388,67 @@ class PlanDetailViewTest(APITestCase):
         self.assertEqual(entry['previous']['lowest_score'], '460')
         self.assertEqual(entry['previous']['year'], self.W11_PREV)
         self.assertEqual(entry['admission_code'], '8888')  # 当年代号不变
+    # ================================================================
+    # W-12：跨年匹配键纳入地市级招生单元（修 W-11-OC-4 分市错配）
+    # ================================================================
+
+    def _w12_amc_region(self, amc, region):
+        amc.target_region = region
+        amc.save()
+        return amc
+
+    # 用例1：分市命中——当年福州(不含平潭) mc002/455；上年同市 mc001/450，
+    # 旧四键会同码消歧误取上年 mc002=龙岩(490)；W-12 五键必须取到福州 450
+    def test_w12_region_keyed_previous_match(self):
+        uni = self._w11_university('99007', 'W12邮政学院')
+        major = self._w11_major('邮政快递运营管理')
+        ac_y = self._w11_project(self.W11_Y, '4321', uni, 'W12邮政学院')
+        ac_p = self._w11_project(self.W11_PREV, '1234', uni, 'W12邮政学院')
+        m_y_fz = self._w12_amc_region(self._w11_amc(ac_y, 'WL', '002', major), '福州（不含平潭）')
+        self._w11_data(m_y_fz, '455')
+        m_y_ly = self._w12_amc_region(self._w11_amc(ac_y, 'WL', '003', major), '龙岩')
+        self._w11_data(m_y_ly, '494')
+        m_p_fz = self._w12_amc_region(self._w11_amc(ac_p, 'WL', '001', major), '福州')
+        self._w11_data(m_p_fz, '450')
+        m_p_ly = self._w12_amc_region(self._w11_amc(ac_p, 'WL', '002', major), '龙岩')
+        self._w11_data(m_p_ly, '490')
+
+        entry = self._w11_detail_entry(self._w11_plan('w12a', [self._w11_item('4321', '4321002', '邮政快递运营管理')]))
+        self.assertEqual(entry['current']['lowest_score'], '455')
+        self.assertIsNotNone(entry['previous'])
+        self.assertEqual(entry['previous']['lowest_score'], '450')          # 福州的，不得是龙岩 490
+        self.assertIn('福州', entry['previous']['target_region'])
+        self.assertEqual(entry['target_region'], '福州（不含平潭）')          # 当年原始值不被归一化
+
+    # 用例2：地市无匹配即弃权——当年泉州 LS；上年同专业 LS 只有龙岩(425)
+    def test_w12_region_mismatch_yields_null(self):
+        uni = self._w11_university('99008', 'W12邮电二院')
+        major = self._w11_major('邮政快递运营管理')
+        ac_y = self._w11_project(self.W11_Y, '4322', uni, 'W12邮电二院')
+        ac_p = self._w11_project(self.W11_PREV, '4322', uni, 'W12邮电二院')
+        m_y = self._w12_amc_region(self._w11_amc(ac_y, 'LS', '001', major), '泉州')
+        self._w11_data(m_y, '505')
+        m_p = self._w12_amc_region(self._w11_amc(ac_p, 'LS', '001', major), '龙岩')
+        self._w11_data(m_p, '425')
+
+        entry = self._w11_detail_entry(self._w11_plan('w12b', [self._w11_item('4322', '4322001', '邮政快递运营管理', ct='LS')]))
+        self.assertEqual(entry['current']['lowest_score'], '505')
+        self.assertIsNone(entry['previous'])          # 旧四键会张冠李戴取 425
+
+    # 用例3：previous 键集合含 target_region（9 键），current 同步透出
+    def test_w12_previous_has_target_region(self):
+        uni = self._w11_university('99009', 'W12地市区')
+        major = self._w11_major('软件工程')
+        ac_y = self._w11_project(self.W11_Y, '4323', uni, 'W12地市区')
+        ac_p = self._w11_project(self.W11_PREV, '4323', uni, 'W12地市区')
+        m_y = self._w12_amc_region(self._w11_amc(ac_y, 'WL', '001', major), '三明')
+        self._w11_data(m_y, '512')
+        m_p = self._w12_amc_region(self._w11_amc(ac_p, 'WL', '001', major), '三明')
+        self._w11_data(m_p, '500')
+
+        entry = self._w11_detail_entry(self._w11_plan('w12c', [self._w11_item('4323', '4323001', '软件工程')]))
+        expected_keys = {'year', 'target_region', 'planned_enrollment', 'highest_score',
+                         'lowest_score', 'average_score', 'admission_rank', 'tuition_fee', 'remarks'}
+        self.assertEqual(set(entry['previous'].keys()), expected_keys)
+        self.assertEqual(entry['previous']['target_region'], '三明')
+        self.assertEqual(entry['current']['target_region'], '三明')
