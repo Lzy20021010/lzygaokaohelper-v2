@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from . import BaseWorkflowView
 from ..models import Plan, Student
 from ..permissions import WorkflowAccessPermission
+from ..services.PlanExportService import display_name, export_filename   # M4-6-OC-2：命名复用单点，禁止另起炉灶
 import zipfile
 import logging
 
@@ -251,11 +252,11 @@ class BatchExportView(BaseWorkflowView, APIView):
             
             # 为每个方案创建一个 sheet
             for idx, plan in enumerate(plans):
-                ws = wb.create_sheet(title=f"方案{idx+1}-{plan.student.name}")
+                ws = wb.create_sheet(title=f"方案{idx+1}-{display_name(plan)}")
                 
                 logger.debug("正在生成方案工作表", extra={
                     'plan_id': plan.id,
-                    'student_name': plan.student.name,
+                    'student_name': display_name(plan),
                     'worksheet_index': idx + 1
                 })
 
@@ -276,7 +277,7 @@ class BatchExportView(BaseWorkflowView, APIView):
                 # 标题
                 ws.merge_cells('A1:E1')
                 title_cell = ws['A1']
-                title_cell.value = f"{plan.name} - {plan.student.name}"
+                title_cell.value = f"{plan.name} - {display_name(plan)}"
                 title_cell.font = title_font
                 title_cell.alignment = center_alignment
                 
@@ -359,10 +360,10 @@ class BatchExportView(BaseWorkflowView, APIView):
                     # 根据格式导出
                     if export_format == 'pdf':
                         response = exporter._export_pdf(plan, request)
-                        filename = f"志愿方案_{plan.id}_{plan.student.name}.pdf"
+                        filename = export_filename(plan, 'pdf')
                     else:  # word
                         response = exporter._export_word(plan, request)
-                        filename = f"志愿方案_{plan.id}_{plan.student.name}.docx"
+                        filename = export_filename(plan, 'word')
                     
                     # 将文件添加到 ZIP
                     if hasattr(response, 'content'):
