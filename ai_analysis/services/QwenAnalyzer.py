@@ -336,9 +336,9 @@ class QwenDemandAnalyzer:
                         'text_preview': text[:50]
                     })
                     if not recorded:
+                        latency_ms = int((datetime.now() - start_time).total_seconds() * 1000)
                         record(source="ai_analysis.QwenAnalyzer", model=model_name,
-                               latency_ms=int((datetime.now() - start_time)
-                                              * 1000),
+                               latency_ms=latency_ms,
                                ok=False, attempt=attempt + 1, error=str(e)[:300])
                     raise RuntimeError(error_detail)
                 else:
