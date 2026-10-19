@@ -96,6 +96,16 @@ class AgentState(TypedDict, total=False):
 
     trace: list              # 节点轨迹 [{node, ts, summary}] → 可观测
 
+
+    # M4-5 可观测：每次 LLM 调用一条 {source, model, input/output/total_tokens, latency_ms}
+
+
+    # 🔴 必须在此声明，未声明的键会被 langgraph 状态图丢弃（见本文件 simulate_insufficient 上方注释）
+
+
+    usage: list
+
+
     error: str
 
     # 🔴 M3-1 冒烟专用输入通道（agent_smoke --insufficient 置 True；
@@ -133,9 +143,15 @@ class AgentState(TypedDict, total=False):
 
 
 
-def append_trace(state, node, summary):
+def append_trace(state, node, summary, usage=None):
 
-    """返回**新的** trace 列表（不原地修改）。每条 {node, ts, summary}，顺序与图一致。"""
+    """返回**新的** trace 列表（不原地修改）。每条 {node, ts, summary}，顺序与图一致。
+
+ 
+
+    M4-5：usage=None 时条目与 HEAD 逐字节相同；非 None 时加第 4 键 "usage"（仅 LLM 路径）。
+
+    """
 
     entry = {
 
@@ -147,5 +163,10 @@ def append_trace(state, node, summary):
 
     }
 
+    if usage is not None:
+
+        entry["usage"] = usage
+
     return list(state.get("trace") or []) + [entry]
+
 

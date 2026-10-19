@@ -1,6 +1,7 @@
 from common.utils.CacheManager import CacheManager
 from dashscope import MultiModalConversation
 from .dashscope_setup import setup_dashscope
+from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
 setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from datetime import datetime
 from django.conf import settings
@@ -278,6 +279,7 @@ class QwenDemandAnalyzer:
         start_time = datetime.now()
 
         for attempt in range(self.max_retries + 1):
+            recorded = False   # M4-5：本次 attempt 是否已落 ok=False 留痕（防双记）
             try:
                 # 使用多模态对话接口（适用于 Qwen3.5 系列）
                 response = MultiModalConversation.call(
@@ -307,9 +309,18 @@ class QwenDemandAnalyzer:
                         'duration': duration,
                         'attempt': attempt + 1
                     })
+                    record(source="ai_analysis.QwenAnalyzer", model=model_name,
+                           usage=extract_usage(response),
+                           latency_ms=int(duration * 1000), attempt=attempt + 1)
                     return self._parse_response(result_text, text, admission_year)
                 else:
                     error_msg = f"API 调用失败 (状态码 {response.status_code}): {response.message}"
+                    duration = (datetime.now() - start_time).total_seconds()
+                    record(source="ai_analysis.QwenAnalyzer", model=model_name,
+                           usage=extract_usage(response),
+                           latency_ms=int(duration * 1000),
+                           ok=False, attempt=attempt + 1, error=error_msg[:300])
+                    recorded = True
                     logger.warning("API 调用未成功", extra={
                         'status_code': response.status_code,
                         'message': response.message,
@@ -324,6 +335,11 @@ class QwenDemandAnalyzer:
                         'error': error_detail,
                         'text_preview': text[:50]
                     })
+                    if not recorded:
+                        record(source="ai_analysis.QwenAnalyzer", model=model_name,
+                               latency_ms=int((datetime.now() - start_time)
+                                              * 1000),
+                               ok=False, attempt=attempt + 1, error=str(e)[:300])
                     raise RuntimeError(error_detail)
                 else:
                     logger.warning("Qwen API 调用失败，准备重试", extra={

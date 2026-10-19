@@ -1,7 +1,9 @@
 from common.utils.CacheManager import CacheManager
 from datetime import datetime
 from dashscope import MultiModalConversation
+from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout as RequestsTimeout
 from .dashscope_setup import setup_dashscope
+from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
 setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from django.conf import settings
 from django.utils import timezone
@@ -10,6 +12,7 @@ from workflow.models import Plan
 from ..models import AnalysisRequest
 from .QwenAnalyzer import QwenDemandAnalyzer
 import hashlib
+import time
 import logging
 
 logger = logging.getLogger(__name__)
@@ -382,55 +385,92 @@ class AIGCReportGenerator:
             logger.error("Qwen API 密钥未配置")
             raise RuntimeError("AI 报告生成功能不可用：缺少 API 密钥")
 
-        start_time = datetime.now()
+        # M4-5 有界重试（本批唯一行为变更）：默认 REPORT_MAX_RETRIES=1 ⇒ 最多 2 次尝试；
+        # 仅瞬时错误重试（超时/连接异常、429/500/502/503/504），4xx 不重试；最终失败
+        # 异常类型与文案与 HEAD 逐字一致。
+        max_retries = int(settings.ALIYUN_BAILIAN_CONFIG.get("REPORT_MAX_RETRIES", 1))
+        transient_status = (429, 500, 502, 503, 504)
 
-        try:
-            response = MultiModalConversation.call(
-                model=model_name,
-                messages=[
-                    {
-                        'role': 'system',
-                        'content': [{'text': '你是一名经验丰富的高考志愿规划师，擅长用专业、亲切的语言为考生和家长解读志愿方案。'}]
-                    },
-                    {
-                        'role': 'user',
-                        'content': [{'text': prompt}]
-                    }
-                ],
-                api_key=api_key,
-                temperature=settings.ALIYUN_BAILIAN_CONFIG.get('TEMPERATURE', 0.3),
-                max_tokens=settings.ALIYUN_BAILIAN_CONFIG.get('MAX_TOKENS', 2000),
-                timeout=settings.ALIYUN_BAILIAN_CONFIG.get('TIMEOUT', 60),
-                stream=False
-            )
+        for attempt in range(max_retries + 1):
+            start_time = datetime.now()
+            recorded = False   # M4-5：本次 attempt 是否已落 ok=False 留痕（防双记）
+            try:
+                response = MultiModalConversation.call(
+                    model=model_name,
+                    messages=[
+                        {
+                            'role': 'system',
+                            'content': [{'text': '你是一名经验丰富的高考志愿规划师，擅长用专业、亲切的语言为考生和家长解读志愿方案。'}]
+                        },
+                        {
+                            'role': 'user',
+                            'content': [{'text': prompt}]
+                        }
+                    ],
+                    api_key=api_key,
+                    temperature=settings.ALIYUN_BAILIAN_CONFIG.get('TEMPERATURE', 0.3),
+                    max_tokens=settings.ALIYUN_BAILIAN_CONFIG.get('MAX_TOKENS', 2000),
+                    timeout=settings.ALIYUN_BAILIAN_CONFIG.get('TIMEOUT', 60),
+                    stream=False
+                )
 
-            duration = (datetime.now() - start_time).total_seconds()
-            
-            if response.status_code == 200:
-                result_text = response.output.choices[0].message.content[0]['text']
-                logger.info("Qwen API 调用成功", extra={
-                    'status_code': response.status_code,
-                    'response_length': len(result_text),
+                duration = (datetime.now() - start_time).total_seconds()
+
+                if response.status_code == 200:
+                    result_text = response.output.choices[0].message.content[0]['text']
+                    logger.info("Qwen API 调用成功", extra={
+                        'status_code': response.status_code,
+                        'response_length': len(result_text),
+                        'duration': duration
+                    })
+                    record(source="ai_analysis.ReportGenerator", model=model_name,
+                           usage=extract_usage(response),
+                           latency_ms=int(duration * 1000), attempt=attempt + 1)
+                    return result_text
+                else:
+                    error_msg = f"API 调用失败 (状态码 {response.status_code}): {response.message}"
+                    record(source="ai_analysis.ReportGenerator", model=model_name,
+                           usage=extract_usage(response),
+                           latency_ms=int(duration * 1000),
+                           ok=False, attempt=attempt + 1, error=error_msg[:300])
+                    recorded = True
+                    if response.status_code in transient_status and attempt < max_retries:
+                        logger.warning("Qwen API 瞬时状态码 %s，重试第 %d/%d 次",
+                                       response.status_code, attempt + 2, max_retries + 1)
+                        time.sleep(1)
+                        continue
+                    # HEAD 原样保留（含 extra['message'] 撞 LogRecord 保留字 KeyError 的
+                    #  既有遮蔽行为——本批修序只为让瞬时状态重试可达，不修该日志怪癖）。
+                    logger.warning("Qwen API 返回非成功状态", extra={
+                        'status_code': response.status_code,
+                        'message': response.message,
+                        'duration': duration
+                    })
+                    raise Exception(error_msg)
+
+            except Exception as e:
+                duration = (datetime.now() - start_time).total_seconds()
+                if (isinstance(e, (RequestsTimeout, RequestsConnectionError))
+                        and attempt < max_retries):
+                    if not recorded:
+                        record(source="ai_analysis.ReportGenerator", model=model_name,
+                               latency_ms=int(duration * 1000), ok=False,
+                               attempt=attempt + 1,
+                               error=("%s: %s" % (type(e).__name__, e))[:300])
+                    logger.warning("Qwen API 瞬时异常（%s），重试第 %d/%d 次：%s",
+                                   type(e).__name__, attempt + 2, max_retries + 1, e)
+                    time.sleep(1)
+                    continue
+                logger.error("Qwen API 调用异常", exc_info=True, extra={
+                    'error_type': type(e).__name__,
+                    'error_message': str(e),
                     'duration': duration
                 })
-                return result_text
-            else:
-                error_msg = f"API 调用失败 (状态码 {response.status_code}): {response.message}"
-                logger.warning("Qwen API 返回非成功状态", extra={
-                    'status_code': response.status_code,
-                    'message': response.message,
-                    'duration': duration
-                })
-                raise Exception(error_msg)
-
-        except Exception as e:
-            duration = (datetime.now() - start_time).total_seconds()
-            logger.error("Qwen API 调用异常", exc_info=True, extra={
-                'error_type': type(e).__name__,
-                'error_message': str(e),
-                'duration': duration
-            })
-            raise RuntimeError(f"Qwen API 调用失败：{str(e)}")
+                if not recorded:
+                    record(source="ai_analysis.ReportGenerator", model=model_name,
+                           latency_ms=int(duration * 1000), ok=False,
+                           attempt=attempt + 1, error=str(e)[:300])
+                raise RuntimeError(f"Qwen API 调用失败：{str(e)}")
 
     def _parse_response(self, response_text: str, plan: Plan, report_type: str) -> dict:
         """

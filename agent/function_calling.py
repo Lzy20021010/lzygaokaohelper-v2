@@ -332,11 +332,14 @@ def map_tool_call(user_input, *, student_id=None, use_llm=True):
             args = _post_route(name, args)
             validated = _validate_partial(name, args)
             return {"tool_name": name, "tool_args": validated, "source": "llm",
-                    "raw": {"content": resp.get("content"), "tool_calls": resp["tool_calls"]}}
+                    "raw": {"content": resp.get("content"), "tool_calls": resp["tool_calls"]},
+                    "usage": resp.get("usage"), "latency_ms": resp.get("latency_ms")}
         except LLMUnavailable as e:
             logger.info("LLM 主路径不可用，显式规则降级：%s", e)
     mapped = _fallback_map(user_input, student_id)
     mapped["raw"] = {"content": None, "tool_calls": None}
+    mapped["usage"] = None       # M4-5：规则降级无 LLM 用量（调用方可无脑 mapped.get("usage")）
+    mapped["latency_ms"] = None
     return mapped
 
 

@@ -82,5 +82,20 @@ class Command(BaseCommand):
                 final.get("status"), final.get("error")))
             if final.get("answer"):
                 self.stdout.write("answer=%s" % final["answer"])
+            # M4-5：用量摘要行（数据取会话 usage 通道；非 LLM 路径明示未调用）
+            usage = final.get("usage") or []
+            if usage:
+                def _sum(key):
+                    vals = [x.get(key) for x in usage
+                            if isinstance(x, dict) and x.get(key) is not None]
+                    return sum(vals) if vals else None
+                inp, outp, tot, lat = (_sum("input_tokens"), _sum("output_tokens"),
+                                       _sum("total_tokens"), _sum("latency_ms"))
+                fmt = lambda v: "—" if v is None else str(v)
+                self.stdout.write("LLM 用量：calls=%d｜input=%s｜output=%s｜total=%s｜耗时=%s" % (
+                    len(usage), fmt(inp), fmt(outp), fmt(tot),
+                    ("%dms" % lat) if lat is not None else "—"))
+            else:
+                self.stdout.write("LLM 用量：无（本路径未调用 LLM）")
         if options["strict"] and final.get("error"):
             raise SystemExit(1)

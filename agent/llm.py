@@ -15,11 +15,13 @@ call_with_tools 走该可达面 + tools 参数（工具调用语义不变、消�
 """
 
 import logging
+import time
 
 import dashscope
 from django.conf import settings
 
 from ai_analysis.services.dashscope_setup import setup_dashscope
+from ai_analysis.services.llm_usage import extract_usage, record
 
 logger = logging.getLogger(__name__)
 
@@ -82,20 +84,31 @@ def call_with_tools(messages, tools, *, model=None, tool_choice=None):
     tool_choice = tool_choice or settings.AGENT_CONFIG.get("FC_TOOL_CHOICE", "auto")
     mm_messages = [{"role": m.get("role"), "content": _to_mm_content(m.get("content"))}
                    for m in messages]
+    t0 = time.perf_counter()   # M4-5：观测旁路计时（成功/失败路径同表）
     try:
         resp = dashscope.MultiModalConversation.call(
             api_key=api_key, model=model, messages=mm_messages,
             tools=list(tools), tool_choice=tool_choice, temperature=0)
     except Exception as e:
+        record(source="agent.fc", model=model, ok=False,
+               latency_ms=int((time.perf_counter() - t0) * 1000),
+               error="调用异常 %s: %s" % (type(e).__name__, e))
         raise LLMUnavailable("LLM 调用异常 %s: %s" % (type(e).__name__, e)) from e
     status = _pick(resp, "status_code")
     if status not in (None, 200):
+        record(source="agent.fc", model=model, ok=False, usage=extract_usage(resp),
+               latency_ms=int((time.perf_counter() - t0) * 1000),
+               error="status_code=%s code=%r message=%r" % (
+                   status, _pick(resp, "code"), _pick(resp, "message")))
         raise LLMUnavailable("LLM 返回 status_code=%s code=%r message=%r" % (
             status, _pick(resp, "code"), _pick(resp, "message")))
     try:
         output = resp.output if isinstance(resp.output, dict) else {"choices": _pick(resp.output, "choices")}
         message = output["choices"][0]["message"]
     except (AttributeError, KeyError, IndexError, TypeError) as e:
+        record(source="agent.fc", model=model, ok=False,
+               latency_ms=int((time.perf_counter() - t0) * 1000),
+               error="响应结构异常：%s" % e)
         raise LLMUnavailable("LLM 响应结构异常：%s" % e) from e
     raw_calls = _pick(message, "tool_calls") or []
     tool_calls = []
@@ -105,4 +118,9 @@ def call_with_tools(messages, tools, *, model=None, tool_choice=None):
             "name": _pick(fn, "name") or "",
             "arguments": _pick(fn, "arguments") or "{}",
         })
-    return {"tool_calls": tool_calls, "content": _flatten_content(_pick(message, "content"))}
+    latency = int((time.perf_counter() - t0) * 1000)   # M4-5：毫秒（perf_counter 差值）
+    usage = extract_usage(resp)
+    record(source="agent.fc", model=model, usage=usage, latency_ms=latency)
+    return {"tool_calls": tool_calls,
+            "content": _flatten_content(_pick(message, "content")),
+            "usage": usage, "latency_ms": latency}
