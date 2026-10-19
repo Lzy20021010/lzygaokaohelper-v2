@@ -22,6 +22,7 @@ import re
 from . import llm
 from .llm import LLMUnavailable
 from .tools import ToolError, validate_args
+from ai_analysis.prompts import render, tag   # M4-4：prompt 注册表（依赖方向 agent→ai_analysis 单向，词 §三）
 
 logger = logging.getLogger(__name__)
 
@@ -272,14 +273,7 @@ def _fallback_map(user_input, student_id=None):
 def _system_prompt(student_id):
     sid = ("本次会话考生 student_id=%s（可直接用于 calc_gradient/batch_fill）。" % student_id) if student_id is not None \
         else "本次未提供 student_id：需要考生参数的工具**不得杜撰** student_id。"
-    return (
-        "你是高招咨询工作台的工具调度器。规则（必须遵守）："
-        "① 只能从给定 tools 中选择一个调用；"
-        "② 参数只能使用各工具 schema 中列出的键与合法枚举值（exam_type 仅 GK/VE，年份为四位整数）；"
-        "③ region 表示**院校所在省**（≠招生面向地区 target_region）；"
-        "④ 不得编造用户未提供的信息（" + sid + "）；"
-        "⑤ 意图不明确时选择最贴近的检索工具，而不是拒绝。"
-    )
+    return render("agent.tool_router.system", {"sid": sid})
 
 
 def _post_route(name, args):
@@ -333,7 +327,8 @@ def map_tool_call(user_input, *, student_id=None, use_llm=True):
             validated = _validate_partial(name, args)
             return {"tool_name": name, "tool_args": validated, "source": "llm",
                     "raw": {"content": resp.get("content"), "tool_calls": resp["tool_calls"]},
-                    "usage": resp.get("usage"), "latency_ms": resp.get("latency_ms")}
+                    "usage": resp.get("usage"), "latency_ms": resp.get("latency_ms"),
+                    "prompt_tag": tag("agent.tool_router.system")}
         except LLMUnavailable as e:
             logger.info("LLM 主路径不可用，显式规则降级：%s", e)
     mapped = _fallback_map(user_input, student_id)

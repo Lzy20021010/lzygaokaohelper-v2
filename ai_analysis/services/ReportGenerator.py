@@ -4,6 +4,7 @@ from dashscope import MultiModalConversation
 from requests.exceptions import ConnectionError as RequestsConnectionError, Timeout as RequestsTimeout
 from .dashscope_setup import setup_dashscope
 from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
+from ..prompts import render   # M4-4：prompt 注册表唯一读取口
 setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from django.conf import settings
 from django.utils import timezone
@@ -203,77 +204,39 @@ class AIGCReportGenerator:
         }
         plan_type_label = plan_type_map.get(plan.type, '志愿方案')
 
-        # 根据报告类型调整指令（使用两个字母简写）
-        report_instructions = {
-            'IN': '''
-            请用亲切、专业的语言，解释这个方案是如何匹配考生需求的。
-            重点说明：
-            1. 每个梯度院校的作用（冲刺/稳妥/保底）
-            2. 推荐院校和专业的理由
-            3. 方案的整体优势和特点
-            4. 与考生兴趣、职业规划的契合度
-            字数控制在 800-1000 字。''',
-
-            'OP': '''
-            请以专业顾问的角度，对这个方案提出优化建议：
-            1. 指出方案中可能存在的风险点（如某院校录取位次差距过小）
-            2. 提供可替代的院校或专业选择
-            3. 给出调整建议（如有必要）
-            4. 提醒考生注意事项
-            字数控制在 600-800 字。''',
-
-            'CO': '''
-            请为考生生成一份确认话术，帮助其坚定选择：
-            1. 强调方案与个人目标的匹配度
-            2. 列举方案的核心优势（成功率、专业喜好、地域等）
-            3. 给予鼓励和祝福
-            4. 提醒后续步骤（如确认提交、关注录取动态等）
-            字数控制在 500-600 字。'''
-        }
-
-        instruction = report_instructions.get(report_type, report_instructions['IN'])
+        # 根据报告类型调整指令（使用两个字母简写）；非 IN/OP/CO 仍回退 IN（M4-4 搬迁，行为等价）
+        rtype = report_type if report_type in ('IN', 'OP', 'CO') else 'IN'
+        instruction = render("report.instruction.%s" % rtype.lower(), {})
 
         # 提取关键数据
         optimal_plan = plan_content.get('optimal_plan', [])
         gradient_distribution = plan_content.get('gradient_distribution', {})
 
         # 构建完整提示词
-        prompt = f"""你是一名经验丰富的高考志愿规划师。请根据以下信息，为考生生成一份专业的志愿方案报告。
-
-        【报告类型】
-        {plan_type_label} - {self._get_report_type_name(report_type)}
-        
-        【考生基本信息】
-        - 姓名：{plan_content.get('student_name', student.name)}
-        - 考试类型：{plan_content.get('exam_type_display', student.get_exam_type_display())}
-        - 成绩：{plan_content.get('score', student.score)}分
-        - 位次：{plan_content.get('rank', student.rank) or '未提供'}名
-        - 考生类别：{plan_content.get('candidate_type_display', student.get_candidate_type_display())}
-        
-        【考生原始需求】
-        {raw_demand or '未提供详细需求描述'}
-        
-        【量化偏好分析】
-        专业偏好：{self._format_preferences(preferences.get('major_preference', []))}
-        地域偏好：{self._format_preferences(preferences.get('region_preference', []))}
-        院校类型：{preferences.get('sch_type', '无明确要求')}
-        职业目标：{preferences.get('career_goal', '无明确要求')}
-        风险偏好：{plan_content.get('risk_preference', 'balanced')}
-        
-        【志愿方案概览】
-        - 总志愿数：{len(optimal_plan)}个
-        - 梯度分布：
-          · 冲刺院校：{gradient_distribution.get('rush', {}).get('count', 0)}个 ({gradient_distribution.get('rush', {}).get('percentage', 0)}%)
-          · 稳妥院校：{gradient_distribution.get('stable', {}).get('count', 0)}个 ({gradient_distribution.get('stable', {}).get('percentage', 0)}%)
-          · 保底院校：{gradient_distribution.get('safe', {}).get('count', 0)}个 ({gradient_distribution.get('safe', {}).get('percentage', 0)}%)
-        
-        【前 10 个推荐志愿详情】
-        {self._format_top_volunteers(optimal_plan[:10])}
-        
-        【生成要求】
-        {instruction}
-        
-        请直接返回报告内容，不需要 JSON 格式，用自然流畅的中文表述。"""
+        prompt = render("report.generation.user", {
+            'plan_type_label': plan_type_label,
+            'report_type_name': self._get_report_type_name(report_type),
+            'student_name': plan_content.get('student_name', student.name),
+            'exam_type_display': plan_content.get('exam_type_display', student.get_exam_type_display()),
+            'score': plan_content.get('score', student.score),
+            'rank': plan_content.get('rank', student.rank) or '未提供',
+            'candidate_type_display': plan_content.get('candidate_type_display', student.get_candidate_type_display()),
+            'raw_demand_text': raw_demand or '未提供详细需求描述',
+            'prefs_major': self._format_preferences(preferences.get('major_preference', [])),
+            'prefs_region': self._format_preferences(preferences.get('region_preference', [])),
+            'prefs_sch_type': preferences.get('sch_type', '无明确要求'),
+            'prefs_career_goal': preferences.get('career_goal', '无明确要求'),
+            'risk_preference': plan_content.get('risk_preference', 'balanced'),
+            'total_volunteers': len(optimal_plan),
+            'rush_count': gradient_distribution.get('rush', {}).get('count', 0),
+            'rush_percentage': gradient_distribution.get('rush', {}).get('percentage', 0),
+            'stable_count': gradient_distribution.get('stable', {}).get('count', 0),
+            'stable_percentage': gradient_distribution.get('stable', {}).get('percentage', 0),
+            'safe_count': gradient_distribution.get('safe', {}).get('count', 0),
+            'safe_percentage': gradient_distribution.get('safe', {}).get('percentage', 0),
+            'top_volunteers': self._format_top_volunteers(optimal_plan[:10]),
+            'instruction': instruction,
+        })
 
         logger.info("Prompt 构建完成", extra={
             'prompt_length': len(prompt),
@@ -400,7 +363,7 @@ class AIGCReportGenerator:
                     messages=[
                         {
                             'role': 'system',
-                            'content': [{'text': '你是一名经验丰富的高考志愿规划师，擅长用专业、亲切的语言为考生和家长解读志愿方案。'}]
+                            'content': [{'text': render('report.generation.system', {})}]
                         },
                         {
                             'role': 'user',

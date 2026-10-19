@@ -2,6 +2,7 @@ from common.utils.CacheManager import CacheManager
 from dashscope import MultiModalConversation
 from .dashscope_setup import setup_dashscope
 from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
+from ..prompts import render   # M4-4：prompt 注册表唯一读取口
 setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from datetime import datetime
 from django.conf import settings
@@ -287,7 +288,7 @@ class QwenDemandAnalyzer:
                     messages=[
                         {
                             'role': 'system',
-                            'content': [{'text': '你是一名高考志愿填报专家，请快速分析并返回 JSON 格式结果。'}]
+                            'content': [{'text': render('demand.analysis.system', {})}]
                         },
                         {
                             'role': 'user',
@@ -384,82 +385,15 @@ class QwenDemandAnalyzer:
         year_note = "2027 年及之前" if admission_year <= 2026 else "2027 年之后"
         version_desc = f"（{year_note}，共{len(year_specific_examples.get('VE', {}))}个类别）"
 
-        prompt = f"""你是一名高考志愿填报专家，请分析以下学生需求文本。
-
-        输入文本："{text}"
-        
-        参考数据：
-        【高职（专科）专业大类】：{', '.join(major_categories)}
-        【可选省份】：{', '.join(provinces)}
-        【可选城市】：{', '.join(cities)}
-        【考生类别示例】{version_desc}：{', '.join(exam_category_examples[:20])}
-        
-        请严格按照以下 JSON 格式返回（使用 2 字符代码）：
-        {{
-            "major_preference": [
-                {{"name": "专业名称", "cat": "专业大类", "lvl": "EX/CA/KY", "pri": 1, "conf": 0.9}}
-            ],
-            "region_preference": [
-                {{"prv": "省份", "cty": "城市", "lvl": "PR/CI", "pri": 1, "rsn": "原因"}}
-            ],
-            "sch_type": "UG/JC/98/21/DF/GA/PR/ZF 或 null",
-            "career_goal": "EM/PG/CS/EN/SA/UB 或 null",
-            "score_req": {{
-                "exp_score": 数字或 null,
-                "exp_rank": 数字或 null,
-                "score_range": {{"min": 数字，"max": 数字}} 或 null
-            }},
-            "special_req": ["PA", "HE", "HS", "ST", ...],
-            "risk_tol": "AG/BA/CO",
-            "exam_category": {{
-                "type": "GK/VE",
-                "category": "WL/LS/CP/YW/JG/...",
-                "lvl": "EX/KY",
-                "conf": 0.9
-            }} 或 null,
-            "constraint_req": {{
-                "tuition_pref": "NA/LF/HT",
-                "tuition_max": 数字或 null,
-                "target_region_only": true/false
-            }},
-            "metadata": {{
-                "time": "ISO 时间戳",
-                "model": "模型版本",
-                "len": 数字,
-                "admission_year": 数字
-            }}
-        }}
-        
-        代码说明：
-        - major_preference.lvl: EX(精确)/CA(大类)/KY(关键词)
-        - region_preference.lvl: PR(省份)/CI(城市)
-        - sch_type: UG(本科)/JC(专科)/98(985)/21(211)/DF(双一流)/GA(公办)/PR(民办)/ZF(中外合作)
-        - career_goal: EM(就业)/PG(考研)/CS(考公)/EN(创业)/SA(留学)/UB(专升本)
-        - special_req: PA(包分配)/HE(好就业)/HS(工资高)/ST(稳定)/PR(体面)/MI(当兵)/LI(考编)/PU(公办)/LF(学费低)/NH(离家近)
-        - risk_tol: AG(激进)/BA(稳健)/CO(保守)
-        - exam_category.type: GK(普通高考)/VE(高职分类考试)
-        - exam_category.category: 
-          * 高考：WL(物理组)/LS(历史组)
-          * 高职分类（{year_note}）：请参考上面的【考生类别示例】，注意不同年份类别设置不同
-        - exam_category.lvl: EX(明确说明)/KY(推断)
-        - constraint_req.tuition_pref: NA(无要求)/LF(低学费)/HT(高学费也可)
-        - constraint_req.tuition_max: 可接受的最高学费（元/年），如 5000
-        - constraint_req.target_region_only: 是否只考虑定向/面向特定地区的专业
-        
-        重要提示：
-        1. 必须根据招生年份使用正确的考生类别体系：
-           - 2027 年及之前：使用旧版类别（28 个）
-           - 2027 年之后：使用新版类别（13 个）
-        2. 优先填写文本中明确提到的信息
-        3. 无法确定的字段填 null
-        4. conf 范围 0-1，表示置信度
-        5. pri 从 1 开始递增，1 表示最优先
-        6. exam_category：如果用户提到"物理组"、"历史组"或高职类别，请填写
-        7. constraint_req：如果用户提到学费相关或定向招生，请填写
-        8. 如果文本中包含口语化表达（如"想学"、"打算报"），请理解为专业偏好
-        9. 如果文本中提到地域（如"想在杭州"、"最好是福建"），请填写 region_preference
-        
-        请直接返回 JSON，不要有任何解释。"""
+        prompt = render("demand.analysis.user", {
+            "text": text,
+            "major_categories": ', '.join(major_categories),
+            "provinces": ', '.join(provinces),
+            "cities": ', '.join(cities),
+            "version_desc": version_desc,
+            "exam_category_examples": ', '.join(exam_category_examples[:20]),
+            "year_note": year_note,
+        })
 
         logger.info("Prompt 构建完成", extra={
             'prompt_length': len(prompt),

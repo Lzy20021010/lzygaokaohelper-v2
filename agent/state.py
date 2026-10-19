@@ -143,13 +143,15 @@ class AgentState(TypedDict, total=False):
 
 
 
-def append_trace(state, node, summary, usage=None):
+def append_trace(state, node, summary, usage=None, prompt=None):
 
     """返回**新的** trace 列表（不原地修改）。每条 {node, ts, summary}，顺序与图一致。
 
  
 
     M4-5：usage=None 时条目与 HEAD 逐字节相同；非 None 时加第 4 键 "usage"（仅 LLM 路径）。
+
+    M4-4：prompt 非 None 时追加 "prompt" 键（归因串 <prompt_id>@<version>）；None 时不变。
 
     """
 
@@ -166,6 +168,10 @@ def append_trace(state, node, summary, usage=None):
     if usage is not None:
 
         entry["usage"] = usage
+
+    if prompt is not None:
+
+        entry["prompt"] = prompt
 
     return list(state.get("trace") or []) + [entry]
 

@@ -20,9 +20,11 @@ def intent_node(state: AgentState) -> dict:
     text = state.get("user_input") or ""
     use_llm = not bool(state.get("dry_run"))
     u = None   # M4-5：本节点 LLM 用量（dry_run/规则降级为 None）
+    pt = None  # M4-4：prompt 归因串（dry_run/规则降级不带该键）
     try:
         mapped = map_tool_call(text, student_id=state.get("student_id"), use_llm=use_llm)
         u = mapped.get("usage")
+        pt = mapped.get("prompt_tag")   # M4-4：仅 LLM 主路径产出
         if u and mapped.get("latency_ms") is not None:
             u = {**u, "latency_ms": mapped["latency_ms"]}   # 偏差 D-2：合并耗时，供 §3.8 求和
         tool_name = mapped["tool_name"]
@@ -57,11 +59,16 @@ def intent_node(state: AgentState) -> dict:
     #  HEAD 逐字一致（幂等/初始化仍走状态机，trace 条数与文案不受影响）。
     seed = state.get("status") or None
     if seed in (STATUS_PENDING_CONFIRM, STATUS_CONFIRMED):
-        delta["trace"] = append_trace(state, NODE_INTENT, summary, usage=u)
+        delta["trace"] = append_trace(state, NODE_INTENT, summary, usage=u, prompt=pt)
         return delta
     delta.update(sm.transition(state, sm.initial_status(), reason=summary, node=NODE_INTENT))
-    # M4-5 偏差 D-1：statemachine.py 保持原样不改；状态机路径在本节点新 trace 条目上
-    # 回填 usage 键（node/ts/summary 文案逐字不变，仅增第 4 键；无 LLM 时不触碰）。
-    if u and delta.get("trace"):
-        delta["trace"][-1] = {**delta["trace"][-1], "usage": u}
+    # M4-5 偏差 D-1：statemachine.py 保持原样不改；状态机路径在本节点新 trace 条目上回填
+    # usage / M4-4 prompt 键（node/ts/summary 文案逐字不变，仅增键；无 LLM 时不触碰）。
+    _extras = {}
+    if u:
+        _extras["usage"] = u
+    if pt:
+        _extras["prompt"] = pt
+    if _extras and delta.get("trace"):
+        delta["trace"][-1] = {**delta["trace"][-1], **_extras}
     return delta

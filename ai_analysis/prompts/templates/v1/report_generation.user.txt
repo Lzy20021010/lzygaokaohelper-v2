@@ -1,0 +1,36 @@
+你是一名经验丰富的高考志愿规划师。请根据以下信息，为考生生成一份专业的志愿方案报告。
+
+        【报告类型】
+        $plan_type_label - $report_type_name
+        
+        【考生基本信息】
+        - 姓名：$student_name
+        - 考试类型：$exam_type_display
+        - 成绩：$score分
+        - 位次：$rank名
+        - 考生类别：$candidate_type_display
+        
+        【考生原始需求】
+        $raw_demand_text
+        
+        【量化偏好分析】
+        专业偏好：$prefs_major
+        地域偏好：$prefs_region
+        院校类型：$prefs_sch_type
+        职业目标：$prefs_career_goal
+        风险偏好：$risk_preference
+        
+        【志愿方案概览】
+        - 总志愿数：$total_volunteers个
+        - 梯度分布：
+          · 冲刺院校：$rush_count个 ($rush_percentage%)
+          · 稳妥院校：$stable_count个 ($stable_percentage%)
+          · 保底院校：$safe_count个 ($safe_percentage%)
+        
+        【前 10 个推荐志愿详情】
+        $top_volunteers
+        
+        【生成要求】
+        $instruction
+        
+        请直接返回报告内容，不需要 JSON 格式，用自然流畅的中文表述。

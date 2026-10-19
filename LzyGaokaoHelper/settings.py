@@ -194,6 +194,9 @@ ALIYUN_BAILIAN_CONFIG = {
     'MAX_TOKENS': 1000,  # 最大生成 token 数
 }
 
+# M4-4：Prompt 注册表生效版本（环境变量可注入；不改业务代码即可切版）
+PROMPT_VERSION = os.environ.get('PROMPT_VERSION', 'v1')
+
 # AI 分析配置
 AI_ANALYSIS_CONFIG = {
     'enabled': True,  # 是否启用 AI 分析
