@@ -123,20 +123,35 @@ class CacheManager:
         except Exception as e:
             logger.error(f"✗ 缓存删除失败 {key}: {e}")
 
+    # CACHE-INV-1：短别名 → 模块名（历史调用点沿用 wf:/cd:/ur:/ai:，键空间用的是模块全名）
+    MODULE_ALIAS = {'wf:': 'workflow:', 'cd:': 'core_data:',
+                    'ur:': 'user_role:', 'ai:': 'ai_analysis:'}
+
+    @classmethod
+    def _normalize_pattern(cls, pattern: str) -> str:
+        """把历史短别名归一为 get_key() 的键空间；已是全名则原样返回。"""
+        if pattern.startswith(cls.KEY_PREFIX):
+            return pattern
+        for short, full in cls.MODULE_ALIAS.items():
+            if pattern.startswith(short):
+                return cls.KEY_PREFIX + full + pattern[len(short):]
+        return cls.KEY_PREFIX + pattern      # 兜底：补 cache: 前缀
+
     @classmethod
     def delete_pattern(cls, pattern: str):
         """
-        批量删除匹配模式的缓存
+        批量删除匹配模式的缓存（CACHE-INV-1 修复：短别名归一 + django_redis 内建 delete_pattern）
 
         Args:
-            pattern: 匹配模式，如 "cd:university:*"
+            pattern: 匹配模式，如 "cd:university:*"（历史短别名）或 "cache:core_data:university:*"（全名）
         """
         try:
-            client = cache.client.get_client()
-            keys = client.keys(pattern)
-            if keys:
-                client.delete(*keys)
-                logger.info(f"✓ 批量删除缓存：{pattern} ({len(keys)}个)")
+            normalized = cls._normalize_pattern(pattern)
+            # 🔴 交给 django_redis 内建 delete_pattern：服务端 SCAN（itersize），并自动补
+            #    KEY_PREFIX=lzygaokaohepler_ + VERSION=1（与 make_key 同一套键空间）。
+            #    旧实现 client.keys("cd:...:*") 与真实键空间错位 ⇒ 恒 0 命中（存量缺陷）。
+            cache.delete_pattern(normalized)
+            logger.info(f"✓ 批量删除缓存：{pattern} → {normalized}")
         except Exception as e:
             logger.error(f"✗ 批量删除失败 {pattern}: {e}")
 
@@ -164,13 +179,16 @@ class CacheManager:
     # 根据键名推断默认的过期时间（使用 settings 配置）
     @classmethod
     def _get_default_timeout(cls, key: str) -> int:
-        if 'ai:' in key:
+        # CACHE-INV-1 同批小疵：历史只判短别名（'wf:' 等），对 get_key() 产出的全名键恒不命中；
+        # 归一后判全名（短别名经 _normalize_pattern 兼容旧形态，既有行为不变）。
+        k = cls._normalize_pattern(key)
+        if 'cache:ai_analysis:' in k:
             return settings.CACHE_TIMEOUT.get('ai_analysis', 7200)
-        elif 'cd:' in key:
+        elif 'cache:core_data:' in k:
             return settings.CACHE_TIMEOUT.get('core_data', 3600)
-        elif 'wf:' in key:
+        elif 'cache:workflow:' in k:
             return settings.CACHE_TIMEOUT.get('workflow', 600)
-        elif 'ur:' in key:
+        elif 'cache:user_role:' in k:
             return settings.CACHE_TIMEOUT.get('user_role', 1800)
         else:
             return settings.CACHE_TIMEOUT.get('default', 300)
