@@ -169,11 +169,16 @@ class CacheManager:
         清空整个模块的缓存
 
         Args:
-            module: 模块名
+            module: 模块名（core_data / workflow / ai_analysis / user_role）
+
+        Note:
+            CACHE-INV-1-OC-1：原实现引用从未定义的 cls.KEY_PREFIXES ⇒ 必抛 AttributeError。
+            改走 delete_pattern(f"{module}:*") —— 走 _normalize_pattern 兜底分支补 'cache:' 前缀，
+            与 get_key() 产出的键空间天然同源，**不再维护第二份「模块→pattern」字典**
+            （两份字典不同步就是下一个事故源）。
+            🔴 结尾的 `*` 不能省：不带通配的 'cache:workflow:' 只会去匹配同名精确键 ⇒ 删不到东西。
         """
-        prefixes = cls.KEY_PREFIXES.get(module, {}).values()
-        for prefix in prefixes:
-            cls.delete_pattern(f"{prefix}*")
+        cls.delete_pattern(f"{module}:*")
         logger.info(f"✓ 已清空模块 {module} 的缓存")
 
     # 根据键名推断默认的过期时间（使用 settings 配置）

@@ -298,6 +298,9 @@ class Student(models.Model):
         CacheManager.delete(cache_key)
 
         # 清除咨询师的学生列表缓存
+        # 🔴 CACHE-INV-1-OC-1：列表键始终按 user-{id} 生成（见 get_cached_list 的 filter_parts），
+        #    全库不存在 consultant-{id} 键族 ⇒ 本行恒删 0 键（历史遗留）。
+        #    真正的失效由下一行全量删除覆盖；**禁止**据此把下一行收窄成按顾问删。
         if hasattr(self, 'consultant') and self.consultant:
             CacheManager.delete_pattern(f'wf:student:list:consultant-{self.consultant.id}:*')
         
