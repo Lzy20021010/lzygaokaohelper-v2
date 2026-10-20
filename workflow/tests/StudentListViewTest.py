@@ -234,3 +234,56 @@ class StudentListViewTest(APITestCase):
         self.assertIsNone(student.source_platform)
         self.assertIsNone(student.exam_province)
         self.assertIsNone(student.high_school)
+
+
+class StudentListPaginationTest(APITestCase):
+    """B3-b-0：服务端分页与 admission_year 过滤"""
+
+    def setUp(self):
+        self.consultant = User.objects.get(username='testcs')
+        Student.objects.filter(name__startswith='B3B_PAGE_').delete()
+        for i in range(1, 6):
+            Student.objects.create(
+                name=f'B3B_PAGE_{i:02d}', gender='M',
+                admission_year=2024 if i <= 3 else 2025,
+                exam_type='GK', candidate_type='WL',
+                score='600', rank=str(1000 + i),
+                consultant=self.consultant, order_date=date.today(),
+            )
+        Student.clear_list_cache()
+        self.client.force_authenticate(user=self.consultant)
+
+    def _get(self, **params):
+        return self.client.get('/workflow/api/students/', params)
+
+    def test_page_size_slices_and_count_is_total(self):
+        r = self._get(page_size=2)
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(r.data['data']), 2)
+        self.assertEqual(r.data['count'], 5)          # 全量，不是当页
+        self.assertTrue(r.data['has_more'])
+
+    def test_page_two_is_disjoint_and_matches_page_one(self):
+        p1 = self._get(page_size=2, page=1).data['data']
+        p2 = self._get(page_size=2, page=2).data['data']
+        self.assertEqual(len(p2), 2)
+        self.assertFalse({s['id'] for s in p1} & {s['id'] for s in p2})
+
+    def test_page_beyond_last_returns_empty_with_total(self):
+        r = self._get(page_size=2, page=99)
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        self.assertEqual(r.data['data'], [])
+        self.assertEqual(r.data['count'], 5)
+        self.assertFalse(r.data['has_more'])
+
+    def test_invalid_page_params_return_400(self):
+        for params in ({'page_size': 'abc'}, {'page': '0'},
+                       {'page': 'x'}, {'page_size': '0'}, {'page_size': '101'}):
+            with self.subTest(params=params):
+                self.assertEqual(self._get(**params).status_code,
+                                 status.HTTP_400_BAD_REQUEST)
+
+    def test_admission_year_filtered_server_side(self):
+        r = self._get(admission_year=2025, page_size=20)
+        self.assertEqual(r.data['count'], 2)
+        self.assertTrue(all(s['admission_year'] == 2025 for s in r.data['data']))

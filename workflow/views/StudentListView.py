@@ -72,6 +72,28 @@ class StudentListView(BaseWorkflowView, generics.ListCreateAPIView):
             }
         })
         
+        # === B3-b-0：分页参数严格解析（非法值必须显式报错，不得静默退化为全量返回）===
+        raw_page = request.query_params.get('page')
+        raw_page_size = request.query_params.get('page_size')
+
+        page = 1
+        if raw_page not in (None, ''):
+            try:
+                page = int(raw_page)
+            except (TypeError, ValueError):
+                raise ValidationError({'page': 'page 必须为不小于 1 的整数'})
+            if page < 1:
+                raise ValidationError({'page': 'page 必须为不小于 1 的整数'})
+
+        page_size = None
+        if raw_page_size not in (None, ''):
+            try:
+                page_size = int(raw_page_size)
+            except (TypeError, ValueError):
+                raise ValidationError({'page_size': 'page_size 必须为 1-100 的整数'})
+            if not 1 <= page_size <= 100:
+                raise ValidationError({'page_size': 'page_size 必须为 1-100 的整数'})
+
         # 获取查询参数
         filters = {}
         search = request.query_params.get('search')
@@ -82,6 +104,14 @@ class StudentListView(BaseWorkflowView, generics.ListCreateAPIView):
             value = request.query_params.get(param)
             if value:
                 filters[param] = value
+
+        # 招生年份：显式转 int 后再入 filters（不依赖数据库隐式转换）
+        raw_year = request.query_params.get('admission_year')
+        if raw_year not in (None, ''):
+            try:
+                filters['admission_year'] = int(raw_year)
+            except (TypeError, ValueError):
+                raise ValidationError({'admission_year': 'admission_year 必须为整数'})
         
         # 使用缓存方法获取数据
         students = Student.get_list_cached(request.user, filters=filters, search=search, ordering=ordering)
@@ -93,28 +123,34 @@ class StudentListView(BaseWorkflowView, generics.ListCreateAPIView):
             'from_cache': True  # get_list_cached 内部会处理缓存
         })
         
-        # 分页处理（如果需要）
-        page_size = request.query_params.get('page_size')
-        if page_size:
-            try:
-                page_size = int(page_size)
-                # 简单分页
-                start = 0
-                end = page_size
-                paginated_students = students[start:end]
-                return Response({
-                    'success': True,
-                    'data': paginated_students,
-                    'count': len(students),
-                    'has_more': len(students) > end
-                })
-            except (ValueError, TypeError):
-                pass
-        
+        # 分页处理（真分页：page 参与起点计算；count 恒为切片前全量数）
+        total = len(students)
+
+        # 未传 page_size：保持原行为（返回全量），向后兼容既有调用方
+        if page_size is None:
+            logger.info('成功获取考生列表', extra={
+                'count': total, 'paginated': False, 'filters_applied': filters,
+                'search_term': search,
+            })
+            return Response({'success': True, 'data': students, 'count': total})
+
+        start_idx = (page - 1) * page_size
+        end_idx = start_idx + page_size
+        page_items = students[start_idx:end_idx]
+
+        logger.info('成功获取考生列表', extra={
+            'count': total, 'paginated': True, 'page': page, 'page_size': page_size,
+            'returned': len(page_items), 'filters_applied': filters,
+            'search_term': search,
+        })
+
         return Response({
             'success': True,
-            'data': students,
-            'count': len(students)
+            'data': page_items,
+            'count': total,          # 过滤后的总条数，不受分页影响
+            'has_more': end_idx < total,
+            'page': page,            # 回显，便于前端/日志核对
+            'page_size': page_size,
         })
 
     # 创建考生
