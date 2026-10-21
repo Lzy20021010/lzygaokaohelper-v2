@@ -249,7 +249,7 @@ class HungarianPlanGenerator:
                     
                     # 专业代码和名称
                     'major_code': str(f"{major.admission_code.project_code}{major.major_code}"),  # 完整专业代码
-                    'major_name': str(major.major.major_name) if major.major else str(major.major_direction),  # 专业名称
+                    'major_name': str(major.major.major_name) if major.major else (str(major.major_direction) if major.major_direction else None),  # 专业名称（🔴 DATA-6a：major 与 major_direction 双空 ⇒ 落 None 对象，禁字符串 'None'）
                     'major_direction': str(major.major_direction) if major.major_direction else None,  # 专业方向
                     
                     # 招生计划
@@ -675,7 +675,7 @@ class HungarianPlanGenerator:
                 'candidate_type_display': str(major.get_candidate_type_display()),
                 'major_category': str(major.major.major_category) if major.major else None,
                 'major_code': str(f"{major.admission_code.project_code}{major.major_code}"),
-                'major_name': str(major.major.major_name) if major.major else str(major.major_direction),
+                'major_name': str(major.major.major_name) if major.major else (str(major.major_direction) if major.major_direction else None),  # 🔴 DATA-6a：双空 ⇒ 落 None 对象，禁字符串 'None'
                 'major_direction': str(major.major_direction) if major.major_direction else None,
 
                 # 招生计划和录取数据
