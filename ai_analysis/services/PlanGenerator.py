@@ -2,6 +2,7 @@ from common.utils.CacheManager import CacheManager
 from django.conf import settings
 from scipy.optimize import linear_sum_assignment
 from core_data.models import AdmissionMajorCode, AdmissionData
+from workflow.services.PlanExportService import DISPLAY_NAME_FALLBACK  # DATA-6c：姓名兜底单点，禁在本模块另写字面量
 from .GradientPredictor import GradientPredictor
 import numpy as np
 import hashlib
@@ -703,7 +704,7 @@ class HungarianPlanGenerator:
 
         result = {
             'student_id': int(student.id),
-            'student_name': str(student.name),
+            'student_name': student.name if student.name and student.name.strip() else DISPLAY_NAME_FALLBACK,  # 🔴 DATA-6c：空/纯空白⇒兜底走常量（strip 仅判空，不改写真实值，见判据 P5）；禁 str(None) 产出 'None'
             'exam_type': str(student.exam_type),
             'exam_type_display': str(student.get_exam_type_display()),
             'risk_preference': str(risk_preference),
