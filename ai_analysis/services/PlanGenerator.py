@@ -139,7 +139,6 @@ class HungarianPlanGenerator:
         result = self._generate_result(
             student,
             candidate_majors,
-            None,
             gradients,
             gaps,
             optimal_assignment,
@@ -286,8 +285,12 @@ class HungarianPlanGenerator:
             'final_count': len(reference_data)
         })
 
-        # 按代表分差 Δ 降序排序（未定档 score_gap=None 一律排尾；Δ 可负，不可用 `or 0.0`）
-        reference_data.sort(key=lambda x: (x['score_gap'] is not None, x['score_gap'] or 0.0), reverse=True)
+        # 按代表分差 Δ 降序排序（未定档 score_gap=None 一律排尾；Δ 可负，显式判 None 不用 `or 0.0`）
+        reference_data.sort(
+            key=lambda x: (x['score_gap'] is not None,
+                           x['score_gap'] if x['score_gap'] is not None else 0.0),
+            reverse=True,
+        )
 
         # 添加序号
         for i, item in enumerate(reference_data, 1):
@@ -627,7 +630,7 @@ class HungarianPlanGenerator:
         return row_ind, col_ind
 
     # 生成最终方案结果
-    def _generate_result(self, student, candidate_majors, probabilities, gradients, gaps,
+    def _generate_result(self, student, candidate_majors, gradients, gaps,
                          assignment, risk_preference, effective_params=None):
         """
         生成最终志愿方案结果（M3-8：梯度/分差来自等效分分差内核）

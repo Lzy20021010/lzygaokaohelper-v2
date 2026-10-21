@@ -242,9 +242,13 @@ class BatchPredictionView(BaseAIAnalysisView, APIView):
                         'error': str(e)
                     })
 
-            # 按代表分差 Δ 降序排序（未定档 score_gap=None 排尾；Δ 可负，不可用 `or 0.0`）
+            # 按代表分差 Δ 降序排序（未定档 score_gap=None 排尾；Δ 可负，显式判 None 不用 `or 0.0`）
             valid_predictions = [p for p in predictions if 'error' not in p]
-            valid_predictions.sort(key=lambda x: (x.get('score_gap') is not None, x.get('score_gap') or 0.0), reverse=True)
+            valid_predictions.sort(
+                key=lambda x: (x.get('score_gap') is not None,
+                               x.get('score_gap') if x.get('score_gap') is not None else 0.0),
+                reverse=True,
+            )
             logger.debug("完成预测结果排序", extra={
                 'valid_count': len(valid_predictions),
                 'invalid_count': len(predictions) - len(valid_predictions)
