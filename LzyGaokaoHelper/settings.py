@@ -141,6 +141,12 @@ REDIS_PORT = 6379
 REDIS_DB = 0
 REDIS_PASSWORD = os.getenv('REDIS_PASSWORD', '')
 
+# 🔴 DATA-10：测试与业务共用 Redis，必须以键前缀硬隔离，否则测试库（空表）会把
+# region_map 等缓存写成空值，污染业务环境并挂满 24h TTL。
+# 判定对 manage.py test 及其子进程一次到位；runserver/worker 命令行不含 test ⇒ 零影响。
+TESTING = "test" in sys.argv
+_CACHE_NS = "lzygaokaohepler_test_" if TESTING else "lzygaokaohepler_"
+
 CACHES = {
     "default": {
         "BACKEND": "django_redis.cache.RedisCache",
@@ -156,7 +162,7 @@ CACHES = {
             },
             "COMPRESSOR": "django_redis.compressors.zlib.ZlibCompressor",
         },
-        "KEY_PREFIX": "lzygaokaohepler_",
+        "KEY_PREFIX": _CACHE_NS,   # DATA-10：测试进程自动切 lzygaokaohepler_test_，业务不受影响
         "VERSION": 1,
         "TIMEOUT": 300,  # 默认 5 分钟过期
     }

@@ -74,8 +74,15 @@ class QwenDemandAnalyzer:
         cache_key = CacheManager.get_key('core_data', 'university', 'region_map')
         self.region_map = CacheManager.get(cache_key)
 
-        if not self.region_map:
-            logger.debug("地域信息映射未命中缓存，正在从数据库加载")
+        # 🔴 DATA-10 B：判空下沉到真正可被污染的子字段（VERIFY-26）——
+        # 原式 `if not self.region_map` 对「空列表＋非空嵌套字典」为假，坏值将沿用满 24h TTL
+        _bad = (
+            not self.region_map
+            or not self.region_map.get('provinces')
+            or not self.region_map.get('cities')
+        )
+        if _bad:
+            logger.debug("地域信息映射未命中缓存或子字段为空，正在从数据库加载")
             self.region_map = {
                 # 🔴 DATA-9 L1：显式 order_by(字段) 破除 Meta.ordering 对 DISTINCT 的拖拽（school_code 混入 SELECT 列），
                 # 实测 SQL=SELECT DISTINCT region ... ORDER BY 1 ASC：DISTINCT 生效且结果确定有序（消 M4-4-OC-2 漂移根因）
@@ -84,8 +91,16 @@ class QwenDemandAnalyzer:
                 'region_types': dict(University.REGION_TYPE_CHOICES),
                 'city_types': dict(University.CITY_TYPE_CHOICES),
             }
-            CacheManager.set(cache_key, self.region_map, timeout=86400)
-            logger.info("地域信息映射已重新加载并缓存", extra={'province_count': len(self.region_map['provinces'])})
+            # 🔴 DATA-10 B：空结果不入缓存——即使隔离被绕过（如脚本误连业务库），下一次请求即重建，
+            # 不再把空值固化 24h；空域必须显式报错（禁降级为 WARNING，禁加候选为空跳过校验）
+            if self.region_map.get('provinces') and self.region_map.get('cities'):
+                CacheManager.set(cache_key, self.region_map, timeout=86400)
+                logger.info("地域信息映射已重新加载并缓存", extra={'province_count': len(self.region_map['provinces'])})
+            else:
+                logger.error("地域映射为空，拒绝写入缓存", extra={
+                    'province_count': len(self.region_map.get('provinces') or []),
+                    'city_count': len(self.region_map.get('cities') or []),
+                })
 
         # 加载考生类别示例（分 2027 年前后两个版本）
         self._load_candidate_type_examples()
