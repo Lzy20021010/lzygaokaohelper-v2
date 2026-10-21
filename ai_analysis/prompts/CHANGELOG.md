@@ -21,7 +21,15 @@
 
 ## 版本登记规则
 
-- 复制 `templates/vN/` → `templates/vN+1/` 目录整体，修改后在 `_REGISTRY` 对应 prompt_id 增补版本映射；
+- 复制 `templates/vN/` → `templates/vN+1/` 目录整体即可（**无需改 `_REGISTRY`**：未登记的版本
+  只要 `templates/<ver>/` 下存在同名模板文件即可生效，见 `registry._template_path`）；
+  `_REGISTRY` 的版本映射仅用于「同一 prompt_id 在不同版本用不同文件名」的少数情形。
 - 生效切换：环境变量 `PROMPT_VERSION`（或 settings 同名键），不改业务代码；
 - 每个版本必须能跑 `manage.py prompt_snapshot --verify`（产物一致性只用于「纯搬迁」类变更；
   语义变更后的新基线，以新版本的快照另立对照，不覆写旧版基线）。
+
+## 格式约定（勿破坏产物）
+
+- `report_instruction.{in,op,co}.txt` 的**行首 12 空格缩进是产物的一部分**（原 Python `'''` 块的
+  遗留，M4-4 逐字节搬迁的既定事实）。`M4-4` 的验收判据是 9 键 sha256 **逐字节**比对，
+  改措辞时**禁止顺手格式化/去缩进**；若必须改缩进，须同批重录 `prompt_snapshot` 基线。

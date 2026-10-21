@@ -11,6 +11,9 @@ class AiAnalysisConfig(AppConfig):
 
     # 应用启动时的初始化工作
     def ready(self):
+        # M4-4-OC-1：注册 PROMPT_VERSION 的 system check（错版号在启动期 fail-fast）。
+        # 🔴 必须在本方法内 import：Django 只在 app 加载期收集 check 注册。
+        from ai_analysis.prompts import checks  # noqa: F401
         # 检查 AI 分析功能是否启用
         if not getattr(settings, 'AI_ANALYSIS_CONFIG', {}).get('enabled', True):
             logger.info("⚠ AI 分析功能已禁用")
