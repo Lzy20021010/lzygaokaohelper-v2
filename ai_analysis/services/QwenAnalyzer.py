@@ -17,6 +17,19 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# 🔴 DATA-9（L2'）：行政后缀白名单——闭集归一专用，严禁开放域模糊匹配
+_ADMIN_SUFFIXES = ('特别行政区', '自治区', '自治州', '省', '市')
+
+
+def _strip_admin_suffix(name: str) -> str:
+    """剥离行政后缀。纯函数、幂等；剥完为空则原样返回。"""
+    n = (name or '').strip()
+    for s in _ADMIN_SUFFIXES:
+        if n.endswith(s) and len(n) > len(s):
+            return n[: -len(s)]
+    return n
+
+
 class QwenDemandAnalyzer:
     def __init__(self):
         self.api_key = settings.ALIYUN_BAILIAN_CONFIG.get('API_KEY')
@@ -64,8 +77,10 @@ class QwenDemandAnalyzer:
         if not self.region_map:
             logger.debug("地域信息映射未命中缓存，正在从数据库加载")
             self.region_map = {
-                'provinces': list(University.objects.values_list('region', flat=True).distinct()),
-                'cities': list(University.objects.values_list('city', flat=True).distinct()),
+                # 🔴 DATA-9 L1：显式 order_by(字段) 破除 Meta.ordering 对 DISTINCT 的拖拽（school_code 混入 SELECT 列），
+                # 实测 SQL=SELECT DISTINCT region ... ORDER BY 1 ASC：DISTINCT 生效且结果确定有序（消 M4-4-OC-2 漂移根因）
+                'provinces': list(University.objects.order_by('region').values_list('region', flat=True).distinct()),
+                'cities': list(University.objects.order_by('city').values_list('city', flat=True).distinct()),
                 'region_types': dict(University.REGION_TYPE_CHOICES),
                 'city_types': dict(University.CITY_TYPE_CHOICES),
             }
@@ -78,6 +93,11 @@ class QwenDemandAnalyzer:
             'major_categories_loaded': len(self.major_category_map),
             'provinces_loaded': len(self.region_map['provinces'])
         })
+
+        # DATA-9（L2'）：归一化索引——不进 region_map、不进缓存（缓存结构保持不变 ⇒ 旧缓存可直接复用）
+        # 实测 31 省 / 342 城归一化键冲突 0 个（见 probe_norm_algo.log §D）
+        self._prov_norm = {_strip_admin_suffix(v): v for v in self.region_map['provinces']}
+        self._city_norm = {_strip_admin_suffix(v): v for v in self.region_map['cities']}
 
     # 加载考生类别示例（分版本）
     def _load_candidate_type_examples(self):
@@ -368,8 +388,9 @@ class QwenDemandAnalyzer:
         })
 
         major_categories = list(self.major_category_map.keys())[:20]
-        provinces = self.region_map['provinces'][:15]
-        cities = self.region_map['cities'][:30]
+        # 🔴 DATA-9 L2（A+ 定稿）：删除 [:15]/[:30] 硬截断——候选全给、数据驱动（禁硬编码 N）
+        provinces = self.region_map['provinces']
+        cities = self.region_map['cities']
         
         # 根据年份获取对应的考生类别示例
         year_specific_examples = self._get_candidate_type_examples_for_year(admission_year)
@@ -441,6 +462,23 @@ class QwenDemandAnalyzer:
         })
         return preferences
 
+    # 地域名闭集归一（DATA-9 L2'）
+    def _normalize_region_name(self, raw, vocab, norm):
+        """闭集归一：exact → 剥后缀精确 → 单向前缀。未命中返回 None（绝不猜）。
+        🔴 前缀必须单向 s.startswith(v)：双向会把「本省」映射到「本溪」（实测）。"""
+        if not raw or not raw.strip():
+            return None
+        n = raw.strip()
+        if n in vocab:
+            return n
+        s = _strip_admin_suffix(n)
+        if s in norm:
+            return norm[s]
+        cands = [v for v in vocab if s.startswith(v)]
+        if len(cands) == 1:
+            return cands[0]
+        return None
+
     # 验证数据并增强
     def _validate_and_enhance_data(self, preferences: Dict, original_text: str, admission_year: int) -> Dict:
         """
@@ -487,21 +525,19 @@ class QwenDemandAnalyzer:
             preferences['major_preference'] = validated_majors
             logger.debug("专业偏好验证完成", extra={'validated_count': len(validated_majors)})
 
-        # 验证地区偏好
+        # 验证地区偏好（DATA-9 L2'：闭集归一 + 回写规范值；🔴 前缀单向，禁双向匹配）
         if 'region_preference' in preferences and preferences['region_preference']:
             validated_regions = []
             for region_item in preferences['region_preference']:
-                prv = region_item.get('prv')
-                cty = region_item.get('cty')
+                prv = self._normalize_region_name(
+                    region_item.get('prv'), self.region_map['provinces'], self._prov_norm)
+                cty = self._normalize_region_name(
+                    region_item.get('cty'), self.region_map['cities'], self._city_norm)
 
-                valid_prv = prv in self.region_map['provinces'] if prv else False
-                valid_cty = cty in self.region_map['cities'] if cty else False
-
-                if valid_prv or valid_cty:
-                    if valid_prv and valid_cty:
-                        region_item['lvl'] = 'CI'
-                    elif valid_prv:
-                        region_item['lvl'] = 'PR'
+                if prv or cty:
+                    region_item['prv'] = prv          # 🔴 回写规范值（None 即脏值清除）
+                    region_item['cty'] = cty
+                    region_item['lvl'] = 'CI' if (prv and cty) else 'PR'
                     validated_regions.append(region_item)
 
             preferences['region_preference'] = validated_regions
