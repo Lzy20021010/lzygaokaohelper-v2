@@ -17,11 +17,14 @@
 
 import logging
 
+# 🔴 DATA-6c-OC-3：常量必须先于下方 ai_analysis 导入定义。
+# ai_analysis.services.__init__ → PlanGenerator 会回头 import 本常量，
+# 若常量在此处尚未绑定，则「先 import 本模块」方向会 ImportError（循环导入）。
+DISPLAY_NAME_FALLBACK = '考生'
+
 from ai_analysis.services.ReportGenerator import AIGCReportGenerator
 
 logger = logging.getLogger(__name__)
-
-DISPLAY_NAME_FALLBACK = '考生'
 
 # 格式→文件后缀唯一映射表（全项目单点，视图/工具共用）
 _EXT = {'pdf': 'pdf', 'word': 'docx', 'excel': 'xlsx'}
