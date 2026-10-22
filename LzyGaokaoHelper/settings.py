@@ -237,6 +237,25 @@ AI_ANALYSIS_CONFIG = {
         'band_soft_bounds': {'rush': -20, 'safe': 30},  # 超界仅标注 band_over，不改变归档
         'similar_reference': {'enabled': True, 'same_region_field': 'university.region'},  # D-2 无历史兜底
     },
+
+    # 候选窗口分数带预筛（M4-3-OC-1）
+    # Δ = 考生分数 − 院校该专业最接近的最低分（正=考生更高=稳/保；负=考生更低=冲）
+    # ⚠️ 与 gradient.gap_ranges 是两回事：gap_ranges 定「档位边界」（±5 分，极窄），
+    #    本段定「窗口半径」（±N 分，宽得多）。🔴 不得合并、不得互相取值。
+    'candidate_window': {
+        'enabled': True,
+        'mode': 'soft',                 # soft=带内优先+兜底(≡按|Δ|排序) | hard=只留带内(窗口会变小)
+        'band_by_risk': {               # N（分带半径，单位：分）
+            # 🔴 TD-G2 待业务校准：band 中仅 balanced(30) 有实测支撑（覆盖率 78.7%，词 §2.4）；
+            #    aggressive/conservative 为 PM 建议值，评测 risk 恒 balanced，另两档无数据，
+            #    不得声称「按实测最优取值」。
+            'aggressive':   40,         # TD-G2 待业务校准
+            'balanced':     30,         # ← 唯一有实测支撑的一档（覆盖率 78.7%）
+            'conservative': 25,         # TD-G2 待业务校准
+        },
+        'default_risk': 'balanced',     # 调用点拿不到 risk 时的兜底档
+        'limit_by_exam': {'GK': 500, 'VE': 200},   # 与现状硬编码值一致，勿改数值（红线 6）
+    },
     
     # 缓存配置
     'cache': {

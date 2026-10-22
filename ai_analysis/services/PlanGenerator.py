@@ -3,6 +3,7 @@ from django.conf import settings
 from scipy.optimize import linear_sum_assignment
 from core_data.models import AdmissionMajorCode, AdmissionData
 from workflow.services.PlanExportService import DISPLAY_NAME_FALLBACK  # DATA-6c：姓名兜底单点，禁在本模块另写字面量
+from .GradientCalculator import GradientCalculator
 from .GradientPredictor import GradientPredictor
 import numpy as np
 import hashlib
@@ -107,8 +108,9 @@ class HungarianPlanGenerator:
         preferences = self._get_student_preferences(student)
         logger.debug("获取到考生偏好", extra={'preferences_present': bool(preferences)})
 
-        # 获取候选院校列表
-        candidate_majors = self._get_candidate_majors(student, preferences)
+        # 获取候选院校列表（M4-3-OC-1：分数带预筛需要 risk ⇒ 透传 risk_preference，本函数已有该参数）
+        candidate_majors = self._get_candidate_majors(student, preferences,
+                                                       risk_preference=risk_preference)
         logger.info("完成候选专业筛选", extra={'candidate_count': len(candidate_majors)})
 
         if len(candidate_majors) == 0:
@@ -204,6 +206,8 @@ class HungarianPlanGenerator:
         logger.debug("获取到考生偏好", extra={'preferences_present': bool(preferences)})
 
         # 获取所有候选专业
+        # M4-3-OC-1：本方法无 risk 参数 ⇒ _get_candidate_majors 走 candidate_window.default_risk
+        # （R3 已知差异：参考数据展示带宽与方案生成带宽可能不一致，🔴 不为此改 get_all_reference_data 签名）
         candidate_majors = self._get_candidate_majors(student, preferences)
         logger.info("完成候选专业筛选", extra={'candidate_count': len(candidate_majors)})
 
@@ -383,15 +387,28 @@ class HungarianPlanGenerator:
             logger.warning("获取考生偏好失败", exc_info=True, extra={'student_id': student.id})
             return {}
 
-    def _get_candidate_majors(self, student, preferences):
+    def _get_candidate_majors(self, student, preferences, risk_preference=None):
         """
-        筛选候选招生专业
-        
-        过滤条件：
-        - 考试类型匹配
-        - 考生类别匹配
-        - 地域偏好（如有）
-        - 专业偏好（如有）
+        筛选候选招生专业（M4-3-OC-1：候选窗口分数带预筛）
+
+        过滤链顺序（🔴 词 §3.2，不可调整）：
+          ① 年/考试类型/考生类别（原样）
+          ② 地域偏好 region__in（原样，在预筛之前）
+          ③ 分数带预筛 + 按 |Δ| 升序（本批新增）
+          ④ 截断 [:max_limit]（数值取 limit_by_exam：GK 500 / VE 200，与现状一致，红线 6）
+
+        🔴 数学恒等（VERIFY-45，勿再误读 N 的语义）：
+          「带内优先(|Δ|≤N) ＋ 带外按 |Δ| 兜底补足」≡「全池按 |Δ| 升序取前 max_limit」
+          ——兜底本身就是 |Δ| 升序，而带内恰是 |Δ| 最小的一段，两段拼接＝按 |Δ| 排序。
+          所以 mode='soft' 时 N **不影响窗口内容**，只影响带内/带外标记与日志（设计意图，不是 bug）；
+          mode='hard'  时 N 才真正起作用，其语义是**缩小窗口**（N 小→窗口小→快，但天花板降）。
+
+        🔴 为什么两步法而不是 SQL annotate(Abs(Cast(...)))（词 §3.2 三条硬理由）：
+          1. AdmissionData.lowest_score 是 CharField（AdmissionDataModel.py:28），CAST 依赖数据
+             形态，一旦出现 2 位艺术类综合分/4 位即静默错乱（DATA-9-OC-1/VERIFY-19 同类病）；
+          2. 该列 614 条 NULL（另有空串），MySQL ORDER BY 里 NULL 排最前 ⇒ 窗口会被无分专业占满；
+          3. 两步法排序逻辑与 PM 探针 probe_m43oc1_strategy_v3_20261022.py 逐字一致 ⇒ 验收可复现
+             （VERIFY-23 打桩同源原则）。
         """
         logger.info("开始筛选候选专业", extra={
             'student_id': student.id,
@@ -400,14 +417,14 @@ class HungarianPlanGenerator:
             'has_preferences': bool(preferences)
         })
 
-        # 基础过滤：考试类型和年份
+        # ① 基础过滤：考试类型和年份
         queryset = AdmissionMajorCode.objects.filter(
             admission_code__exam_type=student.exam_type,
             admission_code__admission_year=student.admission_year,
             candidate_type=student.candidate_type
         )
 
-        # 地域偏好过滤
+        # ② 地域偏好过滤
         if preferences.get('preferred_regions'):
             preferred_provinces = preferences['preferred_regions'].get('provinces', [])
             if preferred_provinces:
@@ -416,16 +433,74 @@ class HungarianPlanGenerator:
                     admission_code__university__region__in=preferred_provinces
                 )
 
-        # 限制候选数量（避免计算量过大）
-        # 高职分类考试最多 200 个，普通高考最多 500 个
-        max_limit = 500 if student.exam_type == 'GK' else 200
+        # ③④ 分数带预筛 + |Δ| 排序 + 截断（M4-3-OC-1）
+        cfg = settings.AI_ANALYSIS_CONFIG.get('candidate_window') or {}
+        max_limit = (cfg.get('limit_by_exam') or {'GK': 500, 'VE': 200}).get(
+            student.exam_type, 200)   # 数值与现状硬编码一致（红线 6：只改「谁进」，不改「进多少」）
         queryset = queryset.select_related(
             'admission_code',
             'admission_code__university',
             'major'
-        )[:max_limit]
+        )
 
-        result = list(queryset)
+        if not cfg.get('enabled', True) or not student.score:
+            # 配置关闭 / 考生无分数 ⇒ 回落旧行为（无排序截断），保证开关可回退
+            result = list(queryset[:max_limit])
+            logger.info("候选专业筛选完成", extra={'result_count': len(result),
+                                                  'max_limit': max_limit, 'prescreen': 'disabled'})
+            return result
+
+        pool_ids = list(queryset.values_list('id', flat=True))   # GK≈3400 / VE≈1200，量可控
+        student_score = float(student.score)
+
+        # 第 2 步：一次查出这些 major 的最低分，Python 侧算带符号 Δ（同 major 多条取 |Δ| 最小者）
+        # Δ = 考生分数 − 院校该专业最接近的最低分：正=考生更高（稳/保）；负=考生更低（冲）
+        delta = {}
+        for mid, raw in (AdmissionData.objects
+                         .filter(admission_major_id__in=pool_ids)
+                         .values_list('admission_major_id', 'lowest_score')
+                         .iterator()):
+            v = GradientCalculator._parse_score(raw)   # 复用同款口径（词 §3.2）
+            if v is None or v <= 0:                    # 空串/None/非数字/≤0 一律视为无分（红线 2）
+                continue
+            d = student_score - v
+            if mid not in delta or abs(d) < abs(delta[mid]):
+                delta[mid] = d
+
+        # 排序键 (|Δ|, id)：有分者在前、无分者一律最后（float('inf')），id 消歧 ⇒ 逐位可复现（§4.2）
+        ordered = sorted(pool_ids,
+                         key=lambda m: (abs(delta[m]) if m in delta else float('inf'), m))
+
+        mode = cfg.get('mode', 'soft')
+        band = cfg.get('band_by_risk') or {}
+        default_risk = cfg.get('default_risk', 'balanced')
+        # risk=None / 未知档 ⇒ 走 default_risk（词 §3.2 签名语义：向后兼容旧调用不传 risk 也能跑）
+        N = band.get(risk_preference if risk_preference in band else default_risk)
+        inband_all = [m for m in ordered if m in delta and abs(delta[m]) <= N] if N is not None else []
+        if N is None:                                  # 配置残缺（band 空）⇒ 不预筛，按 |Δ| 排序截断
+            chosen = ordered[:max_limit]
+        elif mode == 'hard':
+            # hard：只留带内、不兜底。窗口可能 < max_limit 甚至为空——正常（N 起作用＝缩小窗口）
+            chosen = inband_all[:max_limit]
+        else:
+            # soft：带内优先＋按 |Δ| 兜底 ⇒ ≡ 纯 |Δ| 排序（VERIFY-45）。
+            # 红线 4：带内为 0 也必须能兜底出满窗口（C10 型：N=20 时带内仅 38 条）
+            chosen = inband_all[:max_limit]
+            if len(chosen) < max_limit:
+                chosen_set = set(chosen)
+                chosen += [m for m in ordered if m not in chosen_set][:max_limit - len(chosen)]
+
+        # 🔴 红线 3：顺序必须按 chosen 回填（dict 映射），不得直接用 filter(id__in=...) 的返回顺序
+        objs = {o.id: o for o in queryset.filter(id__in=chosen)}
+        result = [objs[m] for m in chosen if m in objs]
+
+        wd = [delta[m] for m in chosen if m in delta]
+        logger.info("候选窗口分数带预筛", extra={
+            'student_id': student.id, 'risk': risk_preference, 'mode': mode, 'N': N,
+            'pool_total': len(pool_ids), 'with_score': len(delta), 'inband': len(inband_all),
+            'fallback_used': max(0, max_limit - len(inband_all)), 'window_size': len(result),
+            'window_delta_range': [min(wd), max(wd)] if wd else None,
+        })
         logger.info("候选专业筛选完成", extra={'result_count': len(result), 'max_limit': max_limit})
         return result
 
@@ -783,6 +858,18 @@ class HungarianPlanGenerator:
             return None
 
     # 生成缓存键
+    def _candidate_window_signature(self, risk_preference):
+        """窗口策略指纹（M4-3-OC-1 §3.4）：mode:生效N档名。risk 缺档/None ⇒ 落 default_risk 名。
+
+        词卡原式：f"{cw['mode']}:{cw['band_by_risk'].get(risk, cw['default_risk'])}"。
+        """
+        cw = settings.AI_ANALYSIS_CONFIG.get('candidate_window') or {}
+        if not cw.get('enabled', True):
+            return 'legacy'
+        return "%s:%s" % (cw.get('mode', 'soft'),
+                          (cw.get('band_by_risk') or {}).get(
+                              risk_preference, cw.get('default_risk', 'balanced')))
+
     def _generate_cache_key(self, student_id, risk_preference, gradient_params=None):
         """
         生成志愿方案缓存键（M3-8/BC-3：注入参数不同必须产生不同键，避免串档）
@@ -800,7 +887,11 @@ class HungarianPlanGenerator:
             params_part = _json.dumps(gradient_params, sort_keys=True, ensure_ascii=False, default=str)
         else:
             params_part = 'default'
-        key_string = f"student:{student_id}:risk:{risk_preference}:gp:{params_part}"
+        # M4-3-OC-1 §3.4：键必须含窗口策略指纹，否则上线后 204 条存量方案在 7200s TTL 内
+        # 继续返回旧结果（表现为「改了代码但线上没变化」）。旧键自然过期，🔴 不写清理脚本
+        # （禁 client.keys()，TECH_FACTS §四）。
+        win_sig = self._candidate_window_signature(risk_preference)
+        key_string = f"student:{student_id}:risk:{risk_preference}:gp:{params_part}:win:{win_sig}"
         key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
         cache_key = CacheManager.get_key('ai_analysis', 'plan', f'gen:{key_hash}')
         logger.debug("生成方案缓存键", extra={'cache_key': cache_key, 'has_injected_params': bool(gradient_params)})
@@ -814,7 +905,9 @@ class HungarianPlanGenerator:
             params_part = _json.dumps(gradient_params, sort_keys=True, ensure_ascii=False, default=str)
         else:
             params_part = 'default'
-        key_string = f"student:{student_id}:reference:gp:{params_part}"
+        # M4-3-OC-1 §3.4：参考数据缓存键同样带窗口指纹（本方法无 risk ⇒ 用 default_risk）
+        win_sig = self._candidate_window_signature(None)
+        key_string = f"student:{student_id}:reference:gp:{params_part}:win:{win_sig}"
         key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
         cache_key = CacheManager.get_key('ai_analysis', 'plan', f'ref:{key_hash}')
         logger.debug("生成参考数据缓存键", extra={'cache_key': cache_key})
