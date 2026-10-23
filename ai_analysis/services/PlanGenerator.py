@@ -395,7 +395,8 @@ class HungarianPlanGenerator:
           ① 年/考试类型/考生类别（原样）
           ② 地域偏好 region__in（原样，在预筛之前）
           ③ 分数带预筛 + 按 |Δ| 升序（本批新增）
-          ④ 截断 [:max_limit]（数值取 limit_by_exam：GK 500 / VE 200，与现状一致，红线 6）
+          ④ 截断 [:max_limit]。🔴 M4-3-OC-3（2026-10-23 决策）后 `max_limit` ≥ 池大小 ⇒ **实际不截断**，
+             `limit` 退化为「池子异常膨胀时的兜底闸」，不再是容量限制（红线 6 已解除）
 
         🔴 数学恒等（VERIFY-45，勿再误读 N 的语义）：
           「带内优先(|Δ|≤N) ＋ 带外按 |Δ| 兜底补足」≡「全池按 |Δ| 升序取前 max_limit」
@@ -436,7 +437,8 @@ class HungarianPlanGenerator:
         # ③④ 分数带预筛 + |Δ| 排序 + 截断（M4-3-OC-1）
         cfg = settings.AI_ANALYSIS_CONFIG.get('candidate_window') or {}
         max_limit = (cfg.get('limit_by_exam') or {'GK': 500, 'VE': 200}).get(
-            student.exam_type, 200)   # 数值与现状硬编码一致（红线 6：只改「谁进」，不改「进多少」）
+            student.exam_type, 200)   # M4-3-OC-3 起改为「事实不截断」（GK 3400/VE 1300）；
+                                     # 红线 6 已由 Lzy 2026-10-23 决策解除，limit 现为兜底闸
         queryset = queryset.select_related(
             'admission_code',
             'admission_code__university',
@@ -859,16 +861,27 @@ class HungarianPlanGenerator:
 
     # 生成缓存键
     def _candidate_window_signature(self, risk_preference):
-        """窗口策略指纹（M4-3-OC-1 §3.4）：mode:生效N档名。risk 缺档/None ⇒ 落 default_risk 名。
+        """窗口策略指纹（M4-3-OC-1 §3.4 ＋ M4-3-OC-3 §3.2）：mode:生效N档名:L{GK}/{VE}。
 
+        risk 缺档/None ⇒ 落 default_risk 名。
         词卡原式：f"{cw['mode']}:{cw['band_by_risk'].get(risk, cw['default_risk'])}"。
+        🔴 M4-3-OC-3：limit 必须进指纹。只改配置不改指纹 ⇒ 键不变 ⇒ 7200s TTL 内命中旧结果，
+        表现为「配置改了、线上数字一动不动」，而且能正常跑完、看起来像通过。
+        代价：只改 VE 也会让 GK 缓存失效——可接受（宁多失效不串档）。
+        enabled=False 仍返回 'legacy'（开关可回退的性质不变）。
         """
         cw = settings.AI_ANALYSIS_CONFIG.get('candidate_window') or {}
         if not cw.get('enabled', True):
             return 'legacy'
-        return "%s:%s" % (cw.get('mode', 'soft'),
-                          (cw.get('band_by_risk') or {}).get(
-                              risk_preference, cw.get('default_risk', 'balanced')))
+        lim = cw.get('limit_by_exam') or {}
+        # M4-3-OC-3：limit 必须进指纹，否则只改配置命中旧缓存
+        lim_sig = "L%s/%s" % (lim.get('GK', 500), lim.get('VE', 200))
+        return "%s:%s:%s" % (
+            cw.get('mode', 'soft'),
+            (cw.get('band_by_risk') or {}).get(
+                risk_preference, cw.get('default_risk', 'balanced')),
+            lim_sig,
+        )
 
     def _generate_cache_key(self, student_id, risk_preference, gradient_params=None):
         """
