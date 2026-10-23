@@ -1,4 +1,8 @@
 from common.utils.CacheManager import CacheManager
+# 导入期再捕获一次真类引用，**只用于建键**：评测打桩 patch 的是本模块的 `CacheManager` 别名，
+# 若建键也走被 patch 的对象，键会变成 MagicMock ⇒ 任何「按键族分计」的取证都无法归类
+# （plan_eval.generate_for_case 的方案键族红线会被误报成 5 次）。读写仍走 CacheManager，行为不变。
+from common.utils.CacheManager import CacheManager as _CACHE_KEY_REF
 from django.conf import settings
 from scipy.optimize import linear_sum_assignment
 from core_data.models import AdmissionMajorCode, AdmissionData
@@ -83,8 +87,14 @@ class HungarianPlanGenerator:
             'params_injected': bool(gradient_params)
         })
 
+        # M4-3-OC-2 §4.6：先解析档位锚点（含 Y_ref），把口径写进缓存键，再查缓存。
+        # 🔴 顺序不能反：键里少了 tier 段 ⇒ 换参考年/改 p_lo 仍命中旧方案，且能正常跑完看起来像通过
+        #    （OC-3 的 limit、GAP-1 的口径是同族病）。enabled=False 时本调用不查库、tag 落 'tieroff'，
+        #    回退路径零额外开销（实测增幅见验收记录 §耗时）。
+        tier_anchor = self._resolve_tier_anchor(student)
         # 尝试从缓存获取（注入参数参与键计算，不同参数不串档）
-        cache_key = self._generate_cache_key(student.id, risk_preference, gradient_params)
+        cache_key = self._generate_cache_key(student.id, risk_preference, gradient_params,
+                                             anchor_tag=self._anchor_tag(tier_anchor))
         cached_result = CacheManager.get(cache_key)
         if cached_result:
             logger.info("缓存命中，返回缓存结果", extra={'cache_key': cache_key})
@@ -120,7 +130,7 @@ class HungarianPlanGenerator:
 
         # 一次预测：梯度(分差内核)/Δ/生效参数留痕
         gradients, gaps, effective_params = self._predict_all_gradients(
-            student, candidate_majors, gradient_params)
+            student, candidate_majors, gradient_params, tier_anchor=tier_anchor)
         logger.info("完成所有候选专业档位计算", extra={'predicted_count': len(gradients)})
 
         # 构建代价矩阵（分差口径）
@@ -132,6 +142,7 @@ class HungarianPlanGenerator:
             preferences,
             risk_preference,
             (effective_params or {}).get('gap_ranges_used'),
+            tier_anchor=tier_anchor,
         )
         logger.debug("代价矩阵构建完成", extra={'matrix_shape': cost_matrix.shape})
 
@@ -148,6 +159,7 @@ class HungarianPlanGenerator:
             optimal_assignment,
             risk_preference,
             effective_params,
+            tier_anchor=tier_anchor,
         )
         logger.info("志愿方案生成成功", extra={
             'plan_size': len(result['optimal_plan'])
@@ -196,7 +208,10 @@ class HungarianPlanGenerator:
         })
 
         # 尝试从缓存获取
-        cache_key = self._generate_reference_cache_key(student.id, gradient_params)
+        # M4-3-OC-2 §4.6：参考数据与方案共用档位锚点口径 ⇒ 同一 tier 段进键，两边标签不会打架
+        tier_anchor = self._resolve_tier_anchor(student)
+        cache_key = self._generate_reference_cache_key(student.id, gradient_params,
+                                                       anchor_tag=self._anchor_tag(tier_anchor))
         cached_data = CacheManager.get(cache_key)
         if cached_data:
             logger.info("参考数据缓存命中", extra={'cache_key': cache_key})
@@ -218,7 +233,7 @@ class HungarianPlanGenerator:
 
         # 一次预测：梯度(分差内核)/Δ/生效参数留痕
         gradients, gaps, _effective = self._predict_all_gradients(
-            student, candidate_majors, gradient_params)
+            student, candidate_majors, gradient_params, tier_anchor=tier_anchor)
         logger.info("完成所有候选专业档位计算", extra={'predicted_count': len(gradients)})
 
         # 构建完整的参考数据
@@ -424,6 +439,261 @@ class HungarianPlanGenerator:
         return ScoreRankConverter.rank_to_score(R, student.exam_type,
                                                student.candidate_type, int(t))
 
+    # ---------- M4-3-OC-2：档位锚点（tier）／分位定档／反推 DeltaSafeMin ----------
+    # 🔴 词 §2：两个「档」不得混用——gradient＝冲/稳/保（候选相对考生的难度）；
+    #    tier＝院校档位＝(education_level, school_nature)。主档 4 组，SF/HM/OB 显式排除在外
+    #    （实测：SF 中外合作 10 所／HM 港澳 4 所／OB 境外 2 所，2025 仅 12 行有效录取；
+    #     🔴 禁把 SF 并进 PR——会把民办 p40 带偏，而 anchor=326 是全笔最关键的数字之一）。
+    TIERS = (('UG', 'PU'), ('UG', 'PR'), ('JC', 'PU'), ('JC', 'PR'))
+    TIER_LABELS = {('UG', 'PU'): '本科公办', ('UG', 'PR'): '本科民办',
+                   ('JC', 'PU'): '专科公办', ('JC', 'PR'): '专科民办'}
+
+    @staticmethod
+    def _tier_cfg():
+        """tier_anchor 配置单点读取（词 §8 开关）。缺块 ⇒ 视为关闭，行为与本笔前一致。"""
+        ta = (settings.AI_ANALYSIS_CONFIG or {}).get('tier_anchor') or {}
+        return {
+            'enabled': bool(ta.get('enabled', False)),
+            'p_lo': float(ta.get('p_lo', 0.85)),
+            'd_safe': float(ta.get('d_safe', 50.0)),
+            'safe_over': float(ta.get('safe_over', 50.0)),
+            'pool_min_n': int(ta.get('pool_min_n', 30)),
+            'slot_ratios': ta.get('slot_ratios') or {},
+        }
+
+    def _tier_cfg_skeleton(self):
+        """未解析锚点时的占位留痕（开关关闭/旧调用路径）——🔴 键位必须在，否则验收无法归因。"""
+        cfg = self._tier_cfg()
+        return {'enabled': cfg['enabled'], 'y_ref': None, 'student_eq': None,
+                'p_lo': cfg['p_lo'], 'd_safe': cfg['d_safe'], 'safe_over': cfg['safe_over'],
+                'rank': None, 'rank_source': None, 'tiers': {}, 'target_tier': None,
+                'delta_safe_min': None,
+                'degraded': None if cfg['enabled'] else 'disabled', 'anchor_weak': False,
+                'regraded': {'safe_to_stable': 0, 'stable_to_safe': 0,
+                             'other_changes': 0, 'safe_deep_flagged': 0},
+                'regrade_detail': []}
+
+    @staticmethod
+    def _anchor_tag(anchor):
+        """缓存指纹的 tier 段（词 §4.6）：`tierp{p_lo}:d{d_safe}@Y{y_ref}`；关闭 ⇒ `tieroff`。
+
+        🔴 口径变了而键不变 ⇒ 7200s 内命中旧方案、且能正常跑完看起来像通过（OC-3/GAP-1 同款病）。
+        Y_ref 进键的理由：换参考年＝换整张锚点表，必须失效；代价是每次生成前多两次小查询（已实测）。
+        """
+        cfg = HungarianPlanGenerator._tier_cfg()
+        if not cfg['enabled']:
+            return 'tieroff'
+        # 🔴 修正（判据 12 抓到）：`anchor` 为空只表示「调用方没传锚点对象」（单测/探针直接算键），
+        #    此时**不能**误落成 'tieroff'——否则 p_lo/d_safe 的变更永远进不了键，
+        #    「改了配置线上没变」这个 OC-3/GAP-1 同款假通过又回来了。Y_ref 段仅在已知时追加。
+        y = (anchor or {}).get('y_ref')
+        return 'tierp%s:d%s%s' % (('%g' % cfg['p_lo']), ('%g' % cfg['d_safe']),
+                                  ('@Y%s' % y) if y else '')
+
+    def _anchor_year(self, exam_type, ct, student_year):
+        """Y_ref = max(y <= 考生报考年 且该 (exam_type, candidate_type) 下存在有效 lowest_score)（词 §3.1）。
+
+        🔴 不得硬编码 `报考年 - 1`：评测期考生报考年＝当年且当年有回填分 ⇒ 取当年；
+        真实上线首个新年度当年无分 ⇒ 取当年会得空池。用「有分的最近一年」两种形态都对。
+        🔴 有效＝Python 侧 `_parse_score` 可解析且 > 0（该列 CharField，含 NULL/空串，禁 SQL CAST）。
+        """
+        if student_year is None:
+            return None
+        years = (AdmissionData.objects
+                 .filter(admission_major__admission_code__exam_type=exam_type,
+                         admission_major__candidate_type=ct,
+                         admission_major__admission_code__admission_year__lte=student_year)
+                 .exclude(lowest_score__isnull=True).exclude(lowest_score='')
+                 .values_list('admission_major__admission_code__admission_year', flat=True)
+                 .distinct().order_by('-admission_major__admission_code__admission_year'))
+        for y in years:
+            iy = GradientCalculator._to_int(y)
+            if iy is None:
+                continue
+            vals = (AdmissionData.objects
+                    .filter(admission_major__admission_code__exam_type=exam_type,
+                            admission_major__candidate_type=ct,
+                            admission_major__admission_code__admission_year=iy)
+                    .values_list('lowest_score', flat=True))
+            if any((v is not None and v > 0)
+                   for v in (GradientCalculator._parse_score(x) for x in vals)):
+                return iy
+        return None
+
+    def _tier_pool(self, exam_type, ct, y_ref, tier):
+        """某档位全量池的录取最低分分布 → {'n','scores','p40','p50','p_max','from_cache'}。
+
+        🔴 词 §3.1 硬约束：**必须查全量档案，禁用候选窗口内的数据算分位**——窗口是 |Δ| 升序截断的，
+        窗内算出的 p40 会聚在考生分数附近（恒等于考生分减几十），毫无意义。OC-3 后 GK 窗口＝全池
+        只是巧合，不得作为实现依据（limit 一调小就静默错）。判据 2 即测这一点。
+        缓存键含 exam_type/candidate_type/y_ref/tier 四元，缺一即串档（词 §4.1）。
+        """
+        el, nature = tier
+        ident = '%s:%s:%s:%s/%s' % (exam_type, ct, y_ref, el, nature)
+        key = _CACHE_KEY_REF.get_key('ai_analysis', 'tier_anchor', ident)   # 建键用真类，见文件头注释
+        hit = CacheManager.get(key)
+        if isinstance(hit, dict) and hit.get('scores') is not None:
+            out = dict(hit)
+            out['from_cache'] = True
+            logger.debug("档位锚点池缓存命中", extra={'tier': ident, 'n': out.get('n')})
+            return out
+        rows = (AdmissionData.objects
+                .filter(admission_major__admission_code__admission_year=y_ref,
+                        admission_major__admission_code__exam_type=exam_type,
+                        admission_major__candidate_type=ct,
+                        admission_major__admission_code__university__education_level=el,
+                        admission_major__admission_code__university__school_nature=nature)
+                .values_list('lowest_score', flat=True))
+        scores = sorted(v for v in (GradientCalculator._parse_score(x) for x in rows)
+                        if v is not None and v > 0)
+        n = len(scores)
+        # 词 §3.1 字面式：p40 = sorted[min(n-1, int(n*0.40))]（分位取「样本点」，不做插值——不编造）
+        stats = {'n': n, 'scores': scores,
+                 'p40': (scores[min(n - 1, int(n * 0.40))] if n else None),
+                 'p50': (scores[min(n - 1, int(n * 0.50))] if n else None),
+                 'p_max': (scores[-1] if n else None), 'from_cache': False}
+        CacheManager.set(key, {k: stats[k] for k in ('n', 'scores', 'p40', 'p50', 'p_max')},
+                         timeout=settings.CACHE_TIMEOUT.get('ai_analysis', 7200))
+        logger.info("档位锚点池缓存未命中，已重算", extra={
+            'tier': ident, 'n': n, 'p40': stats['p40'], 'p50': stats['p50'], 'p_max': stats['p_max']})
+        return stats
+
+    def _resolve_tier_anchor(self, student, eq_score=None, y_ref_override=None):
+        """词 §3.1→§3.5：锚点表 → 考生分位 → target_tier → 反推 DeltaSafeMin（逐考生，禁全局常量）。
+
+        返回结构即 §4.6 `tier_anchor_debug`（缺字段＝验收无法归因＝未完成）。
+        """
+        cfg = self._tier_cfg()
+        out = {'enabled': cfg['enabled'], 'y_ref': None, 'student_eq': None,
+               'p_lo': cfg['p_lo'], 'd_safe': cfg['d_safe'], 'safe_over': cfg['safe_over'],
+               'rank': None, 'rank_source': None, 'tiers': {}, 'target_tier': None,
+               'delta_safe_min': None, 'degraded': None, 'anchor_weak': False,
+               'regraded': {'safe_to_stable': 0, 'stable_to_safe': 0,
+                            'other_changes': 0, 'safe_deep_flagged': 0},
+               'regrade_detail': []}
+        if not cfg['enabled']:
+            return out
+        et, ct = student.exam_type, student.candidate_type
+        year = self._student_year(student)
+        y_ref = y_ref_override or self._anchor_year(et, ct, year)
+        out['y_ref'] = y_ref
+        if y_ref is None:
+            out['degraded'] = 'no_anchor_data'      # 锚点表全空（词 §3.5「或锚点表全空」分支）
+            logger.warning("档位锚点表为空，本笔整体降级", extra={
+                'student_id': student.id, 'exam_type': et, 'candidate_type': ct,
+                'student_year': year})
+            return out
+        R, rank_source = self._resolve_student_rank(student)
+        out['rank'], out['rank_source'] = R, rank_source
+        if eq_score is None:
+            # 🔴 等位分取 GAP-1 口径（E = rank_to_score(R, et, ct, Y_ref)）；GAP-1 的 raw 开关在这里
+            #    同样生效（_eq_for_record 是 GAP-1 §6 的单点），不另起炉灶。
+            eq_score = self._eq_for_record(R, student, y_ref, GradientCalculator.gap_mode_flag(),
+                                           GradientCalculator._parse_score(getattr(student, 'score', None)))
+        out['student_eq'] = float(eq_score) if eq_score is not None else None
+        if eq_score is None:
+            out['degraded'] = 'no_eq'               # ⇒ delta_safe_min 保持 None，档位回退 safe.min（词 §3.5）
+            return out
+
+        for tier in self.TIERS:
+            st = self._tier_pool(et, ct, y_ref, tier)
+            pct = (sum(1 for x in st['scores'] if x <= eq_score) / st['n']) if st['n'] else None
+            reason = None
+            if st['n'] == 0:
+                reason = 'empty_pool'
+            elif pct >= 1.0:
+                reason = 'pctile_1.0'                # 考生高于该池全部 ⇒ 整池浪费志愿位，排除
+            elif pct < cfg['p_lo']:
+                reason = 'pctile_below_lo'
+            out['tiers']['%s/%s' % tier] = {
+                'label': self.TIER_LABELS[tier], 'n': st['n'], 'p40': st['p40'],
+                'p50': st['p50'], 'p_max': st['p_max'],
+                'pctile': round(pct, 4) if pct is not None else None,
+                'eligible': bool(st['n'] and cfg['p_lo'] <= pct < 1.0),
+                'reason': reason, 'from_cache': st['from_cache'],
+            }
+        tiers = out['tiers']
+        A = {t: v for t, v in tiers.items() if v['eligible']}
+        withdata = {t: v for t, v in tiers.items() if v['pctile'] is not None}
+        if A:
+            target = min(A, key=lambda t: (A[t]['p40'], t))          # 够得上的最深档＝anchor 最小
+        elif withdata and all(v['pctile'] >= 1.0 for v in withdata.values()):
+            target = max(withdata, key=lambda t: (withdata[t]['p40'], t))
+            out['degraded'] = 'above_pool'                           # 词 §3.6.1 已知边界（本科池上限）
+            out['anchor_weak'] = True
+        elif withdata:
+            target = max(withdata, key=lambda t: (withdata[t]['pctile'], t))
+            out['degraded'] = 'below_p_lo'                           # 词 §3.3 ③ 第一种兜底（§5 判据 3 命名）
+        else:
+            out['degraded'] = 'no_anchor_data'
+            return out
+        out['target_tier'] = target
+        anchor_p40 = tiers[target]['p40']
+        out['delta_safe_min'] = round(float(eq_score) - float(anchor_p40), 1)
+        if tiers[target]['n'] < cfg['pool_min_n']:
+            out['anchor_weak'] = True
+        logger.info("分位定档完成", extra={
+            'student_id': student.id, 'exam_type': et, 'candidate_type': ct,
+            'y_ref': y_ref, 'student_eq': out['student_eq'], 'p_lo': cfg['p_lo'],
+            'target_tier': target, 'anchor_p40': anchor_p40,
+            'delta_safe_min': out['delta_safe_min'], 'degraded': out['degraded'],
+            'anchor_weak': out['anchor_weak'],
+            'cache_miss': sum(1 for v in tiers.values() if not v['from_cache']),
+            'pctiles': {t: tiers[t]['pctile'] for t in tiers}})
+        return out
+
+    def _slot_ratio_counts(self, exam_type, risk_preference):
+        """词 §4.4：按 exam_type 区分的席位数；🔴 enabled=False 时返回 None ⇒ 走旧 30/50/20 比例路径。"""
+        cfg = self._tier_cfg()
+        if not cfg['enabled']:
+            return None
+        return ((cfg['slot_ratios'] or {}).get(exam_type) or {}).get(risk_preference)
+
+    def _regrade_gradients(self, gaps, gradients, anchor, cfg, rush_max=-5.0):
+        """词 §4.2：用逐考生 DeltaSafeMin **就地重判** gradient（不改内核、不改 gaps 数值）。
+
+        🔴 逐 major 记录「内核原判」与「重判后」，两个方向分开计数（§4.6 `regraded`）——
+        否则验收分不清「评分形状变了」与「档位标签变了」。
+        🔴 rush 边界（rush.max，现值 -5）保留不动，本笔只重划 stable/safe 的分界。
+        """
+        dsm = (anchor or {}).get('delta_safe_min')
+        if dsm is None:            # 降级（no_eq / no_anchor_data）⇒ 完全不重判，退回 safe.min
+            return gradients
+        counters = anchor.setdefault('regraded', {})
+        detail = anchor.setdefault('regrade_detail', [])
+        safe_over = cfg['safe_over']
+        for mid, gap in gaps.items():
+            if gap is None:
+                continue
+            old = gradients.get(mid)
+            if gap >= dsm:
+                want = 'safe'
+            elif gap >= rush_max:
+                want = 'stable'
+            else:
+                want = 'rush'
+            if want != old:
+                gradients[mid] = want
+                if old == 'safe' and want == 'stable':
+                    counters['safe_to_stable'] = counters.get('safe_to_stable', 0) + 1
+                elif old == 'stable' and want == 'safe':
+                    counters['stable_to_safe'] = counters.get('stable_to_safe', 0) + 1
+                else:
+                    counters['other_changes'] = counters.get('other_changes', 0) + 1
+                if len(detail) < 20:
+                    detail.append({'major_id': mid, 'from': old, 'to': want, 'gap': gap})
+            # 词 §4.7：保底过深的相对告警（Δ > DSM + safe_over），🔴 仅标注、不改归档
+            if want == 'safe' and gap > dsm + safe_over:
+                counters['safe_deep_flagged'] = counters.get('safe_deep_flagged', 0) + 1
+        logger.info("档位按 DeltaSafeMin 重判", extra={
+            'delta_safe_min': dsm, 'rush_max': rush_max,
+            'safe_to_stable': counters.get('safe_to_stable', 0),
+            'stable_to_safe': counters.get('stable_to_safe', 0),
+            'other_changes': counters.get('other_changes', 0),
+            'safe_deep_flagged': counters.get('safe_deep_flagged', 0),
+            'candidates': len(gaps)})
+        return gradients
+
     def _get_candidate_majors(self, student, preferences, risk_preference=None):
         """
         筛选候选招生专业（M4-3-OC-1：候选窗口分数带预筛）
@@ -570,9 +840,14 @@ class HungarianPlanGenerator:
         logger.info("候选专业筛选完成", extra={'result_count': len(result), 'max_limit': max_limit})
         return result
 
-    def _predict_all_gradients(self, student, candidate_majors, gradient_params=None):
+    def _predict_all_gradients(self, student, candidate_majors, gradient_params=None,
+                               tier_anchor=None):
         """
         批量计算所有候选专业的档位与分差（M3-8）
+
+        M4-3-OC-2 §4.2：拿到内核原判后，用**逐考生** `DeltaSafeMin` 就地重判 gradient
+        （不改内核、不改 gaps 数值）。tier_anchor 为 None 时本方法自行解析（未启用则空转），
+        ⇒ 方案路径与参考数据路径的档位标签始终一致。
 
         Returns:
             tuple: (gradients, gaps, effective_params)
@@ -616,15 +891,25 @@ class HungarianPlanGenerator:
                 gaps[major.id] = None
                 fail_count += 1
 
+        # M4-3-OC-2 §4.2：重判需要内核回传的 rush.max（保留不动，只重划 stable/safe 分界）
+        if tier_anchor is None:
+            tier_anchor = self._resolve_tier_anchor(student)
+        rush_max = (((effective_params or {}).get('gap_ranges_used') or {}).get('rush') or {}).get('max')
+        if rush_max is None:
+            rush_max = -5.0                                    # settings 缺省（词 §3.4：rush.max 现值保留）
+        self._regrade_gradients(gaps, gradients, tier_anchor, self._tier_cfg(),
+                                rush_max=float(rush_max))
         logger.info("批量档位计算完成", extra={
             'success_count': success_count,
             'fail_count': fail_count,
-            'total_count': len(candidate_majors)
-        })
+            'total_count': len(candidate_majors),
+            'delta_safe_min': (tier_anchor or {}).get('delta_safe_min'),
+            'regraded': (tier_anchor or {}).get('regraded')})
         return gradients, gaps, effective_params
 
     def _build_cost_matrix(self, student, candidate_majors, gradients, gaps,
-                           preferences, risk_preference, effective_gap_ranges=None):
+                           preferences, risk_preference, effective_gap_ranges=None,
+                           tier_anchor=None):
         """
         构建代价矩阵（M3-8 口径：梯度适配度使用分差 fit）
 
@@ -642,17 +927,25 @@ class HungarianPlanGenerator:
         # 成本矩阵维度：volunteers × candidates
         cost_matrix = np.zeros((num_slots, num_candidates))
 
-        # 获取风险权重
+        # 获取风险权重（🔴 enabled=False 时 counts=None ⇒ 完全走原 30/50/20 比例路径）
         weights = self.risk_weights.get(risk_preference, self.risk_weights['balanced'])
+        counts = self._slot_ratio_counts(student.exam_type, risk_preference)   # 词 §4.4
+        dsm = (tier_anchor or {}).get('delta_safe_min')
+        d_safe = (tier_anchor or {}).get('d_safe') or self._tier_cfg()['d_safe']
+        if counts:
+            logger.info("配比按 exam_type 生效（软约束）", extra={
+                'exam_type': student.exam_type, 'risk': risk_preference,
+                'counts': counts, 'num_slots': num_slots})
 
         for i in range(num_slots):
             for j, major in enumerate(candidate_majors):
                 # 该志愿位置的梯度类型（目标档位）
-                target_band = self._assign_gradient(i, num_slots, weights)
+                target_band = self._assign_gradient(i, num_slots, weights, counts=counts)
 
-                # 梯度适配度（分差口径，M3-8/Q9）
+                # 梯度适配度（分差口径，M3-8/Q9；🔴 safe 位方向性由 M4-3-OC-2 §4.3 引入）
                 gradient_fit = self._calculate_gradient_fit(
-                    gaps.get(major.id), gradients.get(major.id), target_band, effective_gap_ranges
+                    gaps.get(major.id), gradients.get(major.id), target_band, effective_gap_ranges,
+                    delta_safe_min=dsm, d_safe=d_safe
                 )
 
                 # 地域匹配度
@@ -675,7 +968,18 @@ class HungarianPlanGenerator:
         return cost_matrix
 
     # 为每个志愿位置分配梯度类型
-    def _assign_gradient(self, slot_index, total_slots, weights):
+    def _assign_gradient(self, slot_index, total_slots, weights, counts=None):
+        """目标档位分配。counts＝本笔席位制（词 §4.4，按 exam_type 的 10/20/10 等）；
+        counts 为 None（开关关闭/无该档配置）⇒ 原 `position_ratio` 硬切三段行为逐字不变。
+        🔴 席位是**软约束**：候选不足时该组可以不满，绝不拿别组候选凑数（判据 9 允许 ≤2 席偏离）。
+        """
+        if counts:
+            seq = (['rush'] * int(counts.get('rush', 0))
+                   + ['stable'] * int(counts.get('stable', 0))
+                   + ['safe'] * int(counts.get('safe', 0)))
+            if seq:
+                # 席位总数与配置不符 ⇒ 按配置顺序取前 total_slots／不足则末位顺延（确定性，不抛错）
+                return seq[slot_index] if slot_index < len(seq) else seq[-1]
         position_ratio = slot_index / total_slots
 
         # 根据风险偏好调整梯度分布
@@ -691,7 +995,8 @@ class HungarianPlanGenerator:
 
     # 计算概率与梯度的适配度
     # 计算梯度适配度（M3-8：分差口径——Δ 与目标档位区间的距离；不再用概率阈值）
-    def _calculate_gradient_fit(self, gap, gradient, target_band, gap_ranges=None):
+    def _calculate_gradient_fit(self, gap, gradient, target_band, gap_ranges=None,
+                                 delta_safe_min=None, d_safe=50.0):
         """
         Args:
             gap: 该专业代表分差Δ（可 None）
@@ -702,7 +1007,19 @@ class HungarianPlanGenerator:
         非定档区间（区间不写死纪律仅约束档位区间，见 BC-3）；待业务校准（TD-G1 一并评估）。
         """
         if gradient is None:
-            return 0.5  # 未定档（如 VE 人工）：中性
+            return 0.5  # 未定档（如 VE 人工）：中性——🔴 本笔不动这一行（判据 6b 的前提）
+        # 🔴 M4-3-OC-2 §4.3：**只改 safe 分支**。OC-3 实证「够保就满分」的亏只发生在 safe 位
+        #   （Δ=+6 与 Δ=+178 同为 1.0 ⇒ 窗内 353–1308 条深保候选一条选不上，VERIFY-52）。
+        #   改为贴着 DeltaSafeMin 最优：fit = max(0, 1 - |Δ - DSM| / d_safe)。
+        # 🔴 rush/stable 位保持现状不动：二者没有业务口径支撑，自创形状＝凭空造参数；
+        #   stable 内部平坦（Δ=0 与 Δ=60 同为 1.0）属已知遗留，登记 M4-3-OC-2-R8，不在本笔解。
+        if target_band == 'safe' and delta_safe_min is not None and gap is not None:
+            dist = abs(gap - delta_safe_min)
+            fit = round(max(0.0, 1.0 - dist / d_safe), 4)
+            logger.debug("保底位适配度（逐考生 DeltaSafeMin 方向性）", extra={
+                'gap': gap, 'gradient': gradient, 'target_band': target_band,
+                'delta_safe_min': delta_safe_min, 'distance': dist, 'fit_score': fit})
+            return fit
         if gradient == target_band:
             return 1.0
         if gap is None or not gap_ranges:
@@ -779,7 +1096,8 @@ class HungarianPlanGenerator:
 
     # 生成最终方案结果
     def _generate_result(self, student, candidate_majors, gradients, gaps,
-                         assignment, risk_preference, effective_params=None):
+                         assignment, risk_preference, effective_params=None,
+                         tier_anchor=None):
         """
         生成最终志愿方案结果（M3-8：梯度/分差来自等效分分差内核）
         """
@@ -791,6 +1109,7 @@ class HungarianPlanGenerator:
 
         row_ind, col_ind = assignment
         optimal_plan = []
+        chosen_ids = []                 # 与 optimal_plan 同序，供 §4.5 重排取 Δ
         gradient_counts = {'rush': 0, 'stable': 0, 'safe': 0}
         ungraded_count = 0
 
@@ -839,6 +1158,25 @@ class HungarianPlanGenerator:
             }
 
             optimal_plan.append(plan_item)
+            chosen_ids.append(major.id)
+
+        # M4-3-OC-2 §4.5：志愿序号改按 Δ **升序**统一编号——🔴 打破「席位号＝档位」的硬绑定。
+        #   业务依据：平行志愿按序号检索，越难录的越要填在前面；Δ 越小（考生相对越低）→ 越难 → 越靠前。
+        #   🔴 `gradient` 字段不在此处重算（仍取上游判定结果），`gradient_distribution` 只统计计数，
+        #      不受排序影响（词 §4.5 两条硬约束）。
+        #   排序键 (Δ, major.id)：Δ 相同用 id 兜底 ⇒ 逐位可复现（沿用 OC-1 确定性纪律）；
+        #   Δ=None（未定档/无数据）一律排末尾（判据 10）。
+        #   🔴 仅在档位锚点真的算出 delta_safe_min 时重排：VE 全例 Δ=None 且本笔对 VE 零效果，
+        #      若在此处改序会打乱 VE 方案 —— 判据 6b 要求 VE 逐条不变（§8 回退语义同源）。
+        anchor_on = bool((tier_anchor or {}).get('enabled')) and \
+            (tier_anchor or {}).get('delta_safe_min') is not None
+        if anchor_on:
+            keyed = sorted(
+                zip([(gaps.get(mid) if gaps.get(mid) is not None else float('inf'), mid)
+                     for mid in chosen_ids], optimal_plan),
+                key=lambda x: (x[0][0], x[0][1]))
+            for k, (_rank, item) in enumerate(keyed, start=1):
+                item['volunteer_index'] = k
 
         # 按志愿序号排序
         optimal_plan.sort(key=lambda x: x['volunteer_index'])
@@ -878,12 +1216,24 @@ class HungarianPlanGenerator:
             'generated_at': None,  # 由视图层添加
             # BC-3 留痕：本方案生效的定档参数（可复现/可审计）；全 VE/未注入时为 None（读 settings 默认）
             'gradient_params_effective': effective_params,
+            # 🔴 M4-3-OC-2 §4.6：档位锚点归因（y_ref/逐档 n·p40·pctile·eligible·reason/target_tier/
+            #    delta_safe_min/degraded/anchor_weak/regraded）。缺此字段验收无法区分
+            #    「评分形状变了」与「档位标签变了」，也无法判断结论是否落在 §3.6 已知边界上——
+            #    词卡明文「缺此字段则验收无法归因，视为未完成」，故🔴 无论开关状态一律带出。
+            'tier_anchor_debug': tier_anchor if tier_anchor is not None else self._tier_cfg_skeleton(),
         }
 
         logger.info("最终方案结果生成完成", extra={
             'plan_size': total_slots,
             'gradient_distribution': gradient_counts,
-            'ungraded_count': ungraded_count
+            'ungraded_count': ungraded_count,
+            # M4-3-OC-2 留痕
+            'target_tier': (tier_anchor or {}).get('target_tier'),
+            'delta_safe_min': (tier_anchor or {}).get('delta_safe_min'),
+            'degraded': (tier_anchor or {}).get('degraded'),
+            'anchor_weak': (tier_anchor or {}).get('anchor_weak'),
+            'renumber_by_delta': bool((tier_anchor or {}).get('enabled'))
+                                 and (tier_anchor or {}).get('delta_safe_min') is not None,
         })
         return result
 
@@ -930,8 +1280,9 @@ class HungarianPlanGenerator:
             return None
 
     # 生成缓存键
-    def _candidate_window_signature(self, risk_preference):
-        """窗口策略指纹：mode:生效N档名:L{GK}/{VE}:gap{eq|raw}（OC-1 §3.4／OC-3 §3.2／GAP-1 §3.4）。
+    def _candidate_window_signature(self, risk_preference, anchor_tag=None):
+        """窗口策略指纹：mode:生效N档名:L{GK}/{VE}:gap{eq|raw}:tier…
+        （OC-1 §3.4／OC-3 §3.2／GAP-1 §3.4／**OC-2 §4.6**）。
 
         risk 缺档/None ⇒ 落 default_risk 名。
         词卡原式：f"{cw['mode']}:{cw['band_by_risk'].get(risk, cw['default_risk'])}"。
@@ -951,15 +1302,20 @@ class HungarianPlanGenerator:
         # 只进日志（eq_rows/raw_rows），不进键——理由见报告：student_id 已在键内，
         # 位次 R 由 (考生, 表) 唯一决定，把逐条可用性塞进键会随数据漂移无谓失效。
         gap_seg = 'gapeq' if GradientCalculator.gap_mode_flag() == 'eq' else 'gapraw'
-        return "%s:%s:%s:%s" % (
+        # M4-3-OC-2 §4.6：tier 段。调用方（生成方案/参考数据）已先解析锚点 ⇒ 传入含 Y_ref 的完整 tag；
+        # 未传时（如单测/探针直接调签名）退回「只含开关与 p_lo/d_safe」的 tag，仍保证改配置必失效。
+        tier_seg = anchor_tag if anchor_tag is not None else self._anchor_tag(None)
+        return "%s:%s:%s:%s:%s" % (
             cw.get('mode', 'soft'),
             (cw.get('band_by_risk') or {}).get(
                 risk_preference, cw.get('default_risk', 'balanced')),
             lim_sig,
             gap_seg,
+            tier_seg,
         )
 
-    def _generate_cache_key(self, student_id, risk_preference, gradient_params=None):
+    def _generate_cache_key(self, student_id, risk_preference, gradient_params=None,
+                             anchor_tag=None):
         """
         生成志愿方案缓存键（M3-8/BC-3：注入参数不同必须产生不同键，避免串档）
 
@@ -979,7 +1335,7 @@ class HungarianPlanGenerator:
         # M4-3-OC-1 §3.4：键必须含窗口策略指纹，否则上线后 204 条存量方案在 7200s TTL 内
         # 继续返回旧结果（表现为「改了代码但线上没变化」）。旧键自然过期，🔴 不写清理脚本
         # （禁 client.keys()，TECH_FACTS §四）。
-        win_sig = self._candidate_window_signature(risk_preference)
+        win_sig = self._candidate_window_signature(risk_preference, anchor_tag=anchor_tag)
         key_string = f"student:{student_id}:risk:{risk_preference}:gp:{params_part}:win:{win_sig}"
         key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
         cache_key = CacheManager.get_key('ai_analysis', 'plan', f'gen:{key_hash}')
@@ -987,15 +1343,15 @@ class HungarianPlanGenerator:
         return cache_key
 
     # 生成参考数据缓存键
-    def _generate_reference_cache_key(self, student_id, gradient_params=None):
-        """生成参考数据缓存键（M3-8：注入参数参与键计算）"""
+    def _generate_reference_cache_key(self, student_id, gradient_params=None, anchor_tag=None):
+        """生成参考数据缓存键（M3-8：注入参数参与键计算；OC-2：tier 段同方案键）"""
         import json as _json
         if gradient_params:
             params_part = _json.dumps(gradient_params, sort_keys=True, ensure_ascii=False, default=str)
         else:
             params_part = 'default'
         # M4-3-OC-1 §3.4：参考数据缓存键同样带窗口指纹（本方法无 risk ⇒ 用 default_risk）
-        win_sig = self._candidate_window_signature(None)
+        win_sig = self._candidate_window_signature(None, anchor_tag=anchor_tag)
         key_string = f"student:{student_id}:reference:gp:{params_part}:win:{win_sig}"
         key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
         cache_key = CacheManager.get_key('ai_analysis', 'plan', f'ref:{key_hash}')

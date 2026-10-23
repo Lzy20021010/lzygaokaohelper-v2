@@ -157,6 +157,9 @@ class TestCacheKeyFingerprint(WindowFixtureMixin, TestCase):
     """判据⑤：缓存键含窗口指纹——同输入不同 mode / 不同生效档 ⇒ 不同键；关闭 ⇒ legacy。"""
 
     def test_signature_and_key_differ(self):
+        ta = settings.AI_ANALYSIS_CONFIG.setdefault('tier_anchor', {})
+        self.addCleanup(ta.update, {'enabled': True})
+        ta['enabled'] = False      # M4-3-OC-2：尾部还有 tier 段 ⇒ 本用例只验 mode/N/limit 维度
         self.set_window(mode='soft', band_by_risk={'balanced': 30, 'aggressive': 40},
                         limit_by_exam={'GK': 500, 'VE': 200})   # M4-3-OC-3：钉住容量，只验 mode/N 维度
         sig_soft_bal = self.gen._candidate_window_signature('balanced')
@@ -165,9 +168,9 @@ class TestCacheKeyFingerprint(WindowFixtureMixin, TestCase):
         # 词 §3.4 原式：band_by_risk.get(risk, default_risk) ⇒ 已知档返回 N 数值，
         # 未知/None 返回 default_risk 档名。两类取值必不相撞（数值 vs 档名）。
         # M4-GAP-1 后指纹尾部追加口径段（:gapeq/:gapraw）；此处开关取默认 'eq'
-        self.assertEqual(sig_soft_bal, 'soft:30:L500/200:gapeq')
-        self.assertEqual(sig_soft_agg, 'soft:40:L500/200:gapeq')
-        self.assertEqual(sig_none, 'soft:balanced:L500/200:gapeq')   # None 落 default_risk 名
+        self.assertEqual(sig_soft_bal, 'soft:30:L500/200:gapeq:tieroff')
+        self.assertEqual(sig_soft_agg, 'soft:40:L500/200:gapeq:tieroff')
+        self.assertEqual(sig_none, 'soft:balanced:L500/200:gapeq:tieroff')   # None 落 default_risk 名
         self.assertNotEqual(sig_soft_bal, sig_soft_agg)
         self.set_window(mode='hard')
         self.assertNotEqual(self.gen._candidate_window_signature('balanced'), sig_soft_bal)
@@ -186,6 +189,9 @@ class TestCacheKeyFingerprint(WindowFixtureMixin, TestCase):
 
 
     def test_signature_includes_limit(self):
+        ta = settings.AI_ANALYSIS_CONFIG.setdefault('tier_anchor', {})
+        self.addCleanup(ta.update, {'enabled': True})
+        ta['enabled'] = False      # M4-3-OC-2：尾部还有 tier 段 ⇒ 本用例只验 mode/N/limit 维度
         """M4-3-OC-3 §5.1 判据：`limit` 必须进指纹——只改配置不进键＝命中旧缓存＝等于没改。
 
         词 §3.2 的失败模式：改 `limit_by_exam` 而指纹不变 ⇒ 缓存键不变 ⇒ 7200s 内返回旧窗口，
@@ -197,14 +203,14 @@ class TestCacheKeyFingerprint(WindowFixtureMixin, TestCase):
         self.set_window(mode='soft', band_by_risk={'balanced': 30},
                         limit_by_exam={'GK': 3400, 'VE': 1300})
         sig_after = self.gen._candidate_window_signature('balanced')
-        self.assertEqual(sig_after, 'soft:30:L3400/1300:gapeq')   # GAP-1 口径段在末尾追加
+        self.assertEqual(sig_after, 'soft:30:L3400/1300:gapeq:tieroff')   # GAP-1 口径段在末尾追加
         self.assertNotEqual(sig_after, 'soft:30')  # 新旧指纹必然不同 ⇒ 存量缓存自然失效
         # 词 §5.1 字面口径：参考数据键走 risk=None ⇒ 同样必须带容量段
         self.assertEqual(self.gen._candidate_window_signature(None),
-                         'soft:balanced:L3400/1300:gapeq')
+                         'soft:balanced:L3400/1300:gapeq:tieroff')
         k_after = self.gen._generate_cache_key(7, 'balanced')
         self.set_window(limit_by_exam={'GK': 500, 'VE': 200})
-        self.assertEqual(self.gen._candidate_window_signature('balanced'), 'soft:30:L500/200:gapeq')
+        self.assertEqual(self.gen._candidate_window_signature('balanced'), 'soft:30:L500/200:gapeq:tieroff')
         self.assertNotEqual(k_after, self.gen._generate_cache_key(7, 'balanced'))
         self.set_window(enabled=False)             # legacy 分支性质不变（开关仍可回退）
         self.assertEqual(self.gen._candidate_window_signature('balanced'), 'legacy')

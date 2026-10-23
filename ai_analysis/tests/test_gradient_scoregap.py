@@ -79,7 +79,11 @@ class GradientScoreGapTest(TestCase):
         self.assertEqual(sg['n_used'], 2)                 # 2025 不在回看内；2024/2023
         self.assertEqual(sg['gaps'][2024], 130.0)
         self.assertEqual(sg['reference'], 'direct')
-        self.assertIsNotNone(sg['band_over'])              # 140 >= 软上界 30
+        # 🔴 M4-3-OC-2 §4.7：band_soft_bounds 的 'safe': 30 绝对线已删——保底下界变成逐考生
+        #    DeltaSafeMin（≈65–111）后，绝对线会让所有 safe 项无脑告警。保底过深改由
+        #    tier_anchor.safe_over 相对线在 PlanGenerator 侧判定（regraded.safe_deep_flagged，
+        #    由 test_tier_anchor 覆盖）。🔴 只改告警线、不改归档；rush 侧绝对线仍在（他例覆盖）。
+        self.assertIsNone(sg['band_over'])
 
     def test_gk_rush(self):
         r = self.entry.predict(admission_major=self.majors[2025], year=2025, rank='120000')

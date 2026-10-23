@@ -15,12 +15,15 @@
 import time
 from unittest.mock import patch
 
+from common.utils.CacheManager import CacheManager
+
 from core_data.models import AdmissionData, AdmissionMajorCode
 from workflow.models import Student
 
 from .resolver import resolve_expected_hits
 
 EPHEMERAL_ID_BASE = 900_000
+LAST_CACHE_COUNTERS = {}   # M4-3-OC-2：最近一次 generate_for_case 的分族缓存计数（探针/报告取证用）
 RISKS = ('aggressive', 'balanced', 'conservative')
 MIN_ELAPSED_S = 0.1        # 词 §五 红线 3：耗时下限门（<0.1s＝串档/短路自供状）
 
@@ -64,20 +67,45 @@ def build_student(case, seq):
 def generate_for_case(generator, student, risk, min_elapsed=MIN_ELAPSED_S):
     """词 §4.2 缓存打桩：patch PlanGenerator.CacheManager，get→None、set→计数。
 
-    打桩是为了**证明**没有命中（不是为了跑得快）：断言每例 `get` 恰 1 次、命中 0；
+    打桩是为了**证明**没有命中（不是为了跑得快）：断言每例**方案键族** `get` 恰 1 次、命中 0；
     耗时 < min_elapsed ⇒ ShortCircuitSuspect。返回 (result, elapsed, get_calls, set_calls, hits)。
+
+    🔴 M4-3-OC-2 配套修订（原语不改，只修误计数）：本笔新增「档位锚点池」缓存族
+    （`cache:ai_analysis:tier_anchor:*`，每例最多 4 次读），旧实现用 `cm.get.call_count`
+    不分成因 ⇒ 会把合法的新键族读算进红线，报「get 调用数=5（打桩失效？）」而全线误红。
+    现按**键前缀分族计数**：红线仍只看方案键族（恰 1 次 get、0 命中，与 M4-3 原意逐字等价），
+    `cache` 汇总口径保持「方案键族 5/0/5」⇒ 与 OC-3 验收数字继续可比；
+    锚点池的读/未命中数另存 ancillary_* 供 OC-2 判据（§11.2 假绿陷阱一）取证。
     """
+    # 🔴 分族只按「新键族」挖出去：tier_anchor 前缀者算 ancillary，其余（含单测 fake 传的任意键）
+    #    一律算方案键族 ⇒ 旧口径逐字不变、不会把原红线放宽成 0 次。
+    anc_prefix = CacheManager.get_key('ai_analysis', 'tier_anchor')
+    counters = {'plan_get': 0, 'plan_set': 0, 'ancillary_get': 0, 'ancillary_set': 0}
+
+    def _is_ancillary(key):
+        return str(key).startswith(anc_prefix)
+
+    def _get(key, *args, **kwargs):
+        counters['ancillary_get' if _is_ancillary(key) else 'plan_get'] += 1
+        return None
+
+    def _set(key, value, timeout=None):
+        counters['ancillary_set' if _is_ancillary(key) else 'plan_set'] += 1
+
     with patch('ai_analysis.services.PlanGenerator.CacheManager') as cm:
-        cm.get.return_value = None
+        cm.get.side_effect = _get
+        cm.set.side_effect = _set
         t0 = time.perf_counter()
         result = generator.generate_optimal_plan(student, risk_preference=risk)
         elapsed = time.perf_counter() - t0
-        get_calls, set_calls = cm.get.call_count, cm.set.call_count
+        get_calls, set_calls = counters['plan_get'], counters['plan_set']
     if get_calls != 1:
-        raise AssertionError('cache.get 调用数=%d（每例必须恰 1 次，打桩失效？）' % get_calls)
+        raise AssertionError('方案键族 cache.get 调用数=%d（每例必须恰 1 次，打桩失效？）' % get_calls)
     if elapsed < min_elapsed:
         raise ShortCircuitSuspect('elapsed=%.4fs < %.1fs——疑似串档/缓存短路（VERIFY-38）'
                                   % (elapsed, min_elapsed))
+    LAST_CACHE_COUNTERS.clear()
+    LAST_CACHE_COUNTERS.update(counters)   # 供探针/报告取证，不塞进业务返回体
     return result, elapsed, get_calls, set_calls, 0
 
 

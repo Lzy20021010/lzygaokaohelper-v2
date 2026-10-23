@@ -280,13 +280,21 @@ class TestCacheKeyAndSwitch(GapFixtureMixin, TestCase):
     """§3.4 ＋ 判据 7：口径段进缓存键；§6 回退开关；`enabled=False ⇒ legacy` 不变。"""
 
     def test_signature_carries_gap_mode_segment(self):
+        # M4-3-OC-2 之后尾部还有 tier 段 ⇒ 先隔离 tier，单独验 gap 段，再确认段序（gap 在前、tier 在后）
+        ta = settings.AI_ANALYSIS_CONFIG.setdefault('tier_anchor', {})
+        self.addCleanup(ta.update, {'enabled': True})
+        ta['enabled'] = False
         sig_eq = self.gen._candidate_window_signature('balanced')
-        self.assertEqual(sig_eq.split(':')[-1], 'gapeq')
-        self.assertEqual(sig_eq, 'soft:30:L3400/1300:gapeq')            # OC-3 段之后追加，不改前段
+        self.assertEqual(sig_eq.split(':')[-2], 'gapeq')
+        self.assertEqual(sig_eq, 'soft:30:L3400/1300:gapeq:tieroff')   # OC-3 段之后追加，不改前段
+        ta['enabled'] = True
+        self.assertIn(':gapeq:tierp0.85:d50',
+                        self.gen._candidate_window_signature('balanced'))
+        ta['enabled'] = False
         k_eq = self.gen._generate_cache_key(7, 'balanced')
         self.switch('raw')
         sig_raw = self.gen._candidate_window_signature('balanced')
-        self.assertEqual(sig_raw.split(':')[-1], 'gapraw')
+        self.assertEqual(sig_raw.split(':')[-2], 'gapraw')
         self.assertNotEqual(k_eq, self.gen._generate_cache_key(7, 'balanced'))   # 判据 7
 
     def test_switch_raw_reproduces_old_gap(self):

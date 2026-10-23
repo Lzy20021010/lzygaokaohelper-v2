@@ -226,7 +226,11 @@ AI_ANALYSIS_CONFIG = {
             'default': {
                 'rush':   {'max': -5},                  # Δ < -5  -> 冲刺
                 'stable': {'min': -5, 'max': 5},        # -5 <= Δ < 5 -> 稳妥
-                'safe':   {'min': 5},                   # Δ >= 5  -> 保底
+                # 🔴 M4-3-OC-2（2026-10-23 Lzy 决策）：本键已废弃为主判定——保底下界改由 tier_anchor
+                #    的**逐考生** `DeltaSafeMin = E − anchor(target_tier)`（实测 65.0 / 69.0）替代；
+                #    与 safe.min=5 差一个量级（同一个 Δ=+5 在专科民办池分位＝100%，词 §1.2）。
+                #    🔴 两套不得同时生效：仅当 `delta_safe_min is None`（降级 no_eq）时本键才回退参与判定。
+                'safe':   {'min': 5},                   # Δ >= 5 -> 保底（降级态才用；主判定见 tier_anchor）
             },
         },
         'param_limits': {                 # 【合法域】仅用于校验，不是取值
@@ -234,7 +238,12 @@ AI_ANALYSIS_CONFIG = {
             'lookback_years': {'min': 1, 'max': 6},
             'gap_aggregate': ['mean', 'latest', 'weighted'],
         },
-        'band_soft_bounds': {'rush': -20, 'safe': 30},  # 超界仅标注 band_over，不改变归档
+        # 超界仅标注 band_over，不改变归档。🔴 M4-3-OC-2 §4.7：`safe: 30` 绝对线已删——保底下界变成
+        #   逐考生 DeltaSafeMin（≈65）后，绝对线会让所有 safe 项无脑告警。保底过深改按相对线
+        #   `tier_anchor.safe_over`（Δ > DeltaSafeMin + safe_over 才提示），判定在 PlanGenerator 侧
+        #   （内核不知道 DeltaSafeMin）。缺 'safe' 键时内核该分支自然不出告警＝只改告警线，
+        #   归档语义（band_over 仅标注）不变。
+        'band_soft_bounds': {'rush': -20},
         'similar_reference': {'enabled': True, 'same_region_field': 'university.region'},  # D-2 无历史兜底
     },
 
@@ -263,6 +272,39 @@ AI_ANALYSIS_CONFIG = {
         #   🔴 本项必须进缓存键指纹（见 PlanGenerator._candidate_window_signature），否则改配置不生效。
         #   🔴 存量 204 条方案与本值不可比（窗口变了）。
         'limit_by_exam': {'GK': 3400, 'VE': 1300},
+    },
+    
+    # M4-3-OC-2（2026-10-23 Lzy 决策「先按分位定档，再由分位反推 Δ 阈值」）：档位锚点＋配比＋次序
+    # 背景：OC-3 把窗口铺到全池后 ceiling=100%，但方案一条没变（diff_items_total=0）、窗内深保候选
+    #   353–1308 条而方案内 0 条——根因是 _calculate_gradient_fit 对 safe 位「够保就满分」，
+    #   Δ=+6 与 Δ=+178 同为 1.0（VERIFY-52）。本笔治：safe 位平坦 ＋ 阈值量级 ＋ 志愿次序。
+    # 🔴 两个「档」不是一回事（词 §2）：gradient＝冲/稳/保（候选相对考生的难度）；
+    #   tier＝院校档位（education_level × school_nature，主档 4 组 UG/PU·UG/PR·JC/PU·JC/PR）。
+    #   行业类型（铁道/师范/医学…）不参与任何一维——Lzy 14:47 已决不做，院校名子串同样禁止。
+    'tier_anchor': {
+        'enabled': True,          # 🔴 §8 回退开关：False ⇒ 档位重判/safe fit/配比/序号 四处全退回
+        'p_lo': 0.85,             # 合格档位分位下界（业务表述「85% 把握」）
+                                  #   🟡 词 §7.1：0.50–0.95 全域给出完全相同的 target_tier/Δ
+                                  #   ⇒ p_lo 不是拟合参数；🔴 禁为凑判据 4/5 去调它
+        'd_safe': 50.0,           # safe 位 fit 衰减带宽：fit = max(0, 1 - |Δ - DeltaSafeMin| / d_safe)
+        'safe_over': 50.0,        # 保底过深的相对告警带宽（Δ > DSM + safe_over 才提示，仅标注不归档）
+        'pool_min_n': 30,         # target_tier 样本下限：低于此置 anchor_weak=True（只标记不改计算）
+        # 配比（词 §4.4，按 exam_type 区分；键名 safe 不变以免波及下游）：
+        #   🔴 balanced 两档＝业务口径（Lzy 2026-10-23 定），不得改动；
+        #   🟡 aggressive/conservative＝PM 建议值、无业务输入、待校准；
+        #   软约束：候选不足时该组可以不满，🔴 不得拿别组候选凑数（验收允许 ≤2 席偏离）。
+        'slot_ratios': {
+            'GK': {                                   # 40 席
+                'aggressive':   {'rush': 16, 'stable': 16, 'safe': 8},   # 🟡 PM 建议，待校准
+                'balanced':     {'rush': 10, 'stable': 20, 'safe': 10},  # ← 业务口径，勿改
+                'conservative': {'rush': 8, 'stable': 16, 'safe': 16},   # 🟡 PM 建议，待校准
+            },
+            'VE': {                                   # 30 席
+                'aggressive':   {'rush': 12, 'stable': 12, 'safe': 6},   # 🟡 PM 建议，待校准
+                'balanced':     {'rush': 10, 'stable': 10, 'safe': 10},  # ← 业务口径，勿改
+                'conservative': {'rush': 6, 'stable': 12, 'safe': 12},   # 🟡 PM 建议，待校准
+            },
+        },
     },
     
     # M4-GAP-1（2026-10-23 Lzy 决策）：gap 口径开关
