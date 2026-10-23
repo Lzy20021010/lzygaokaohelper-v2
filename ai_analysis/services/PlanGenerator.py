@@ -4,6 +4,7 @@ from scipy.optimize import linear_sum_assignment
 from core_data.models import AdmissionMajorCode, AdmissionData
 from workflow.services.PlanExportService import DISPLAY_NAME_FALLBACK  # DATA-6c：姓名兜底单点，禁在本模块另写字面量
 from .GradientCalculator import GradientCalculator
+from .ScoreRankConverter import ScoreRankConverter
 from .GradientPredictor import GradientPredictor
 import numpy as np
 import hashlib
@@ -387,6 +388,42 @@ class HungarianPlanGenerator:
             logger.warning("获取考生偏好失败", exc_info=True, extra={'student_id': student.id})
             return {}
 
+    # ---------- M4-GAP-1：等位分口径工具 ----------
+    @staticmethod
+    def _student_year(student):
+        """考生报考年（int | None）。🔴 `year` 的唯一语义＝报考年，不是候选录取年。"""
+        return GradientCalculator._to_int(getattr(student, "admission_year", None))
+
+    def _resolve_student_rank(self, student):
+        """词 §2 ①：档案位次优先；缺失才经**报考年**一分一段表换算；两者都取不到 ⇒ (None, "none")。
+
+        返回 (R, rank_source)，rank_source ∈ archive|converted|none——供日志与「降级」对账。
+        """
+        R = GradientCalculator.parse_rank(getattr(student, "rank", None))
+        if R is not None:
+            return R, "archive"
+        year = self._student_year(student)
+        score = GradientCalculator._parse_score(getattr(student, "score", None))
+        if year is not None and score is not None:
+            r2 = ScoreRankConverter.score_to_rank(int(score), student.exam_type,
+                                                 student.candidate_type, year)
+            if r2 is not None:
+                return r2, "converted"
+        return None, "none"
+
+    def _eq_for_record(self, R, student, t, gap_mode, student_score):
+        """🔴 词 §6：窗口侧「取等位分的那一行」只在这里（与内核 `_eq_for_year` 同一开关同一判定）。
+
+        `raw` ⇒ 原始分；`eq` ⇒ 位次经**该条录取记录自身年份** t 的表换算；任何取不到 ⇒ None，
+        由调用方逐条降级裸分差——🔴 不抛错、不丢候选（VE 全走这条，BC-1/CF-1）。
+        """
+        if gap_mode == "raw":
+            return student_score
+        if R is None or t is None:
+            return None
+        return ScoreRankConverter.rank_to_score(R, student.exam_type,
+                                               student.candidate_type, int(t))
+
     def _get_candidate_majors(self, student, preferences, risk_preference=None):
         """
         筛选候选招生专业（M4-3-OC-1：候选窗口分数带预筛）
@@ -394,7 +431,8 @@ class HungarianPlanGenerator:
         过滤链顺序（🔴 词 §3.2，不可调整）：
           ① 年/考试类型/考生类别（原样）
           ② 地域偏好 region__in（原样，在预筛之前）
-          ③ 分数带预筛 + 按 |Δ| 升序（本批新增）
+          ③ 分数带预筛 + 按 |Δ| 升序（M4-3-OC-1 引入；🔴 Δ 口径自 M4-GAP-1 起＝**等位分差**
+             E(t) − 院校线；位次取不到或目标年无表 ⇒ 逐条降级裸分差，🔴 不抛错、不丢候选）
           ④ 截断 [:max_limit]。🔴 M4-3-OC-3（2026-10-23 决策）后 `max_limit` ≥ 池大小 ⇒ **实际不截断**，
              `limit` 退化为「池子异常膨胀时的兜底闸」，不再是容量限制（红线 6 已解除）
 
@@ -455,17 +493,38 @@ class HungarianPlanGenerator:
         pool_ids = list(queryset.values_list('id', flat=True))   # GK≈3400 / VE≈1200，量可控
         student_score = float(student.score)
 
-        # 第 2 步：一次查出这些 major 的最低分，Python 侧算带符号 Δ（同 major 多条取 |Δ| 最小者）
-        # Δ = 考生分数 − 院校该专业最接近的最低分：正=考生更高（稳/保）；负=考生更低（冲）
+        # 第 2 步（M4-GAP-1）：一次查出最低分＋该记录自身录取年，Python 侧算带符号 Δ
+        # Δ = 等效分 E(t) − 院校该专业最接近的最低分；E(t)=位次 R 经 t 年一分一段表换算（词 §2）
+        #     🔴 t 必须是该条录取记录自身的 admission_year（不得用候选主体年份代替）
+        #     降级：R 取不到 / 该年无表（VE 全部年份，BC-1）⇒ 该条退回裸分差，候选一个不丢
+        # 🔴 「同 major 多条取 |Δ| 最小者」语义不变（M4-3-OC-1 的确定性排序依赖它）
+        R, rank_source = self._resolve_student_rank(student)
+        gap_mode = GradientCalculator.gap_mode_flag()
         delta = {}
-        for mid, raw in (AdmissionData.objects
-                         .filter(admission_major_id__in=pool_ids)
-                         .values_list('admission_major_id', 'lowest_score')
-                         .iterator()):
+        eq_rows = raw_rows = 0
+        eq_memo = {}                     # {年份: E(t)}——R 固定后 E 只随年份变，避免 3400 行重复扫表
+        for mid, raw, rec_year in (AdmissionData.objects
+                                   .filter(admission_major_id__in=pool_ids)
+                                   .values_list('admission_major_id', 'lowest_score',
+                                                'admission_major__admission_code__admission_year')
+                                   .iterator()):
             v = GradientCalculator._parse_score(raw)   # 复用同款口径（词 §3.2）
             if v is None or v <= 0:                    # 空串/None/非数字/≤0 一律视为无分（红线 2）
                 continue
-            d = student_score - v
+            ty = GradientCalculator._to_int(rec_year)
+            if ty not in eq_memo:
+                eq_memo[ty] = self._eq_for_record(R, student, ty, gap_mode, student_score)
+            eq = eq_memo[ty]
+            if eq is None:                             # 逐条降级（词 §2 ②）
+                d = student_score - v
+                raw_rows += 1
+            else:
+                d = eq - v
+                # 计数如实：开关回退时 eq 就是原始分，记进 raw_rows，别让 eq_rows 虚高
+                if gap_mode == 'eq':
+                    eq_rows += 1
+                else:
+                    raw_rows += 1
             if mid not in delta or abs(d) < abs(delta[mid]):
                 delta[mid] = d
 
@@ -502,6 +561,11 @@ class HungarianPlanGenerator:
             'pool_total': len(pool_ids), 'with_score': len(delta), 'inband': len(inband_all),
             'fallback_used': max(0, max_limit - len(inband_all)), 'window_size': len(result),
             'window_delta_range': [min(wd), max(wd)] if wd else None,
+            # M4-GAP-1 §3.5：口径留痕——gap_mode 供对账，rank/rank_year 证明换算起点
+            'gap_mode': 'eq' if (gap_mode == 'eq' and eq_rows) else 'raw',
+            'gap_switch': gap_mode, 'rank': R, 'rank_source': rank_source,
+            'rank_year': self._student_year(student),
+            'eq_rows': eq_rows, 'raw_rows': raw_rows,
         })
         logger.info("候选专业筛选完成", extra={'result_count': len(result), 'max_limit': max_limit})
         return result
@@ -522,9 +586,15 @@ class HungarianPlanGenerator:
         effective_params = None
         success_count = fail_count = 0
 
+        # 🔴 M4-GAP-1 §3.1：predict 的 year 语义＝「考生报考年」。不传 ⇒ GradientPredictor 回落成
+        # 候选录取年（错一年 ⇒ 等位分静默退化为裸分差 ＋ 跳过最新一年录取线，词 §1.2 三连后果）。
+        # 取不到报考年 ⇒ 传 None，交内核 §3.2 的回落分支（那里会告警，不再静默）。
+        student_year = self._student_year(student)
+
         for major in candidate_majors:
             try:
-                pred_result = self.predictor.predict(student, major, gradient_params=gradient_params)
+                pred_result = self.predictor.predict(student, major, year=student_year,
+                                                     gradient_params=gradient_params)
                 gradients[major.id] = pred_result.get('gradient')
                 sg = pred_result.get('score_gap') or {}
                 gaps[major.id] = sg.get('gap_rep')
@@ -861,7 +931,7 @@ class HungarianPlanGenerator:
 
     # 生成缓存键
     def _candidate_window_signature(self, risk_preference):
-        """窗口策略指纹（M4-3-OC-1 §3.4 ＋ M4-3-OC-3 §3.2）：mode:生效N档名:L{GK}/{VE}。
+        """窗口策略指纹：mode:生效N档名:L{GK}/{VE}:gap{eq|raw}（OC-1 §3.4／OC-3 §3.2／GAP-1 §3.4）。
 
         risk 缺档/None ⇒ 落 default_risk 名。
         词卡原式：f"{cw['mode']}:{cw['band_by_risk'].get(risk, cw['default_risk'])}"。
@@ -876,11 +946,17 @@ class HungarianPlanGenerator:
         lim = cw.get('limit_by_exam') or {}
         # M4-3-OC-3：limit 必须进指纹，否则只改配置命中旧缓存
         lim_sig = "L%s/%s" % (lim.get('GK', 500), lim.get('VE', 200))
-        return "%s:%s:%s" % (
+        # M4-GAP-1 §3.4：口径段。与 OC-3 同理——口径变了而键不变 ⇒ 7200s 内命中旧结果，
+        # 而且能正常跑完、看起来像通过。段值取开关（'eq'/'raw'）；运行期逐条降级属候选级细节，
+        # 只进日志（eq_rows/raw_rows），不进键——理由见报告：student_id 已在键内，
+        # 位次 R 由 (考生, 表) 唯一决定，把逐条可用性塞进键会随数据漂移无谓失效。
+        gap_seg = 'gapeq' if GradientCalculator.gap_mode_flag() == 'eq' else 'gapraw'
+        return "%s:%s:%s:%s" % (
             cw.get('mode', 'soft'),
             (cw.get('band_by_risk') or {}).get(
                 risk_preference, cw.get('default_risk', 'balanced')),
             lim_sig,
+            gap_seg,
         )
 
     def _generate_cache_key(self, student_id, risk_preference, gradient_params=None):

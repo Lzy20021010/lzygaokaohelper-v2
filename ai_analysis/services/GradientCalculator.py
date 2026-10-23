@@ -171,6 +171,39 @@ class GradientCalculator:
         except ValueError:
             return None
 
+    @staticmethod
+    def _to_int(value):
+        """M4-GAP-1：年份等标量的安全取整（''/None/非数字 ⇒ None，不抛错）。"""
+        try:
+            return int(str(value).strip()) if str(value).strip() else None
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def gap_mode_flag():
+        """M4-GAP-1 §6：口径开关**单点**读取（'eq' 默认 / 'raw' 回退）。
+
+        非法值 ⇒ 按默认 'eq' 处理并告警（宁可口径正确，也不静默走回退态）。
+        """
+        mode = (settings.AI_ANALYSIS_CONFIG or {}).get('gap_mode', 'eq')
+        if mode not in ('eq', 'raw'):
+            logger.warning("gap_mode 取值非法，按默认 'eq' 处理", extra={'gap_mode': mode})
+            return 'eq'
+        return mode
+
+    def _eq_for_year(self, student_rank, exam_type, ct, t, student_score, gap_mode):
+        """🔴 M4-GAP-1 §6：档位侧「取等位分的那一行」只在这里。
+
+        'eq'  ⇒ 位次经目标年一分一段表换算成等效分（表缺失/位次超表尾 ⇒ None，交调用方按既有
+                「跳过该年＋置信度打折」处理，🔴 不在内核引入逐条裸分降级——那会改写 M3-8 的
+                不编造纪律，词 §2 的逐条降级只适用于窗口层，分歧已在报告 §登记 留痕）；
+        'raw' ⇒ 直接返回考生原始分（＝本笔之前的数值，回退开关）。
+        排序/聚合/定档不感知本开关。
+        """
+        if gap_mode == 'raw':
+            return student_score
+        return ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t)
+
     def _identity_years(self, am, year, lookback):
         """G-4：同大学×同专业目录×同类别×同考试类型、早于目标年的最近 lookback 个不同年份（不限 direction）。"""
         rows = (AdmissionMajorCode.objects
@@ -250,7 +283,18 @@ class GradientCalculator:
         exam_type = code.exam_type or 'GK'
         ct = am.candidate_type
         if year is None:
-            year = code.admission_year
+            # M4-GAP-1 §3.2：year 语义统一＝「考生报考年」。优先取考生档案；取不到才回落候选录取年
+            # 并🔴 告警——静默回落＝位次起点错一年＋等位分退化为裸分差＋跳过最新一年录取线（词 §1.2）。
+            # 🔴 不新增 student_year 之类的并列参数、不拆双年份（词 §1.3）。
+            student_year = self._to_int(getattr(student, 'admission_year', None))
+            if student_year is not None:
+                year = student_year
+            else:
+                year = code.admission_year
+                logger.warning("缺少报考年份，回落候选年 %s，等位分可能退化", year, extra={
+                    'student_id': getattr(student, 'id', None),
+                    'admission_major_id': getattr(am, 'id', None),
+                    'fallback_year': year})
         year = int(year)
         scenario = self._scenario(am, year)
 
@@ -269,6 +313,7 @@ class GradientCalculator:
         # ---- GK：解析生效参数（第3步先于取数，非法入参立即报错，不静默降级） ----
         params = self.resolve_params(gradient_params)
         gap_ranges = params['gap_ranges']
+        gap_mode = self.gap_mode_flag()          # M4-GAP-1 §6：口径开关（单点）
 
         # ---- 第2步：考生位次 ----
         student_rank = self.parse_rank(rank if rank is not None else (getattr(student, 'rank', None) if student else None))
@@ -288,7 +333,9 @@ class GradientCalculator:
                 'score_gap': {'status': 'insufficient_input',
                               'param_source': params['param_source'],
                               'gap_ranges_used': gap_ranges,
-                              'lookback_years_used': params['lookback_years']},
+                              'lookback_years_used': params['lookback_years'],
+                              # M4-GAP-1 §3.5：只增不改（旧消费方不受影响）
+                              'gap_mode': 'raw_fallback', 'grading_year': year},
                 'display_data': self._display_data(am, year),
                 'basis': ['GK 考生缺少位次与可换算分数，不产档位（不编造）'],
                 'note': '数据不足：无有效位次，且分数经一分一段表不可换算（目标年无表或超出表尾），不产档位',
@@ -298,7 +345,8 @@ class GradientCalculator:
         hist_years = self._identity_years(am, year, params['lookback_years'])
         eq_scores, ref_scores, gaps, skipped_years = {}, {}, {}, []
         for t in hist_years:
-            eq = ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t)
+            # M4-GAP-1：换算走单点（'raw' ⇒ 原始分＝改动前数值；'eq' ⇒ 位次经 t 年表换算）
+            eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode)
             ref = self._year_lowest_ref(am, t)
             if eq is None or ref is None:
                 skipped_years.append(t)
@@ -328,7 +376,7 @@ class GradientCalculator:
                     ).values_list('lowest_score', flat=True)
                     parsed = [self._parse_score(v) for v in vals]
                     parsed = [v for v in parsed if v is not None]
-                    eq = ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t)
+                    eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode)
                     if not parsed or eq is None:
                         skipped_years.append(t)
                         continue
@@ -355,7 +403,9 @@ class GradientCalculator:
                               'param_source': params['param_source'],
                               'gap_ranges_used': gap_ranges,
                               'lookback_years_used': params['lookback_years'],
-                              'n_used': 0, 'reference': reference},
+                              'n_used': 0, 'reference': reference,
+                              # M4-GAP-1 §3.5：无可用参照年 ⇒ 本候选未用上等位分（只增不改）
+                              'gap_mode': 'raw_fallback', 'grading_year': year},
                 'display_data': self._display_data(am, year),
                 'basis': ['无可用历史年份（等效分或院校最低分缺失），不产档位（不编造）'],
                 'note': '历史数据不足：建议人工复核或稍后再试',
@@ -380,7 +430,9 @@ class GradientCalculator:
 
         confidence = self._confidence(n_used, skipped_years, similar_used)
         basis = [
-            f'考生位次 {student_rank}' + ('（由分数经一分一段表换算，G-5）' if converted else ''),
+            # M4-GAP-1 §3.2：位次来源必须写明年表，否则审计看字段名会误以为已按等位分处理
+            (f'考生位次 {student_rank}（{year}年表换算，G-5）' if converted else
+             f'考生位次 {student_rank}（档案位次；等效分按 {year}年表换算，G-5）'),
             f'等效分：' + '；'.join(f'{y}年 {eq_scores[y]}分' for y in ordered),
             f'院校该专业历年最低分：' + '；'.join(f'{y}年 {ref_scores[y]}分' for y in ordered),
             f'分差Δ（等效分-院校线）：' + '；'.join(f'{y}年 {gaps[y]:+}' for y in ordered),
@@ -414,6 +466,8 @@ class GradientCalculator:
                 'band': band,
                 'band_over': band_over,
                 'reference': reference,
+                # M4-GAP-1 §3.5：口径与换算年留痕（只增不改）
+                'gap_mode': gap_mode, 'grading_year': year,
             },
             'basis': basis,
         }

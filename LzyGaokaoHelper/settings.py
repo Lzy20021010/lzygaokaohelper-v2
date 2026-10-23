@@ -265,6 +265,17 @@ AI_ANALYSIS_CONFIG = {
         'limit_by_exam': {'GK': 3400, 'VE': 1300},
     },
     
+    # M4-GAP-1（2026-10-23 Lzy 决策）：gap 口径开关
+    #   'eq'（默认，上线即用）＝等位分差：考生位次 R →（目标年一分一段表）等效分 E(t) → E(t) − 院校线
+    #   'raw'                 ＝退回裸分差：考生分 − 院校线（＝本笔之前的数值）
+    # 🔴 开关只允许出现在「取等位分的那一行」：内核 GradientCalculator._eq_for_year 与窗口
+    #    PlanGenerator._eq_for_record 共用 gap_mode_flag() 单点判定；排序/聚合/定档一律不感知开关
+    #    ——回退必须等于「改一个字符串」（词 §6）。非法值按 'eq' 处理并告警（缺省亦 'eq'）。
+    # 🔴 口径段已进候选窗口缓存键指纹：_candidate_window_signature() 尾部 :gapeq / :gapraw。
+    # 🔴 历史验收数字（M4-3 与 OC-1/OC-3 的 ceiling 曲线、R5 的 Δ 分布、safe.min=5 判断）
+    #    全部基于裸分差 ⇒ 本笔之后不可比，须重跑基线再引用。
+    'gap_mode': 'eq',
+
     # 缓存配置
     'cache': {
         'enabled': True,
