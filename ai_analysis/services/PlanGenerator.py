@@ -491,10 +491,12 @@ class HungarianPlanGenerator:
                                   ('@Y%s' % y) if y else '')
 
     def _anchor_year(self, exam_type, ct, student_year):
-        """Y_ref = max(y <= 考生报考年 且该 (exam_type, candidate_type) 下存在有效 lowest_score)（词 §3.1）。
+        """Y_ref = max(y < 考生报考年 且该 (exam_type, candidate_type) 下存在有效 lowest_score)。
 
-        🔴 不得硬编码 `报考年 - 1`：评测期考生报考年＝当年且当年有回填分 ⇒ 取当年；
-        真实上线首个新年度当年无分 ⇒ 取当年会得空池。用「有分的最近一年」两种形态都对。
+        🔴 M4-3-OC-5（Lzy 2026-10-24 裁决）：**只能用报考年之前的数据**——出方案时当年录取尚未发生，
+           取当年＝用未来数据（look-ahead）。旧实现（`<= 报考年`）已废止，勿回退。
+        🔴 不硬编码 `报考年 - 1`：报考年-1 若恰好无有效分，退到更早的最近有数据年；
+           🔴 **绝不回落到报考年当年**（这是本笔的全部意义）。
         🔴 有效＝Python 侧 `_parse_score` 可解析且 > 0（该列 CharField，含 NULL/空串，禁 SQL CAST）。
         """
         if student_year is None:
@@ -502,7 +504,7 @@ class HungarianPlanGenerator:
         years = (AdmissionData.objects
                  .filter(admission_major__admission_code__exam_type=exam_type,
                          admission_major__candidate_type=ct,
-                         admission_major__admission_code__admission_year__lte=student_year)
+                         admission_major__admission_code__admission_year__lt=student_year)
                  .exclude(lowest_score__isnull=True).exclude(lowest_score='')
                  .values_list('admission_major__admission_code__admission_year', flat=True)
                  .distinct().order_by('-admission_major__admission_code__admission_year'))
@@ -517,6 +519,13 @@ class HungarianPlanGenerator:
                     .values_list('lowest_score', flat=True))
             if any((v is not None and v > 0)
                    for v in (GradientCalculator._parse_score(x) for x in vals)):
+                if student_year - iy >= 2:
+                    # M4-3-OC-5：报考年-1 无有效分 ⇒ 退到更早年份。不阻断，但必须留痕，
+                    # 否则「锚点其实是 3 年前的口径」会静默通过验收。
+                    logger.warning("Y_ref 早于报考年-1，锚点口径偏离一年以上", extra={
+                        'exam_type': exam_type, 'candidate_type': ct,
+                        'student_year': student_year, 'y_ref': iy,
+                        'gap_years': student_year - iy})
                 return iy
         return None
 

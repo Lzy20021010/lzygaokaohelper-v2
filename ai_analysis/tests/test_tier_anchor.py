@@ -127,6 +127,17 @@ class TierFixtureMixin:
         ve_code, _ = AdmissionCode.objects.get_or_create(
             admission_year=2025, exam_type='VE', university=ve_uni, project_code='9099',
             defaults=dict(project_name='档位测试高职项目'))
+        # 🔴 M4-3-OC-5：`_anchor_year` 改为严格早于报考年 ⇒ VE 必须有「早一年」的数据，
+        #    否则 y_ref=None、整个用例退化为 no_anchor_data。故补 2024 一条（不进候选窗口）。
+        ve_code_prev, _ = AdmissionCode.objects.get_or_create(
+            admission_year=2024, exam_type='VE', university=ve_uni, project_code='9098',
+            defaults=dict(project_name='档位测试高职项目2024'))
+        prev_am = AdmissionMajorCode.objects.create(admission_code=ve_code_prev,
+                                                    candidate_type='GS', major_code='809',
+                                                    major=cls.maj)
+        AdmissionData.objects.create(admission_major=prev_am, planned_enrollment='10',
+                                     lowest_score='300', highest_score='', average_score='',
+                                     admission_rank='', tuition_fee='')
         cls.ve_ids = []
         for k, low in enumerate(VE_VALS):
             am = AdmissionMajorCode.objects.create(admission_code=ve_code, candidate_type='GS',
@@ -230,11 +241,16 @@ class TestResolveRule(TierFixtureMixin, TestCase):
                 self.assertEqual({t: v['reason'] for t, v in a['tiers'].items()}, reasons, (eq, p_lo))
         settings.AI_ANALYSIS_CONFIG['tier_anchor']['p_lo'] = 0.85
 
-    def test_anchor_year_prefers_student_year_else_latest_with_data(self):
-        self.assertEqual(self.gen._anchor_year('GK', 'WL', 2025), 2025)
-        self.assertEqual(self.gen._anchor_year('GK', 'WL', 2026), 2025)   # 当年无分 ⇒ 回退
+    def test_anchor_year_strictly_before_student_year(self):
+        """M4-3-OC-5：只能用报考年之前的数据（🔴 禁回落当年）。"""
+        self.assertEqual(self.gen._anchor_year('GK', 'WL', 2025), 2024)   # 当年有分也不许取
+        self.assertEqual(self.gen._anchor_year('GK', 'WL', 2026), 2025)
+        self.assertIsNone(self.gen._anchor_year('GK', 'WL', 2024))        # 无更早数据 ⇒ None
         self.assertIsNone(self.gen._anchor_year('GK', 'WL', None))
         self.assertIsNone(self.gen._anchor_year('GK', 'ZZ', 2025))
+        for y in (2023, 2024, 2025, 2026):
+            got = self.gen._anchor_year('GK', 'WL', y)
+            self.assertTrue(got is None or got < y, (y, got))             # 🔴 铁律
 
     def test_anchor_weak_flag(self):
         """词 §3.5：target_tier 的 n < pool_min_n ⇒ 只置 anchor_weak 标记，🔴 不改变计算结果。"""
@@ -255,7 +271,7 @@ class TestResolveRule(TierFixtureMixin, TestCase):
         """判据 13／判据 6b 前提：VE 无一分一段表 ⇒ E=None ⇒ degraded='no_eq'，不重判、不丢候选。"""
         ve = self.stu(exam='VE', ct='GS', score='600', year=2025)
         a = self.anchor(ve)
-        self.assertEqual(a['y_ref'], 2025)               # VE 池有分 ⇒ 参考年定得住
+        self.assertEqual(a['y_ref'], 2024)               # VE 池有分 ⇒ 参考年定得住
         self.assertEqual(a['degraded'], 'no_eq')          # 但换不出等位分
         self.assertIsNone(a['delta_safe_min'])
         self.assertEqual(a['regraded']['safe_to_stable'], 0)
