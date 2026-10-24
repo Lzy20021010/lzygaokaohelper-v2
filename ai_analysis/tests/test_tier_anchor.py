@@ -287,7 +287,7 @@ class TestResolveRule(TierFixtureMixin, TestCase):
         gaps = {1: dsm + 500, 2: dsm - 1, 3: dsm, 4: -10.0, 5: 0.0, 6: None}
         grads = {1: 'safe', 2: 'safe', 3: 'stable', 4: 'rush', 5: 'safe', 6: 'stable'}
         out = self.gen._regrade_gradients(gaps, grads, a, self.gen._tier_cfg(), rush_max=-5.0)
-        self.assertEqual(out[1], 'safe')
+        self.assertEqual(out[1], 'pillow')           # M4-3-OC-6：Δ ≥ Dmin+d_safe ⇒ 划入垫层
         self.assertEqual(out[2], 'stable')            # [rush.max, Dmin) ⇒ safe 改 stable
         self.assertEqual(out[3], 'safe')              # Δ == Dmin ⇒ stable 改 safe（>= 取等号）
         self.assertEqual(out[4], 'rush')              # rush 边界保留不动
@@ -295,7 +295,8 @@ class TestResolveRule(TierFixtureMixin, TestCase):
         self.assertEqual(out[6], 'stable')            # gap=None ⇒ 不重判
         self.assertEqual(a['regraded']['safe_to_stable'], 2)
         self.assertEqual(a['regraded']['stable_to_safe'], 1)
-        self.assertEqual(a['regraded']['safe_deep_flagged'], 1)   # dsm+500 > dsm+50
+        self.assertEqual(a['regraded']['safe_to_pillow'], 1)
+        self.assertEqual(a['regraded']['safe_deep_flagged'], 0)   # 判据 8：Δ=500 已归 pillow，不再算「过深」
 
     def test_fit_only_safe_branch_changes(self):
         cfg = self.gen._tier_cfg()
@@ -309,16 +310,24 @@ class TestResolveRule(TierFixtureMixin, TestCase):
         for dsm in (None, 100.0):                                          # 判据 6b 前提
             self.assertEqual(self.gen._calculate_gradient_fit(50.0, None, 'safe', {}, dsm, w), 0.5)
 
+        # 🔴 M4-3-OC-6 判据 5：垫位方向性——目标 Δ = DeltaSafeMin + d_safe；dsm=None ⇒ 中性 0.5
+        self.assertEqual(self.gen._calculate_gradient_fit(d + w, 'pillow', 'pillow', {}, d, w), 1.0)
+        self.assertEqual(self.gen._calculate_gradient_fit(d, 'pillow', 'pillow', {}, d, w), 0.0)
+        self.assertEqual(self.gen._calculate_gradient_fit(d + w, 'pillow', 'pillow', {}, None, w), 0.5)
+
     def test_slot_counts_vs_legacy_and_switch(self):
         w = self.gen.risk_weights['balanced']
         self.assertEqual([self.gen._assign_gradient(i, 40, w) for i in (0, 15, 25, 35)],
                          ['rush', 'stable', 'stable', 'safe'])            # 旧 30/50/20 三段，本笔未动
-        counts = {'rush': 10, 'stable': 20, 'safe': 10}
+        counts = {'rush': 10, 'stable': 10, 'safe': 10, 'pillow': 10}
         seq = [self.gen._assign_gradient(i, 40, w, counts=counts) for i in range(40)]
-        self.assertEqual([seq.count(x) for x in ('rush', 'stable', 'safe')], [10, 20, 10])
+        self.assertEqual([seq.count(x) for x in ('rush', 'stable', 'safe', 'pillow')], [10, 10, 10, 10])
         self.assertEqual((seq[9], seq[10], seq[29], seq[30], seq[39]),
-                         ('rush', 'stable', 'stable', 'safe', 'safe'))
+                         ('rush', 'stable', 'safe', 'pillow', 'pillow'))
         self.assertEqual(self.gen._slot_ratio_counts('GK', 'balanced'), counts)
+        # 🔴 判据 3（M4-3-OC-6）：aggressive/conservative 已下线 ⇒ 一律取 balanced 那套，且不得为 None
+        self.assertEqual(self.gen._slot_ratio_counts('GK', 'aggressive'), counts)
+        self.assertEqual(self.gen._slot_ratio_counts('GK', 'conservative'), counts)
         settings.AI_ANALYSIS_CONFIG['tier_anchor']['enabled'] = False
         self.assertIsNone(self.gen._slot_ratio_counts('GK', 'balanced'))   # §8 回退③
         self.assertEqual(self.gen._candidate_window_signature('balanced').split(':')[-1], 'tieroff')

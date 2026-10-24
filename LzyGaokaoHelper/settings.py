@@ -289,20 +289,19 @@ AI_ANALYSIS_CONFIG = {
         'd_safe': 50.0,           # safe 位 fit 衰减带宽：fit = max(0, 1 - |Δ - DeltaSafeMin| / d_safe)
         'safe_over': 50.0,        # 保底过深的相对告警带宽（Δ > DSM + safe_over 才提示，仅标注不归档）
         'pool_min_n': 30,         # target_tier 样本下限：低于此置 anchor_weak=True（只标记不改计算）
-        # 配比（词 §4.4，按 exam_type 区分；键名 safe 不变以免波及下游）：
-        #   🔴 balanced 两档＝业务口径（Lzy 2026-10-23 定），不得改动；
-        #   🟡 aggressive/conservative＝PM 建议值、无业务输入、待校准；
-        #   软约束：候选不足时该组可以不满，🔴 不得拿别组候选凑数（验收允许 ≤2 席偏离）。
+        # 🔴 M4-3-OC-6（Lzy 2026-10-24 裁决）：四层＝冲/稳/保/垫。
+        #   GK 40 席 → 10/10/10/10（「稳」由 20 降到 10，新增「垫」10）；
+        #   VE 30 席 → 7/8/8/7（30 不整除，Lzy 选定 B：中间两层略多）。
+        #   🔴 aggressive/conservative 两套（PM 早期建议值、无业务输入）**已下线删除**，
+        #      不得保留空键、不得留注释「待校准」；传非 balanced 的 profile 按 balanced 处理
+        #      （映射在 _slot_ratio_counts，见 §2.2）。
+        #   🔴 软约束不变：候选不足时该组可以不满，绝不拿别组候选凑数。
         'slot_ratios': {
             'GK': {                                   # 40 席
-                'aggressive':   {'rush': 16, 'stable': 16, 'safe': 8},   # 🟡 PM 建议，待校准
-                'balanced':     {'rush': 10, 'stable': 20, 'safe': 10},  # ← 业务口径，勿改
-                'conservative': {'rush': 8, 'stable': 16, 'safe': 16},   # 🟡 PM 建议，待校准
+                'balanced': {'rush': 10, 'stable': 10, 'safe': 10, 'pillow': 10},
             },
             'VE': {                                   # 30 席
-                'aggressive':   {'rush': 12, 'stable': 12, 'safe': 6},   # 🟡 PM 建议，待校准
-                'balanced':     {'rush': 10, 'stable': 10, 'safe': 10},  # ← 业务口径，勿改
-                'conservative': {'rush': 6, 'stable': 12, 'safe': 12},   # 🟡 PM 建议，待校准
+                'balanced': {'rush': 7, 'stable': 8, 'safe': 8, 'pillow': 7},
             },
         },
     },

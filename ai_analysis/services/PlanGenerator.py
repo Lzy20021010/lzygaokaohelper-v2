@@ -581,7 +581,7 @@ class HungarianPlanGenerator:
                'rank': None, 'rank_source': None, 'tiers': {}, 'target_tier': None,
                'delta_safe_min': None, 'degraded': None, 'anchor_weak': False,
                'regraded': {'safe_to_stable': 0, 'stable_to_safe': 0,
-                            'other_changes': 0, 'safe_deep_flagged': 0},
+                            'safe_to_pillow': 0, 'other_changes': 0, 'safe_deep_flagged': 0},
                'regrade_detail': []}
         if not cfg['enabled']:
             return out
@@ -655,11 +655,17 @@ class HungarianPlanGenerator:
         return out
 
     def _slot_ratio_counts(self, exam_type, risk_preference):
-        """词 §4.4：按 exam_type 区分的席位数；🔴 enabled=False 时返回 None ⇒ 走旧 30/50/20 比例路径。"""
+        """词 §4.4：按 exam_type 区分的席位数；🔴 enabled=False 时返回 None ⇒ 走旧 30/50/20 比例路径。
+
+        🔴 M4-3-OC-6：aggressive/conservative 已下线 ⇒ 非 balanced 一律按 balanced 取数。
+           **不得让它返回 None**：返回 None 会退到三段旧路径，垫层静默消失而方案照样出得来
+           ⇒ 那是「能跑完但不分层」的假通过，验收查不出来。
+        """
         cfg = self._tier_cfg()
         if not cfg['enabled']:
             return None
-        return ((cfg['slot_ratios'] or {}).get(exam_type) or {}).get(risk_preference)
+        ratios = (cfg['slot_ratios'] or {}).get(exam_type) or {}
+        return ratios.get(risk_preference) or ratios.get('balanced')
 
     def _regrade_gradients(self, gaps, gradients, anchor, cfg, rush_max=-5.0):
         """词 §4.2：用逐考生 DeltaSafeMin **就地重判** gradient（不改内核、不改 gaps 数值）。
@@ -674,11 +680,14 @@ class HungarianPlanGenerator:
         counters = anchor.setdefault('regraded', {})
         detail = anchor.setdefault('regrade_detail', [])
         safe_over = cfg['safe_over']
+        d_safe = cfg['d_safe']            # 🔴 M4-3-OC-6：垫层分界＝DeltaSafeMin + d_safe
         for mid, gap in gaps.items():
             if gap is None:
                 continue
             old = gradients.get(mid)
-            if gap >= dsm:
+            if gap >= dsm + d_safe:
+                want = 'pillow'          # 垫：兜底段（最后的安全阀）
+            elif gap >= dsm:
                 want = 'safe'
             elif gap >= rush_max:
                 want = 'stable'
@@ -690,6 +699,8 @@ class HungarianPlanGenerator:
                     counters['safe_to_stable'] = counters.get('safe_to_stable', 0) + 1
                 elif old == 'stable' and want == 'safe':
                     counters['stable_to_safe'] = counters.get('stable_to_safe', 0) + 1
+                elif old == 'safe' and want == 'pillow':
+                    counters['safe_to_pillow'] = counters.get('safe_to_pillow', 0) + 1
                 else:
                     counters['other_changes'] = counters.get('other_changes', 0) + 1
                 if len(detail) < 20:
@@ -988,7 +999,8 @@ class HungarianPlanGenerator:
         if counts:
             seq = (['rush'] * int(counts.get('rush', 0))
                    + ['stable'] * int(counts.get('stable', 0))
-                   + ['safe'] * int(counts.get('safe', 0)))
+                   + ['safe'] * int(counts.get('safe', 0))
+                   + ['pillow'] * int(counts.get('pillow', 0)))
             if seq:
                 # 席位总数与配置不符 ⇒ 按配置顺序取前 total_slots／不足则末位顺延（确定性，不抛错）
                 return seq[slot_index] if slot_index < len(seq) else seq[-1]
@@ -1031,6 +1043,20 @@ class HungarianPlanGenerator:
             logger.debug("保底位适配度（逐考生 DeltaSafeMin 方向性）", extra={
                 'gap': gap, 'gradient': gradient, 'target_band': target_band,
                 'delta_safe_min': delta_safe_min, 'distance': dist, 'fit_score': fit})
+            return fit
+        # 🔴 M4-3-OC-6：垫位（4 层第 4 层）——目标 Δ = DeltaSafeMin + d_safe，带宽同为 d_safe。
+        #   🔴 dsm 为 None（no_eq / 无锚点降级）时必须返回中性 0.5：
+        #      否则会掉进下面的 stable 兜底分支，因 gap_ranges 无 'pillow' 键而算出 dist=0 ⇒ fit=1.0
+        #      ⇒ 全部垫位同分 ⇒ 匈牙利算法任取 ⇒ 垫层退化为随机，且四种判据都查不出来。
+        if target_band == 'pillow' and gap is not None:
+            if delta_safe_min is None:
+                return 0.5
+            target_delta = delta_safe_min + d_safe
+            dist = abs(gap - target_delta)
+            fit = round(max(0.0, 1.0 - dist / d_safe), 4)
+            logger.debug("垫位适配度（DeltaSafeMin + d_safe 方向性）", extra={
+                'gap': gap, 'target_band': target_band, 'delta_safe_min': delta_safe_min,
+                'target_delta': target_delta, 'distance': dist, 'fit_score': fit})
             return fit
         if gradient == target_band:
             return 1.0
@@ -1122,7 +1148,7 @@ class HungarianPlanGenerator:
         row_ind, col_ind = assignment
         optimal_plan = []
         chosen_ids = []                 # 与 optimal_plan 同序，供 §4.5 重排取 Δ
-        gradient_counts = {'rush': 0, 'stable': 0, 'safe': 0}
+        gradient_counts = {'rush': 0, 'stable': 0, 'safe': 0, 'pillow': 0}
         ungraded_count = 0
 
         for i, j in zip(row_ind, col_ind):
@@ -1198,6 +1224,7 @@ class HungarianPlanGenerator:
         rush_count = int(gradient_counts['rush'])
         stable_count = int(gradient_counts['stable'])
         safe_count = int(gradient_counts['safe'])
+        pillow_count = int(gradient_counts['pillow'])
 
         result = {
             'student_id': int(student.id),
@@ -1221,6 +1248,11 @@ class HungarianPlanGenerator:
                     'count': safe_count,
                     'label': '保底',
                     'percentage': round(float(safe_count) / total_slots * 100, 2) if total_slots > 0 else 0.0
+                },
+                'pillow': {
+                    'count': pillow_count,
+                    'label': '垫',
+                    'percentage': round(float(pillow_count) / total_slots * 100, 2) if total_slots > 0 else 0.0
                 },
             },
             'ungraded_count': ungraded_count,  # M3-8：未定档数（VE人工定档/数据不足），计入 total_slots 不计入三档
@@ -1263,7 +1295,8 @@ class HungarianPlanGenerator:
         labels = {
             'rush': '冲刺',
             'stable': '稳妥',
-            'safe': '保底'
+            'safe': '保底',
+            'pillow': '垫'
         }
         chinese_label = (labels.get(gradient, '未知') if gradient is not None else '未定档')
         logger.debug("转换梯度中文标签", extra={'english': gradient, 'chinese': chinese_label})
