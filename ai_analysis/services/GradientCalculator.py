@@ -191,7 +191,8 @@ class GradientCalculator:
             return 'eq'
         return mode
 
-    def _eq_for_year(self, student_rank, exam_type, ct, t, student_score, gap_mode):
+    def _eq_for_year(self, student_rank, exam_type, ct, t, student_score, gap_mode,
+                     from_year=None):
         """🔴 M4-GAP-1 §6：档位侧「取等位分的那一行」只在这里。
 
         'eq'  ⇒ 位次经目标年一分一段表换算成等效分（表缺失/位次超表尾 ⇒ None，交调用方按既有
@@ -199,10 +200,13 @@ class GradientCalculator:
                 不编造纪律，词 §2 的逐条降级只适用于窗口层，分歧已在报告 §登记 留痕）；
         'raw' ⇒ 直接返回考生原始分（＝本笔之前的数值，回退开关）。
         排序/聚合/定档不感知本开关。
+        M4-3-OC-8：`from_year`＝考生报考年；与 `t` 相邻时先换算位次再查 t 年表，
+        跨年／VE／无表 ⇒ convert_rank 返回 None ⇒ 沿用 k=1 旧行为（只留痕不抛错）。
         """
         if gap_mode == 'raw':
             return student_score
-        return ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t)
+        return ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t,
+                                                from_year=from_year)
 
     def _identity_years(self, am, year, lookback):
         """G-4：同大学×同专业目录×同类别×同考试类型、早于目标年的最近 lookback 个不同年份（不限 direction）。"""
@@ -346,7 +350,8 @@ class GradientCalculator:
         eq_scores, ref_scores, gaps, skipped_years = {}, {}, {}, []
         for t in hist_years:
             # M4-GAP-1：换算走单点（'raw' ⇒ 原始分＝改动前数值；'eq' ⇒ 位次经 t 年表换算）
-            eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode)
+            eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode,
+                                   from_year=year)
             ref = self._year_lowest_ref(am, t)
             if eq is None or ref is None:
                 skipped_years.append(t)
@@ -376,7 +381,8 @@ class GradientCalculator:
                     ).values_list('lowest_score', flat=True)
                     parsed = [self._parse_score(v) for v in vals]
                     parsed = [v for v in parsed if v is not None]
-                    eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode)
+                    eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode,
+                                           from_year=year)
                     if not parsed or eq is None:
                         skipped_years.append(t)
                         continue

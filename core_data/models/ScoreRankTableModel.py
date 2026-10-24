@@ -15,6 +15,13 @@ class ScoreRankTable(models.Model):
         ('wps_kb', 'WPS知识库'),
         ('official', '官方公布'),
     ]
+    # M4-3-OC-8（Lzy 2026-10-24 v2 裁决）：批次线**不落 settings、不落常量**，改在本表加字段标记。
+    # ⇒ 批次线与该年一分一段表【同源同表】：分数＝该行 score，位次＝该行 cumulative，不存在第二份数据源。
+    BATCH_LINE_CHOICES = [
+        ('', '非批次线'),
+        ('benke', '本科批控制线'),
+        ('zhuanke', '专科批控制线'),
+    ]
 
     province = models.CharField(max_length=20, default='福建', verbose_name="省份")
     exam_type = models.CharField(max_length=10, verbose_name="考试类型")            # GK（本次只导 GK）
@@ -25,6 +32,10 @@ class ScoreRankTable(models.Model):
     cumulative = models.IntegerField(verbose_name="累计人数（该分数位次上限）")
     source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default='wps_kb', verbose_name="数据来源")
     remark = models.CharField(max_length=200, blank=True, default='', verbose_name="备注")
+    batch_line = models.CharField(
+        max_length=10, blank=True, default='', choices=BATCH_LINE_CHOICES,
+        verbose_name="批次线标记",
+    )
 
     class Meta:
         verbose_name = "一分一段表"

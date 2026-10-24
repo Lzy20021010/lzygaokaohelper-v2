@@ -431,13 +431,16 @@ class HungarianPlanGenerator:
 
         `raw` ⇒ 原始分；`eq` ⇒ 位次经**该条录取记录自身年份** t 的表换算；任何取不到 ⇒ None，
         由调用方逐条降级裸分差——🔴 不抛错、不丢候选（VE 全走这条，BC-1/CF-1）。
+        M4-3-OC-8：`from_year`＝**报考年**（🔴 不是候选录取年）⇒ 相邻年先换算位次再查该年表；
+        跨两年以上／VE／无表 ⇒ k=1 旧行为。`eq_memo` 按年份缓存的结构保持不动（词 §2.8）。
         """
         if gap_mode == "raw":
             return student_score
         if R is None or t is None:
             return None
         return ScoreRankConverter.rank_to_score(R, student.exam_type,
-                                               student.candidate_type, int(t))
+                                               student.candidate_type, int(t),
+                                               from_year=self._student_year(student))  # 🔴 报考年
 
     # ---------- M4-3-OC-2：档位锚点（tier）／分位定档／反推 DeltaSafeMin ----------
     # 🔴 词 §2：两个「档」不得混用——gradient＝冲/稳/保（候选相对考生的难度）；

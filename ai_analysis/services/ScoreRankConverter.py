@@ -71,14 +71,159 @@ class ScoreRankConverter:
                 break
         return best
 
+    # ---------- M4-3-OC-8：相邻年位次换算 ----------
+    # 🔴 为什么存在（词 §1.1）：现状＝「换算系数恒为 1」——拿考生报考年的绝对位次直接查往年表，
+    #    隐含「同一绝对位次在不同年代表同一相对位置」，实测不成立（C01 偏 +23 分）。
+    # 🔴 只修「相邻年」（词 §1.1 Lzy 裁决：不做跨两年以上换算，其余年份仅作参考）。
+    _plan_cache = {}
+
     @classmethod
-    def rank_to_score(cls, rank: int, exam_type: str, candidate_type: str, year: int):
+    def _jc_plan_total(cls, exam_type: str, candidate_type: str, year: int):
+        """该年专科批（education_level='JC'）计划总数；口径与文章差 2~4%（文章不含定向培养军士），
+        按「库内自洽优先」使用。取不到 ⇒ None。"""
+        key = ('jc', exam_type, candidate_type, year)
+        if key in cls._plan_cache:
+            return cls._plan_cache[key]
+        from core_data.models import AdmissionData
+        vals = (AdmissionData.objects
+                .filter(admission_major__admission_code__exam_type=exam_type,
+                        admission_major__candidate_type=candidate_type,
+                        admission_major__admission_code__admission_year=year,
+                        admission_major__admission_code__university__education_level='JC')
+                .values_list('planned_enrollment', flat=True))
+        total, hit = 0, 0
+        for v in vals:
+            try:
+                total += float(str(v).replace(',', '').strip())
+                hit += 1
+            except (TypeError, ValueError):
+                continue
+        out = total if hit else None
+        cls._plan_cache[key] = out
+        return out
+
+    @classmethod
+    def _batch_line_rank(cls, exam_type: str, candidate_type: str, year: int):
+        """本科线位次 = 该年「本科批控制线」标记行在一分一段表中的 cumulative。
+
+        🔴 本科线分数【不落 settings、不落常量】（词 v2 修订）：它由省考试院公布，导入/标记时写在
+           ScoreRankTable.batch_line 字段上（值 'benke'），与该年一分一段表同源同表。
+        未标记 ⇒ None（调用方降级为「仅专科计划增量」并记 stats['no_batch_line']）。
+        """
+        from core_data.models import ScoreRankTable as _SRT
+        key = ('bl', exam_type, candidate_type, year)
+        if key in cls._plan_cache:
+            return cls._plan_cache[key]
+        row = (_SRT.objects
+               .filter(exam_type=exam_type, candidate_type=candidate_type,
+                       admission_year=year, batch_line='benke')
+               .values_list('score', 'cumulative')
+               .first())
+        out = row[1] if row else None
+        if row is None:
+            logger.debug("该年未标记本科线，换算降级为仅专科计划增量",
+                         extra={'exam_type': exam_type, 'candidate_type': candidate_type, 'year': year})
+        cls._plan_cache[key] = out
+        return out
+
+    @classmethod
+    def convert_rank(cls, rank, exam_type, candidate_type, from_year, to_year,
+                     stats=None, k_override=None):
+        """相邻年位次换算（M4-3-OC-8）。
+
+        from_year（报考年）位次 → to_year（参考年）参考位次。
+        🔴 只在 |from_year − to_year| == 1 时换算；相同年原样返回；**跨两年以上一律返回 None**
+           （Lzy 2026-10-24：不做跨两年以上换算，其余年份仅作参考）。
+        返回 None ⇒ 调用方沿用旧行为（k=1），但必须在 stats 里留痕。
+
+        k_override：🔴 顾问审定后的换算系数（`M4-3-OC-9` 落库值）。
+          - None（默认，本期行为）⇒ k = k_plan（纯计划增量口径）。
+          - 非 None ⇒ k = k_override，对应考生人数变化等人工判断项已由顾问审定并入。
+          ⚠️ `k_override` 只允许来自审定记录（带 `reviewed_by/at/note`）；
+             🔴 禁止在代码或 settings 里写死「年份 → 系数」对照表（词 §5-5）。
+
+        公式（词 §1.3，文章原法「今年 = 去年 × (1+k)」；本项目方向是【把考生搬到往年】⇒ 除以 (1+k)）：
+            Δ      = Δ本科批（本科线位次差） + Δ专科批总计划
+            k_plan = Δ / T(to_year)          T = 该年一分一段表总人数（max_cum）
+            往年位次 = 报考年位次 / (1 + k_used)
+        """
+        if rank is None or from_year is None or to_year is None:
+            return None
+        from_year, to_year = int(from_year), int(to_year)
+        if from_year == to_year:
+            return rank
+        if abs(from_year - to_year) != 1:
+            cls._note(stats, 'skipped_multi_year')
+            return None
+        if exam_type != 'GK':
+            cls._note(stats, 'skipped_non_gk')     # VE 无一分一段表，走人工录入（OC-4）
+            return None
+        t_to = cls._total(exam_type, candidate_type, to_year)
+        if not t_to:
+            cls._note(stats, 'no_table')           # 判据 8：无表 ⇒ None，绝不插值
+            return None
+
+        delta = 0.0
+        # ① 本科批扩招量 = 本科线位次(from) − 本科线位次(to)
+        r_from = cls._batch_line_rank(exam_type, candidate_type, from_year)
+        r_to = cls._batch_line_rank(exam_type, candidate_type, to_year)
+        if r_from is not None and r_to is not None:
+            delta += (r_from - r_to)
+        else:
+            cls._note(stats, 'no_batch_line')      # 降级为「仅专科计划增量」
+        # ② 专科批总计划增量
+        p_from = cls._jc_plan_total(exam_type, candidate_type, from_year)
+        p_to = cls._jc_plan_total(exam_type, candidate_type, to_year)
+        if p_from is not None and p_to is not None:
+            delta += (p_from - p_to)
+        else:
+            cls._note(stats, 'no_plan')
+
+        k_plan = delta / float(t_to)
+        # ②b 考生人数变化项：只算出来给顾问审定当依据，🔴 默认不并入 k（词 §5-5）
+        t_from = cls._total(exam_type, candidate_type, from_year)
+        k_pop = ((t_from - t_to) / float(t_to)) if t_from else None
+
+        k = k_override if k_override is not None else k_plan
+        if (1.0 + k) <= 0.2:                       # 异常保护：不得出现负/近零分母
+            cls._note(stats, 'k_out_of_range')
+            return None
+        if isinstance(stats, dict):
+            dg = stats.setdefault('diag', {})
+            dg['k_plan'] = round(k_plan, 6)
+            dg['k_pop'] = (round(k_pop, 6) if k_pop is not None else None)
+            dg['k_suggest'] = (round(k_plan + k_pop, 6) if k_pop is not None else None)
+            dg['k_used'] = round(k, 6)
+            dg['k_mode'] = ('override' if k_override is not None else 'plan_only')
+        cls._note(stats, 'converted')
+        return int(round(rank / (1.0 + k)))
+
+    @classmethod
+    def _total(cls, exam_type, candidate_type, year):
+        data = cls._load_group(exam_type, candidate_type, year)
+        return data['max_cum'] if data else None
+
+    @staticmethod
+    def _note(stats, key):
+        if isinstance(stats, dict):
+            stats[key] = stats.get(key, 0) + 1
+
+    @classmethod
+    def rank_to_score(cls, rank: int, exam_type: str, candidate_type: str, year: int,
+                      from_year=None, stats=None):
         """
         位次 -> 分数：官方一分一段的 cumulative 随分数降低而增大，
         故取【满足 cumulative >= rank 的最高 score】＝该位次所在的分数段（向下取整到分段线）。
         注：PM 提示词原文写"最小 score"，与官方累计方向不符，按数据事实修正（已在回填记录留痕）。
         rank 大于表内最大累计（尾部之外）-> None（不编造）。
+
+        M4-3-OC-8：`from_year`（报考年）非空时先做相邻年位次换算再查 `year` 年的表；
+        换算不成立（跨年/VE/无表/异常）⇒ 沿用旧行为（k=1）直接查表，只留痕不抛错。
         """
+        if from_year is not None:
+            converted = cls.convert_rank(rank, exam_type, candidate_type, from_year, year, stats)
+            if converted is not None:
+                rank = converted
         data = cls._load_group(exam_type, candidate_type, year)
         if data is None or rank is None:
             return None
@@ -93,3 +238,4 @@ class ScoreRankConverter:
     @classmethod
     def clear_cache(cls):
         cls._cache.clear()
+        cls._plan_cache.clear()      # 🔴 M4-3-OC-8：不清则测试/进程内会串用上一轮的专科计划总数与本科线位次
