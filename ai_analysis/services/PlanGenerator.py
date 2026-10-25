@@ -450,6 +450,9 @@ class HungarianPlanGenerator:
     TIERS = (('UG', 'PU'), ('UG', 'PR'), ('JC', 'PU'), ('JC', 'PR'))
     TIER_LABELS = {('UG', 'PU'): '本科公办', ('UG', 'PR'): '本科民办',
                    ('JC', 'PU'): '专科公办', ('JC', 'PR'): '专科民办'}
+    # 🔴 M4-3-OC-4：VE 锚点池＝**单池**（exam_type='VE' + candidate_type + y_ref），
+    #    不引入 education_level / school_nature 维度。'*' 是占位符，只为复用同一套缓存键格式。
+    VE_POOL_TIER = ('*', '*')
 
     @staticmethod
     def _tier_cfg():
@@ -549,13 +552,17 @@ class HungarianPlanGenerator:
             out['from_cache'] = True
             logger.debug("档位锚点池缓存命中", extra={'tier': ident, 'n': out.get('n')})
             return out
-        rows = (AdmissionData.objects
-                .filter(admission_major__admission_code__admission_year=y_ref,
-                        admission_major__admission_code__exam_type=exam_type,
-                        admission_major__candidate_type=ct,
-                        admission_major__admission_code__university__education_level=el,
-                        admission_major__admission_code__university__school_nature=nature)
-                .values_list('lowest_score', flat=True))
+        qs = AdmissionData.objects.filter(
+            admission_major__admission_code__exam_type=exam_type,
+            admission_major__candidate_type=ct,
+            admission_major__admission_code__admission_year=y_ref,
+        )
+        if exam_type != 'VE':                 # 🔴 VE 单池：不加层次/性质过滤
+            qs = qs.filter(
+                admission_major__admission_code__university__education_level=el,
+                admission_major__admission_code__university__school_nature=nature,
+            )
+        rows = qs.values_list('lowest_score', flat=True)
         scores = sorted(v for v in (GradientCalculator._parse_score(x) for x in rows)
                         if v is not None and v > 0)
         n = len(scores)
@@ -597,6 +604,14 @@ class HungarianPlanGenerator:
             return out
         R, rank_source = self._resolve_student_rank(student)
         out['rank'], out['rank_source'] = R, rank_source
+        # 🔴 M4-3-OC-4：VE-GS 的 E 只能取录入值——VE 无位次→等位分的通路，
+        #    `_eq_for_record` 对 VE 恒 None（会直接降级 no_eq）。E 与 anchor 同为 Y_ref 尺度 ⇒ 可相减。
+        if et == 'VE' and (ct or '') == 'GS':
+            m_eq = GradientCalculator._parse_score(getattr(student, 'manual_eq_score', None))
+            if m_eq is not None:
+                eq_score = m_eq
+                out['rank'] = None
+                out['rank_source'] = 'manual_eq_score'
         if eq_score is None:
             # 🔴 等位分取 GAP-1 口径（E = rank_to_score(R, et, ct, Y_ref)）；GAP-1 的 raw 开关在这里
             #    同样生效（_eq_for_record 是 GAP-1 §6 的单点），不另起炉灶。
@@ -607,7 +622,8 @@ class HungarianPlanGenerator:
             out['degraded'] = 'no_eq'               # ⇒ delta_safe_min 保持 None，档位回退 safe.min（词 §3.5）
             return out
 
-        for tier in self.TIERS:
+        tiers_iter = (self.VE_POOL_TIER,) if et == 'VE' else self.TIERS
+        for tier in tiers_iter:
             st = self._tier_pool(et, ct, y_ref, tier)
             pct = (sum(1 for x in st['scores'] if x <= eq_score) / st['n']) if st['n'] else None
             reason = None
@@ -618,7 +634,7 @@ class HungarianPlanGenerator:
             elif pct < cfg['p_lo']:
                 reason = 'pctile_below_lo'
             out['tiers']['%s/%s' % tier] = {
-                'label': self.TIER_LABELS[tier], 'n': st['n'], 'p40': st['p40'],
+                'label': self.TIER_LABELS.get(tier) or '高职分类（单池）', 'n': st['n'], 'p40': st['p40'],
                 'p50': st['p50'], 'p_max': st['p_max'],
                 'pctile': round(pct, 4) if pct is not None else None,
                 'eligible': bool(st['n'] and cfg['p_lo'] <= pct < 1.0),

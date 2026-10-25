@@ -202,6 +202,27 @@ class Student(models.Model):
         verbose_name="位次"
     )
 
+    # VE 人工等位分（M4-3-OC-4，形态 D）：VE 无官方一分一段表，顾问在系统外算好等位分后录入。
+    #   🔴 只进「单点换算值」，一分一段表不进系统（项目初始红线）。
+    #   🔴 必须 CharField（与 score/rank 同型、同 _parse_score 口径），禁 Decimal/Float。
+    #   🔴 独立字段：**不改写** score/rank（VE 的 score 是技能测试分，口径完全不同）。
+    manual_eq_score = models.CharField(
+        max_length=10,
+        blank=True,
+        null=True,
+        verbose_name="VE人工等位分",
+        help_text="顾问在系统外换算的等位分，仅 VE-GS 类用于定档"
+    )
+
+    # 来源留痕：advisor=顾问手工录入 / import=批量导入（审计必需，禁空）
+    manual_eq_source = models.CharField(
+        max_length=20,
+        blank=True,
+        null=True,
+        choices=[('advisor', '顾问录入'), ('import', '批量导入')],
+        verbose_name="等位分来源"
+    )
+
     # 考生体检情况
     health_restrictions = models.TextField(
         '体检情况',

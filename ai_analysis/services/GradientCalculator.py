@@ -192,7 +192,7 @@ class GradientCalculator:
         return mode
 
     def _eq_for_year(self, student_rank, exam_type, ct, t, student_score, gap_mode,
-                     from_year=None):
+                     from_year=None, manual_eq=None):
         """🔴 M4-GAP-1 §6：档位侧「取等位分的那一行」只在这里。
 
         'eq'  ⇒ 位次经目标年一分一段表换算成等效分（表缺失/位次超表尾 ⇒ None，交调用方按既有
@@ -203,6 +203,11 @@ class GradientCalculator:
         M4-3-OC-8：`from_year`＝考生报考年；与 `t` 相邻时先换算位次再查 t 年表，
         跨年／VE／无表 ⇒ convert_rank 返回 None ⇒ 沿用 k=1 旧行为（只留痕不抛错）。
         """
+        # 🔴 M4-3-OC-4：VE-GS 的等位分由顾问录入，**同一值用于全部参照年**——
+        #   它是「已换算到参考年尺度」的单点值，本身不再逐年换算（VE 无一分一段表）。
+        #   本分支必须在 gap_mode=='raw' 之前：VE 的 score 是技能测试分，raw 口径对它无意义。
+        if manual_eq is not None:
+            return manual_eq
         if gap_mode == 'raw':
             return student_score
         return ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t,
@@ -302,17 +307,33 @@ class GradientCalculator:
         year = int(year)
         scenario = self._scenario(am, year)
 
-        # ---- VE 分支（BC-1/CF-1）：不抛错、只陈列、人工定档 ----
+        # ---- VE 分支（BC-1/CF-1 ← M4-3-OC-4）----
+        #   🔴 Lzy 2026-10-24 裁决：VE **只做 GS 类**自动定档；其余 30 类永久人工定档。
+        #   GS 已录入 manual_eq_score ⇒ 走单年口径自动定档；
+        #   GS 未录入 ⇒ 维持 CF-1 兜底（返回体逐字不变，见 test_ve_manual_no_raise）。
+        ve_manual_eq = None
         if exam_type != 'GK':
-            return {
-                'gradient': None, 'gradient_label': None,
-                'confidence': 0.0, 'scenario': scenario,
-                'model_version': self.MODEL_VERSION_VE, 'hist_years_used': 0, 'rank_anchors': None,
-                'method': 'manual', 'grading': 'manual',
-                'reason': 'VE 无官方一分一段表（BC-1）：档位须咨询师人工判定',
-                'display_data': self._display_data(am, year),
-                'note': '按 CF-1：非官方位次数据系统内不参与计算与定档；请咨询师人工定档',
-            }
+            if (ct or '') != 'GS':
+                return {
+                    'gradient': None, 'gradient_label': None,
+                    'confidence': 0.0, 'scenario': scenario,
+                    'model_version': self.MODEL_VERSION_VE, 'hist_years_used': 0, 'rank_anchors': None,
+                    'method': 'manual', 'grading': 'manual',
+                    'reason': 'VE 仅 GS 类做自动定档（2026-10-24 裁决）：其他类别由顾问人工定档',
+                    'display_data': self._display_data(am, year),
+                    'note': '按 CF-1：非官方位次数据系统内不参与计算与定档；请咨询师人工定档',
+                }
+            ve_manual_eq = self._parse_score(getattr(student, 'manual_eq_score', None))
+            if ve_manual_eq is None:
+                return {
+                    'gradient': None, 'gradient_label': None,
+                    'confidence': 0.0, 'scenario': scenario,
+                    'model_version': self.MODEL_VERSION_VE, 'hist_years_used': 0, 'rank_anchors': None,
+                    'method': 'manual', 'grading': 'manual',
+                    'reason': 'VE 无官方一分一段表（BC-1）：未录入等位分，档位须咨询师人工判定',
+                    'display_data': self._display_data(am, year),
+                    'note': '按 CF-1：非官方位次数据系统内不参与计算与定档；请咨询师人工定档',
+                }
 
         # ---- GK：解析生效参数（第3步先于取数，非法入参立即报错，不静默降级） ----
         params = self.resolve_params(gradient_params)
@@ -321,14 +342,20 @@ class GradientCalculator:
 
         # ---- 第2步：考生位次 ----
         student_rank = self.parse_rank(rank if rank is not None else (getattr(student, 'rank', None) if student else None))
-        if student_rank is None and score is None and student is not None:
-            score = getattr(student, 'score', None)
-        student_score = self._parse_score(score)
+        if ve_manual_eq is not None:
+            # 🔴 M4-3-OC-4：VE 的 score/rank 是技能测试口径，**一律不用**；
+            #    等位分唯一来源＝录入值，且不做任何位次换算（VE 无一目一段表）。
+            student_rank = None
+            student_score = ve_manual_eq
+        else:
+            if student_rank is None and score is None and student is not None:
+                score = getattr(student, 'score', None)
+            student_score = self._parse_score(score)
         converted = False
-        if student_rank is None and student_score is not None:
+        if student_rank is None and student_score is not None and ve_manual_eq is None:
             student_rank = ScoreRankConverter.score_to_rank(int(student_score), exam_type, ct, year)
             converted = student_rank is not None
-        if student_rank is None:
+        if student_rank is None and ve_manual_eq is None:
             return {
                 'gradient': None, 'gradient_label': None,
                 'confidence': 0.0, 'scenario': scenario,
@@ -346,12 +373,14 @@ class GradientCalculator:
             }
 
         # ---- 第4-5步：逐年 gap ----
-        hist_years = self._identity_years(am, year, params['lookback_years'])
+        # 🔴 M4-3-OC-4 §4：VE 恒 hist_years_used=1（只有单年可比，无跨年可比性）。
+        lookback = 1 if ve_manual_eq is not None else params['lookback_years']
+        hist_years = self._identity_years(am, year, lookback)
         eq_scores, ref_scores, gaps, skipped_years = {}, {}, {}, []
         for t in hist_years:
             # M4-GAP-1：换算走单点（'raw' ⇒ 原始分＝改动前数值；'eq' ⇒ 位次经 t 年表换算）
             eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode,
-                                   from_year=year)
+                                   from_year=year, manual_eq=ve_manual_eq)
             ref = self._year_lowest_ref(am, t)
             if eq is None or ref is None:
                 skipped_years.append(t)
@@ -363,7 +392,8 @@ class GradientCalculator:
         reference = 'direct'
         similar_used = False
         # ---- 第8步：无历史兜底 D-2（同地区同类院校参照） ----
-        if not gaps and self._cfg().get('similar_reference', {}).get('enabled', True):
+        # 🔴 M4-3-OC-4 §4：VE 无参照系（同类院校的"最低分均值"在 VE 尺度上无可比性），必须短路。
+        if not gaps and ve_manual_eq is None and self._cfg().get('similar_reference', {}).get('enabled', True):
             sim_years = sorted({y for y in (year - 1, year - 2, year - 3)}, reverse=True)
             uni = code.university
             cat = am.major.major_category if am.major else None
@@ -382,7 +412,7 @@ class GradientCalculator:
                     parsed = [self._parse_score(v) for v in vals]
                     parsed = [v for v in parsed if v is not None]
                     eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode,
-                                           from_year=year)
+                                           from_year=year, manual_eq=ve_manual_eq)
                     if not parsed or eq is None:
                         skipped_years.append(t)
                         continue
@@ -456,6 +486,14 @@ class GradientCalculator:
             'hist_years_used': hist_years_used,
             'rank_anchors': None,
             'method': 'score_gap',
+            # 🔴 v1.1 修正 §3.5 表达式：v1 写 `'manual' if ve_manual_eq is None else 'auto'`，
+            #    但本返回体是 **GK 与「VE-GS 已录入」共用**的，而 `ve_manual_eq` 在 GK 路径上
+            #    恒为 None ⇒ GK 会被错标成 'manual'（GK 是经一分一段表的**自动**定档）。
+            #    能走到本返回体的只有两种：GK（自动）、VE-GS 已录入（自动）
+            #    ⇒ 一律 'auto'。VE 未录入 / 非 GS 已在 §3.1 提前 return，到不了这里。
+            'grading': 'auto',
+            'single_year': ve_manual_eq is not None,
+            'manual_eq_score': ve_manual_eq,
             'score_gap': {
                 'student_rank': student_rank,
                 'student_eq_scores': eq_scores,
@@ -474,6 +512,8 @@ class GradientCalculator:
                 'reference': reference,
                 # M4-GAP-1 §3.5：口径与换算年留痕（只增不改）
                 'gap_mode': gap_mode, 'grading_year': year,
+                # 🔴 M4-3-OC-4：VE-GS 单点录入值留痕（GK 恒 None）
+                'manual_eq_score': ve_manual_eq,
             },
             'basis': basis,
         }
