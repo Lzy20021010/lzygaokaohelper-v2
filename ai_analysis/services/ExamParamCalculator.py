@@ -27,6 +27,9 @@ S_UNAVAILABLE = 'unavailable'    # 数据缺失/不适用，附 reason
 _REASON_VE_NO_TABLE = 'VE 无一分一段表（BC-1/CF-1），本笔只做 GS'
 _REASON_GK_NO_TABLE = '该年无一分一段表数据（GK 表覆盖 2021–2026）'
 
+# #11 alt 候选口径：孤立尾部间隙阈值（分）。见 M4-3-OC-9b A' 词 §二
+LOW_TAIL_GAP_THRESHOLD = 40
+
 
 class ExamParamCalculator:
     """考情参数纯算服务（M4-3-OC-9a，规格 §二 14 项）。
@@ -86,6 +89,35 @@ class ExamParamCalculator:
         inner = [sum(g) / len(g) for g in groups] if kind == 'mean' else [min(g) for g in groups]
         out = (sum(inner) / len(inner)) if kind == 'mean' else min(inner)
         return out, len(groups)
+
+    @classmethod
+    def _gap_trimmed_min(cls, lows_sorted, threshold=None):
+        """孤立尾部分离：取最大间隙，若其超过阈值则返回切断后的最小值。
+
+        返回 (gap_trimmed, excluded_values, gap_cut_at)
+          gap_trimmed     int 分
+          excluded_values list[float]  被剔除的原始值（升序，保留 2 位）
+          gap_cut_at      [prev, next] 或 None
+        """
+        th = LOW_TAIL_GAP_THRESHOLD if threshold is None else threshold
+        if not lows_sorted:
+            return None, [], None
+        if len(lows_sorted) < 2:
+            return int(round(lows_sorted[0])), [], None
+        # 最大间隙；并列最大值取最靠左（最小的 i），保证幂等
+        k = 0
+        max_gap = lows_sorted[1] - lows_sorted[0]
+        for i in range(1, len(lows_sorted) - 1):
+            g = lows_sorted[i + 1] - lows_sorted[i]
+            if g > max_gap:
+                max_gap = g
+                k = i
+        if max_gap > th:
+            gap_trimmed = int(round(lows_sorted[k + 1]))
+            excluded = [round(v, 2) for v in lows_sorted[:k + 1]]
+            cut_at = [lows_sorted[k], lows_sorted[k + 1]]
+            return gap_trimmed, excluded, cut_at
+        return int(round(lows_sorted[0])), [], None
 
     @classmethod
     def _benke_row(cls, exam_type, candidate_type, year):
@@ -322,11 +354,16 @@ class ExamParamCalculator:
                 n_remove = int(round(len(lows) * 0.05))
                 sl_min, _n = cls._school_level_agg(qs_pu, 'lowest_score', 'min')
                 p5 = (lows_sorted[n_remove] if n_remove < len(lows) else lows_sorted[0])
+                gt, excl, cut_at = cls._gap_trimmed_min(lows_sorted)
                 put('ve_pub_low_score', int(round(lows_sorted[0])), S_COMPUTED,
                     'AdmissionData 聚合（命中 %d 行 / 跳过 %d 行）' % (len(lows), skipped),
                     low_formula,
                     alt={'school_min': int(round(sl_min)) if sl_min is not None else None,
-                         'p5_trimmed': int(round(p5))})
+                         'p5_trimmed': int(round(p5)),
+                         'gap_trimmed': gt,
+                         'gap_threshold': LOW_TAIL_GAP_THRESHOLD,
+                         'excluded_values': excl,
+                         'gap_cut_at': cut_at})
             else:
                 put('ve_pub_low_score', None, S_UNAVAILABLE,
                     'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped, low_formula,
