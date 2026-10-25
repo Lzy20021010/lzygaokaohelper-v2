@@ -1038,9 +1038,20 @@ class HungarianPlanGenerator:
         # 🔴 rush/stable 位保持现状不动：二者没有业务口径支撑，自创形状＝凭空造参数；
         #   stable 内部平坦（Δ=0 与 Δ=60 同为 1.0）属已知遗留，登记 M4-3-OC-2-R8，不在本笔解。
         if target_band == 'safe' and delta_safe_min is not None and gap is not None:
+            # 🔴 M4-3-O7（Lzy 2026-10-25 定案）：safe 位恢复「同档优先」。
+            #   本分支由 M4-3-OC-2 §4.3 引入时排在 `gradient == target_band` 兜底之前
+            #   ⇒ safe 位独独失去「同档候选拿 1.0」的加成（rush/stable 位仍有）。
+            #   实测：重判后 safe 候选仅占池子 7%–10%，stable 候选 2200–2400 条溢出，
+            #   在 safe 位上靠 region/major（0.4 权重）决胜 ⇒ safe 席位被挤到 7/6/5。
+            #   现压低**异档**候选上限（同档一字不动）：
+            #   0.6·fit 要压过 0.2 权重项需 fit 差 > 0.333 ⇒ cap 必须 < 0.667。
+            #   取 0.5 ＝ `gradient is None` 的既有中性值（非新造常数）；
+            #   实测 cap=0.5 与 0.6 结果完全一致 ⇒ 非临界值。
             dist = abs(gap - delta_safe_min)
             fit = round(max(0.0, 1.0 - dist / d_safe), 4)
-            logger.debug("保底位适配度（逐考生 DeltaSafeMin 方向性）", extra={
+            if gradient != 'safe':
+                fit = min(fit, 0.5)
+            logger.debug("保底位适配度（同档不封顶／异档封顶 0.5）", extra={
                 'gap': gap, 'gradient': gradient, 'target_band': target_band,
                 'delta_safe_min': delta_safe_min, 'distance': dist, 'fit_score': fit})
             return fit

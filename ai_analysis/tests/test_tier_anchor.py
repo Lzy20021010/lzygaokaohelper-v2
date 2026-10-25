@@ -309,6 +309,16 @@ class TestResolveRule(TierFixtureMixin, TestCase):
         self.assertEqual(self.gen._calculate_gradient_fit(0.0, 'stable', 'stable', {}, d, w), 1.0)  # 原样
         for dsm in (None, 100.0):                                          # 判据 6b 前提
             self.assertEqual(self.gen._calculate_gradient_fit(50.0, None, 'safe', {}, dsm, w), 0.5)
+        # 🔴 M4-3-O7 判据 9：safe 位「同档不封顶／异档封顶中性 0.5」
+        #   同档：与异档同一公式，不受 cap 影响（125.0/300.0 两条既有断言已覆盖）
+        #   异档：即使 gap 恰好等于 DSM（原值 1.0），也只能拿 0.5
+        self.assertEqual(self.gen._calculate_gradient_fit(d, 'stable', 'safe', {}, d, w), 0.5)
+        self.assertEqual(self.gen._calculate_gradient_fit(d, 'rush', 'safe', {}, d, w), 0.5)
+        self.assertEqual(self.gen._calculate_gradient_fit(d + 10.0, 'stable', 'safe', {}, d, w), 0.5)
+        self.assertEqual(self.gen._calculate_gradient_fit(d - 10.0, 'stable', 'safe', {}, d, w), 0.5)
+        #   异档且原值已低于 cap ⇒ 保持原值，不因 cap 抬高
+        self.assertEqual(self.gen._calculate_gradient_fit(d - 30.0, 'stable', 'safe', {}, d, w), 0.4)
+        self.assertEqual(self.gen._calculate_gradient_fit(d + 30.0, 'stable', 'safe', {}, d, w), 0.4)
 
         # 🔴 M4-3-OC-6 判据 5：垫位方向性——目标 Δ = DeltaSafeMin + d_safe；dsm=None ⇒ 中性 0.5
         self.assertEqual(self.gen._calculate_gradient_fit(d + w, 'pillow', 'pillow', {}, d, w), 1.0)
