@@ -1044,7 +1044,11 @@ class HungarianPlanGenerator:
                 'gap': gap, 'gradient': gradient, 'target_band': target_band,
                 'delta_safe_min': delta_safe_min, 'distance': dist, 'fit_score': fit})
             return fit
-        # 🔴 M4-3-OC-6：垫位（4 层第 4 层）——目标 Δ = DeltaSafeMin + d_safe，带宽同为 d_safe。
+        # 🔴 M4-3-O6（Lzy 2026-10-24 23:15 定案，O6-a）：垫位 fit 由**对称尖峰**改**单侧**。
+        #   语义：垫得够深不罚分，垫得不够才罚分——「垫」的职能是防滑档，不是精确命中深度。
+        #   🔴 改前的 `abs(gap - target_delta)` ⇒ Δ ≥ Dmin+d_safe+50 即 fit=0：
+        #      OC-6 实测 C05 有 108 条 pillow 候选，仅 6 条贴近锚点 ⇒ 席位只填满 6/10。
+        #   🔴 本式在 `gap == target_delta` 处连续（缺口 0 ⇒ fit 1.0），无跳变。
         #   🔴 dsm 为 None（no_eq / 无锚点降级）时必须返回中性 0.5：
         #      否则会掉进下面的 stable 兜底分支，因 gap_ranges 无 'pillow' 键而算出 dist=0 ⇒ fit=1.0
         #      ⇒ 全部垫位同分 ⇒ 匈牙利算法任取 ⇒ 垫层退化为随机，且四种判据都查不出来。
@@ -1052,11 +1056,12 @@ class HungarianPlanGenerator:
             if delta_safe_min is None:
                 return 0.5
             target_delta = delta_safe_min + d_safe
-            dist = abs(gap - target_delta)
-            fit = round(max(0.0, 1.0 - dist / d_safe), 4)
-            logger.debug("垫位适配度（DeltaSafeMin + d_safe 方向性）", extra={
+            # 🔴 单侧：过界不罚（缺口取 0），只罚「垫得不够」的缺口。不得写回 abs() 的任何变体。
+            shortfall = max(0.0, target_delta - gap)
+            fit = round(max(0.0, 1.0 - shortfall / d_safe), 4)
+            logger.debug("垫位适配度（单侧：垫够深不罚 / 垫不够才罚）", extra={
                 'gap': gap, 'target_band': target_band, 'delta_safe_min': delta_safe_min,
-                'target_delta': target_delta, 'distance': dist, 'fit_score': fit})
+                'target_delta': target_delta, 'shortfall': shortfall, 'fit_score': fit})
             return fit
         if gradient == target_band:
             return 1.0

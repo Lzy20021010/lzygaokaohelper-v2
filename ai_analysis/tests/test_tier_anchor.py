@@ -315,6 +315,10 @@ class TestResolveRule(TierFixtureMixin, TestCase):
         self.assertEqual(self.gen._calculate_gradient_fit(d, 'pillow', 'pillow', {}, d, w), 0.0)
         self.assertEqual(self.gen._calculate_gradient_fit(d + w, 'pillow', 'pillow', {}, None, w), 0.5)
 
+        # 🔴 M4-3-O6 判据 1：单侧——过界不罚。改前这两点均为 0.0，改后恒 1.0。
+        self.assertEqual(self.gen._calculate_gradient_fit(d + 2 * w, 'pillow', 'pillow', {}, d, w), 1.0)
+        self.assertEqual(self.gen._calculate_gradient_fit(d + 3 * w, 'pillow', 'pillow', {}, d, w), 1.0)
+
     def test_slot_counts_vs_legacy_and_switch(self):
         w = self.gen.risk_weights['balanced']
         self.assertEqual([self.gen._assign_gradient(i, 40, w) for i in (0, 15, 25, 35)],
