@@ -98,7 +98,8 @@ class ExamParamCalculator:
     # ---------- 主入口 ----------
 
     @classmethod
-    def derive(cls, exam_type: str, candidate_type: str, year: int, ref_year: int = None) -> dict:
+    def derive(cls, exam_type: str, candidate_type: str, year: int, ref_year: int = None,
+           allow_ref_fallback: bool = False) -> dict:
         """算一份考情参数 JSON 报告（词 §3.1 derive 返回结构，键名固定）。
 
         返回：
@@ -115,7 +116,8 @@ class ExamParamCalculator:
 
         params = {}
         diag = {'k_plan': None, 'k_pop': None, 'k_suggest': None,
-                'k_used': None, 'k_mode': None, 'notes': {}}
+                'k_used': None, 'k_mode': None, 'notes': {},
+                'fallback_used': []}
         missing = []
 
         def put(key, value, status, source, formula, reason=None, alt=None):
@@ -239,8 +241,28 @@ class ExamParamCalculator:
         ScoreRankConverter.convert_rank(1, exam_type, candidate_type, year, ref_year, stats=st)
         dg = st.get('diag') or {}
         k_used = dg.get('k_used')
-        if dg:
-            put('k_conversion', round(k_used, 6), S_COMPUTED,
+        degenerate = bool(st.get('no_batch_line')) and bool(st.get('no_plan'))
+        if dg and degenerate:
+            k_pop = dg.get('k_pop')
+            if k_pop is None:
+                put('k_conversion', None, S_NEEDS_MARK,
+                    "ScoreRankConverter.convert_rank(stats['diag'])",
+                    '两分量同缺 ⇒ k_plan 不可用；人数项亦不可得',
+                    reason='本科线位次与专科批计划双缺，且考生人数项不可得，须顾问人工审定')
+                dg['k_mode'] = 'pop_only'
+                dg['k_used'] = None
+            else:
+                _e = put('k_conversion', round(k_pop, 6), S_NEEDS_MARK,
+                         "ScoreRankConverter.convert_rank(stats['diag'])['k_pop']",
+                         'k_pop = (T(报考年) − T(参考年)) / T(参考年)（两分量同缺时退人数项，须审定）',
+                         reason='本科线位次与专科批计划双缺，k_plan 不可用；已退考生人数项，须顾问审定后方可用于生产换算')
+                _e['k_mode'] = 'pop_only'
+                _e['k_plan'] = round(dg.get('k_plan') or 0.0, 6)   # 保留 0.0 供审计对照
+                dg['k_mode'] = 'pop_only'                          # :250-252 会把它回填进 diag
+                dg['k_used'] = round(k_pop, 6)
+                diag['notes']['k_fallback'] = 'pop_only'           # 写 derive 自己的 diag['notes']
+        elif dg:
+            put('k_conversion', round(k_used, 6), S_COMPUTED,          # 以下原样，勿改
                 "ScoreRankConverter.convert_rank(stats['diag'])",
                 'convert_rank(rank=1, from=year, to=ref_year) ⇒ diag["k_used"]（返回 rank 丢弃，k 与 rank 无关）')
         else:
@@ -342,6 +364,31 @@ class ExamParamCalculator:
                 "ScoreRankConverter.convert_rank diag['k_pop']", '同 #8',
                 reason='换算系数不可得（同 #8）')
 
+
+        # ---------- M4-3-OC-9b：报考年数据未公布时，按 Lzy 裁决「沿用参考年数据并明示」顶替 ----------
+        # 只顶「水平量」；增量量（benke_plan_delta/jc_plan_delta）严禁顶替（见词 §2 B-2）
+        FALLBACK_KEYS = ('benke_line_score', 'benke_line_rank', 'jc_plan_total', 'fj_pu_plan',
+                         've_pub_avg_score', 've_pub_low_score', 've_priv_low_score')
+        if allow_ref_fallback and ref_year != year:
+            need = [k for k in FALLBACK_KEYS if k in params and params[k]['value'] is None]
+            if need:
+                _ref = cls.derive(exam_type, candidate_type, ref_year, ref_year - 1,
+                                  allow_ref_fallback=False)          # 递归关掉，防链式顶替
+                for _k in need:
+                    _rp = _ref['params'].get(_k)
+                    if not _rp or _rp['value'] is None:
+                        continue
+                    _e = params[_k]
+                    _e['value'] = _rp['value']
+                    _e['status'] = S_NEEDS_MARK
+                    _e['source'] = 'ref_year 顶替（%d 年值）：%s' % (ref_year, _rp['source'])
+                    _e['source_year'] = ref_year
+                    _e['fallback'] = True
+                    _e['reason'] = ('报考年 %d 该量未公布/不可得，按 Lzy 2026-10-25 裁决'
+                                    '「沿用参考年数据并明示」暂用 %d 年值，须顾问审定' % (year, ref_year))
+                    if _k in missing:
+                        missing.remove(_k)
+                    diag.setdefault('fallback_used', []).append(_k)
         # ---------- 文章逐项偏差对照（bench） ----------
         bench = []
         article = cls.ARTICLE_BENCH.get((exam_type, candidate_type, year), {})
