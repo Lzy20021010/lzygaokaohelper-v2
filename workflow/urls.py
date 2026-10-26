@@ -32,6 +32,10 @@ urlpatterns = [
     # 批量操作API
     path('api/plans/batch-export/', views.BatchExportView.as_view(), name='batch-export'),
 
+    # 考情参数审定API（M4-3-OC-9c）
+    path('api/exam-params/', views.ExamYearParamListView.as_view(), name='exam-param-list'),
+    path('api/exam-params/<int:pk>/review/', views.ExamYearParamReviewView.as_view(), name='exam-param-review'),
+
     # 测试API端点
     path('api/test/', views.TestWorkflowAPI.as_view(), name='test-api'),
 

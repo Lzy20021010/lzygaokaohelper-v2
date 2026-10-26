@@ -6,3 +6,4 @@ from .OrderSerializers import (PaymentSerializer,
                                OrderStatisticsSerializer)
 from .ProgressSerializers import ServiceProgressSerializer
 from .PlanSerializers import PlanSerializer
+from .ExamYearParamSerializers import ExamYearParamSerializer, ExamYearParamReviewSerializer

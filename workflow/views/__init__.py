@@ -23,5 +23,9 @@ from .PlanExportView import PlanExportView
 # 批量操作API
 from .BatchExportView import BatchExportView
 
+# 考情参数审定API（M4-3-OC-9c）
+from .ExamYearParamListView import ExamYearParamListView
+from .ExamYearParamReviewView import ExamYearParamReviewView
+
 # 测试API
 from .TestWorkflowAPI import TestWorkflowAPI
