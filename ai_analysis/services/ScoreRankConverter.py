@@ -210,7 +210,7 @@ class ScoreRankConverter:
 
     @classmethod
     def rank_to_score(cls, rank: int, exam_type: str, candidate_type: str, year: int,
-                      from_year=None, stats=None):
+                      from_year=None, stats=None, k_override=None):
         """
         位次 -> 分数：官方一分一段的 cumulative 随分数降低而增大，
         故取【满足 cumulative >= rank 的最高 score】＝该位次所在的分数段（向下取整到分段线）。
@@ -219,9 +219,13 @@ class ScoreRankConverter:
 
         M4-3-OC-8：`from_year`（报考年）非空时先做相邻年位次换算再查 `year` 年的表；
         换算不成立（跨年/VE/无表/异常）⇒ 沿用旧行为（k=1）直接查表，只留痕不抛错。
+
+        M4-3-OC-9d：`k_override` 由调用方经 `resolve_k` 取得并显式传入（审定换算系数），
+        **本方法不自动读库**；None（默认）⇒ convert_rank 走自算 k_plan（降级路径，数值零变化）。
         """
         if from_year is not None:
-            converted = cls.convert_rank(rank, exam_type, candidate_type, from_year, year, stats)
+            converted = cls.convert_rank(rank, exam_type, candidate_type, from_year, year, stats,
+                                         k_override=k_override)
             if converted is not None:
                 rank = converted
         data = cls._load_group(exam_type, candidate_type, year)
@@ -234,6 +238,34 @@ class ScoreRankConverter:
             if cum >= rank:
                 return s
         return None
+
+    @classmethod
+    def resolve_k(cls, exam_type, candidate_type, from_year):
+        """从审定记录取换算系数 k。🔴 只认 status='reviewed'，绝不用 suggested_value。
+
+        返回 float 或 None（None ⇒ 调用方不传 k_override ⇒ convert_rank 走自算 k_plan）。
+        🔴 不缓存：审定为 override 后必须立刻生效，类级缓存会造成「审了不生效」。
+        """
+        # 延迟 import：见 M4-3-OC-9d 词 §1.5，禁止提到模块顶层（防与 PlanExportService 互引成硬环）
+        from workflow.models import ExamYearParam
+        if from_year is None:
+            return None
+        try:
+            year = int(from_year)
+        except (TypeError, ValueError):
+            return None
+        row = (ExamYearParam.objects
+               .filter(exam_type=exam_type, candidate_type=candidate_type,
+                       admission_year=year, param_key='k_conversion',
+                       status=ExamYearParam.STATUS_REVIEWED)
+               .values_list('reviewed_value', flat=True)
+               .first())
+        if row is None:          # 无行 或 reviewed_value 为 NULL
+            return None
+        try:
+            return float(row)
+        except (TypeError, ValueError):   # 审定值塞了脏数据 ⇒ 降级自算，不抛错
+            return None
 
     @classmethod
     def clear_cache(cls):

@@ -210,8 +210,10 @@ class GradientCalculator:
             return manual_eq
         if gap_mode == 'raw':
             return student_score
+        # M4-3-OC-9d：审定换算系数存在 ⇒ 传 k_override；否则 None ⇒ 完全退回自算 k_plan
+        k = ScoreRankConverter.resolve_k(exam_type, ct, from_year)
         return ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t,
-                                                from_year=from_year)
+                                                from_year=from_year, k_override=k)
 
     def _identity_years(self, am, year, lookback):
         """G-4：同大学×同专业目录×同类别×同考试类型、早于目标年的最近 lookback 个不同年份（不限 direction）。"""

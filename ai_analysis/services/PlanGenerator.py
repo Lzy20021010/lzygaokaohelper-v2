@@ -438,9 +438,14 @@ class HungarianPlanGenerator:
             return student_score
         if R is None or t is None:
             return None
+        # M4-3-OC-9d：审定换算系数存在 ⇒ 传 k_override；否则 None ⇒ 完全退回自算 k_plan
+        k = ScoreRankConverter.resolve_k(student.exam_type,
+                                         student.candidate_type,
+                                         self._student_year(student))
         return ScoreRankConverter.rank_to_score(R, student.exam_type,
                                                student.candidate_type, int(t),
-                                               from_year=self._student_year(student))  # 🔴 报考年
+                                               from_year=self._student_year(student),  # 🔴 报考年
+                                               k_override=k)
 
     # ---------- M4-3-OC-2：档位锚点（tier）／分位定档／反推 DeltaSafeMin ----------
     # 🔴 词 §2：两个「档」不得混用——gradient＝冲/稳/保（候选相对考生的难度）；
