@@ -90,6 +90,7 @@ class Command(BaseCommand):
                     'payment',
                     'serviceprogress',
                     'plan',
+                    'examyearparam',   # M4-3-OC-9b：考情参数（IA 应急改数通道）
                     # ai_analysis 模块 - 智能分析
                     'analysisrequest',
                 ],
