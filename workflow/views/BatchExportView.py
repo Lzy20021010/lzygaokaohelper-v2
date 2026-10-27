@@ -243,6 +243,8 @@ class BatchExportView(BaseWorkflowView, APIView):
             from openpyxl import Workbook
             from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
             from io import BytesIO
+            from ..services.ExportFonts import get_excel_font_name
+            excel_font = get_excel_font_name()
             
             wb = Workbook()
             
@@ -261,9 +263,9 @@ class BatchExportView(BaseWorkflowView, APIView):
                 })
 
                 # 设置样式
-                title_font = Font(name='宋体', size=14, bold=True)
-                header_font = Font(name='宋体', size=10, bold=True)
-                normal_font = Font(name='宋体', size=9)
+                title_font = Font(name=excel_font, size=14, bold=True)
+                header_font = Font(name=excel_font, size=10, bold=True)
+                normal_font = Font(name=excel_font, size=9)
                 center_alignment = Alignment(horizontal='center', vertical='center')
                 left_alignment = Alignment(horizontal='left', vertical='center')
                 gray_fill = PatternFill(start_color='DDDDDD', end_color='DDDDDD', fill_type='solid')

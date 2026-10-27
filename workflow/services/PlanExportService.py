@@ -148,24 +148,15 @@ def get_template_report_content(plan) -> str:
 def render_pdf(plan, report_content) -> tuple:
     """渲染 PDF（文字部分）。返回 (bytes, content_type)。异常原样抛（含 ImportError）。"""
     from reportlab.lib.pagesizes import A4
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.units import cm
     from reportlab.lib import colors
     from io import BytesIO
 
-    # 注册中文字体
-    try:
-        # Windows 系统字体路径
-        pdfmetrics.registerFont(TTFont('SimSun', 'C:\\Windows\\Fonts\\simsun.ttc'))
-        font_name = 'SimSun'
-        logger.debug("成功注册宋体字体")
-    except Exception:
-        # 降级方案：使用不支持中文的默认字体
-        font_name = 'Helvetica'
-        logger.warning("无法注册中文字体，将使用默认字体")
+    # 中文字体：解析单点在 workflow/services/ExportFonts.py（延迟 import，与上方 reportlab 一致）
+    from .ExportFonts import resolve_pdf_font
+    font_name = resolve_pdf_font()
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4)
@@ -363,15 +354,17 @@ def render_excel(plan) -> tuple:
     """渲染 Excel（数据部分：模拟志愿表）。返回 (bytes, content_type)。"""
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+    from .ExportFonts import get_excel_font_name
     from io import BytesIO
 
     wb = Workbook()
     ws = wb.active
     ws.title = "模拟志愿表"
 
-    title_font = Font(name='宋体', size=16, bold=True)
-    header_font = Font(name='宋体', size=11, bold=True)
-    normal_font = Font(name='宋体', size=10)
+    excel_font = get_excel_font_name()
+    title_font = Font(name=excel_font, size=16, bold=True)
+    header_font = Font(name=excel_font, size=11, bold=True)
+    normal_font = Font(name=excel_font, size=10)
     center_alignment = Alignment(horizontal='center', vertical='center')
     left_alignment = Alignment(horizontal='left', vertical='center')
     gray_fill = PatternFill(start_color='DDDDDD', end_color='DDDDDD', fill_type='solid')

@@ -503,6 +503,15 @@ IMPORT_EXPORT_SKIP_ADMIN_CONFIRM = True # 在导入数据的时候，不需要�
 IMPORT_EXPORT_IMPORT_IGNORE_BLANK_LINES = True  # 在导入Excel时，忽略空行
 IMPORT_EXPORT_FORMATS = [CSV, XLSX] # 允许导入导出的格式
 
+# ============ 导出字体（M4-C2）============
+# PDF 中文字体文件路径：留空则按内置候选链自动解析（配置项 > static/fonts/ > 系统字体 > CID）
+EXPORT_FONT_PATH = ''
+# 候选字体全部不可用时，是否允许回退到 reportlab 内置 CID 字体 STSong-Light
+# （该字体不嵌入 PDF，部分阅读器可能缺字；设为 False 则直接抛 ExportFontUnavailable）
+EXPORT_FONT_ALLOW_CID_FALLBACK = True
+# Excel 导出字体名（openpyxl 仅写入字体名，与生成端操作系统无关）
+EXPORT_EXCEL_FONT = '宋体'
+
 # 禁用 Django Admin 日志记录（避免与自定义用户模型 SystemUser 冲突）
 ADMIN_LOG_ENABLED = False  # 完全禁用 Admin 日志
 
