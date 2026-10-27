@@ -5,6 +5,7 @@ from ..models import Plan
 from ..serializers.PlanSerializers import PlanDetailSerializer
 from ..permissions import WorkflowAccessPermission, IsConsultantOrAdmin
 import logging
+from django.db import IntegrityError
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +130,19 @@ class PlanDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView):
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         
         if serializer.is_valid():
-            self.perform_update(serializer)
+            try:
+                self.perform_update(serializer)
+            except IntegrityError:
+                # B4：并发下两个请求同时置终稿，唯一索引会拦住后到的那个。
+                # 走到这里说明另一个请求已抢先成功，返回 409 让前端刷新。
+                logger.warning("终稿互斥冲突，另一请求已抢先设为最终版", extra={
+                    'plan_id': instance.id,
+                    'student_id': instance.student.id,
+                })
+                return Response({
+                    'success': False,
+                    'message': '该考生已有其他方案被设为最终版，请刷新后重试',
+                }, status=status.HTTP_409_CONFLICT)
             
             logger.info("志愿方案更新成功", extra={
                 'plan_id': instance.id,
