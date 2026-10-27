@@ -6,5 +6,6 @@ urlpatterns = [
     path('api/candidate-types/', get_candidate_types, name='get_candidate_types'),
     path('api/admission-codes/', get_admission_codes, name='get_admission_codes'),
     # path('api/filter_universities/', filter_universities, name='filter_universities'),
-    path('api/unified_university_api/', unified_university_api, name='unified_university_api')
+    path('api/unified_university_api/', unified_university_api, name='unified_university_api'),
+    path('api/admission-majors/', admission_majors_api, name='admission_majors_api')
 ]

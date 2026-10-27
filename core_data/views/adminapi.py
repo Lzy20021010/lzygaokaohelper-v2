@@ -256,3 +256,80 @@ def _get_client_ip(request):
     else:
         ip = request.META.get('REMOTE_ADDR')
     return ip
+# ============================================================
+# M4-FE-10pre · 招生专业查询接口（只读）· 2026-10-27 追加
+# GET /core_data/api/admission-majors/?admission_code_id=<int>[&search=<str>][&limit=<int>]
+# 返回指定招生院校（项目）下全部招生专业（8 键，含 major_name）。本笔不改任何现有函数体。
+# ============================================================
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from django.db.models import Q
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def admission_majors_api(request):
+    # 缺参校验
+    admission_code_id = request.GET.get('admission_code_id')
+    if admission_code_id is None or admission_code_id == '':
+        return Response(
+            {"success": False, "message": "缺少必要参数：admission_code_id"},
+            status=400,
+        )
+
+    # 类型校验
+    try:
+        admission_code_id = int(admission_code_id)
+    except (ValueError, TypeError):
+        return Response(
+            {"success": False, "message": "admission_code_id 必须为整数"},
+            status=400,
+        )
+
+    # 只读查询，select_related('major') 避免 N+1
+    queryset = AdmissionMajorCode.objects.filter(
+        admission_code_id=admission_code_id
+    ).select_related('major')
+
+    # 可选 search：三字段 OR icontains
+    search = request.GET.get('search')
+    if search:
+        queryset = queryset.filter(
+            Q(major__major_name__icontains=search)
+            | Q(major_direction__icontains=search)
+            | Q(major_code__icontains=search)
+        )
+
+    # 可选 limit：默认 500，上限 500，不做分页
+    limit = 500
+    raw_limit = request.GET.get('limit')
+    if raw_limit:
+        try:
+            parsed_limit = int(raw_limit)
+        except (ValueError, TypeError):
+            parsed_limit = None
+        if parsed_limit is not None and parsed_limit > 0:
+            limit = parsed_limit
+    if limit > 500:
+        limit = 500
+
+    # 稳定排序
+    queryset = queryset.order_by('candidate_type', 'major_code')[:limit]
+
+    # 只输出原始字段，不做什么兜底拼接（兜底由前端做）
+    data = [
+        {
+            'id': mc.id,
+            'major_code': mc.major_code,
+            'major_name': mc.major.major_name if mc.major else None,
+            'major_id': mc.major_id,
+            'major_direction': mc.major_direction,
+            'target_region': mc.target_region,
+            'candidate_type': mc.candidate_type,
+            'candidate_type_display': mc.get_candidate_type_display(),
+        }
+        for mc in queryset
+    ]
+
+    return Response({"success": True, "count": len(data), "data": data}, status=200)
