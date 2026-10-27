@@ -333,3 +333,47 @@ def admission_majors_api(request):
     ]
 
     return Response({"success": True, "count": len(data), "data": data}, status=200)
+
+# ============================================================
+# M4-FE-15pre · admission_data_id → admission_major_id 批量映射接口 · 2026-10-27 追加
+# POST /core_data/api/admission-data/resolve/
+# 入参（JSON body）：{ "admission_data_ids": [1644, 1645, 1660] }
+# 出参 200：{ "success": true, "count": 2, "data": [{"admission_data_id": 1644, "admission_major_id": 89}, ...] }
+#   - 只返回数据库里真实存在的；查不到的 id 不出现在 data 里，由前端按缺失处理。
+#   - count = data 的实际长度，不是入参长度。
+# 单次上限 200 条。本笔不改任何现有函数体。
+# ============================================================
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def resolve_admission_data_ids(request):
+    # 解析入参
+    ids = request.data.get('admission_data_ids')
+    if ids is None or not isinstance(ids, list):
+        return Response(
+            {"success": False, "message": "缺少必要参数：admission_data_ids（须为整数数组）"},
+            status=400,
+        )
+    if len(ids) == 0:
+        return Response(
+            {"success": False, "message": "admission_data_ids 不能为空"},
+            status=400,
+        )
+    if len(ids) > 200:
+        return Response(
+            {"success": False, "message": f"单次最多 200 条，收到 {len(ids)} 条"},
+            status=400,
+        )
+    # 全部须为整数（布尔不是整数）
+    for v in ids:
+        if isinstance(v, bool) or not isinstance(v, int):
+            return Response(
+                {"success": False, "message": "admission_data_ids 须全部为整数"},
+                status=400,
+            )
+    # 单次 ORM 查询，只返回真实存在的（禁 N 次查询）
+    rows = AdmissionData.objects.filter(id__in=ids).values('id', 'admission_major_id')
+    data = [
+        {"admission_data_id": r['id'], "admission_major_id": r['admission_major_id']}
+        for r in rows
+    ]
+    return Response({"success": True, "count": len(data), "data": data}, status=200)
