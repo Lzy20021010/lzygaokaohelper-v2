@@ -15,6 +15,7 @@ from .QwenAnalyzer import QwenDemandAnalyzer
 import hashlib
 import time
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -435,6 +436,78 @@ class AIGCReportGenerator:
                            attempt=attempt + 1, error=str(e)[:300])
                 raise RuntimeError(f"Qwen API 调用失败：{str(e)}")
 
+    # 🔴 B5：亮点结构化段标记。模型必须原样输出这一行（含中文方括号）。
+    HIGHLIGHT_SECTION_MARK = '【亮点】'
+
+    # 亮点条目允许的编号前缀：`1. ` / `1、` / `- ` / `• ` / `* `
+    _HIGHLIGHT_PREFIX_RE = re.compile(r'^(?:[0-9]{1,2}\s*[.、．)）]|[-•*·])\s*')
+
+    @staticmethod
+    def _normalize_text(text: str) -> str:
+        """归一化用于子串比对：去掉所有空白。"""
+        return ''.join((text or '').split())
+
+    @classmethod
+    def _extract_highlight_section(cls, response_text: str):
+        """取【亮点】段原文（全文最后一个标记之后的部分）；无标记返回 None。"""
+        idx = (response_text or '').rfind(cls.HIGHLIGHT_SECTION_MARK)
+        if idx < 0:
+            return None
+        return response_text[idx + len(cls.HIGHLIGHT_SECTION_MARK):]
+
+    @classmethod
+    def _clean_highlight_items(cls, section_text: str):
+        """把【亮点】段切成干净的条目列表（去编号、去空行、去重，保序）。"""
+        items = []
+        seen = set()
+        for raw in (section_text or '').split('\n'):
+            line = raw.strip()
+            if not line:
+                continue
+            # 段落内若又出现下一个段标记，视为该段结束
+            if line.startswith('【') and line.endswith('】'):
+                break
+            line = cls._HIGHLIGHT_PREFIX_RE.sub('', line).strip()
+            if not line:
+                continue
+            key = cls._normalize_text(line)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            items.append(line)
+        return items
+
+    @classmethod
+    def _extract_highlights(cls, response_text: str):
+        """提取亮点，返回 (highlights, source)。
+
+        source 取值：
+          'section'  —— 来自模型输出的【亮点】段（正常路径）
+          'none'     —— 无该段；🔴 返回空列表而**不回退关键词切句**
+
+        🔴 为什么不回退：旧实现用关键词从 response_text 切句，而 response_text
+           同时就是 content（L476）⇒ 切出来的句子**必然是 content 的子串**，
+           这就是 D5「亮点与正文重复」的根因。宁可亮点为空（前端已有空态），
+           也不要制造重复内容。
+        """
+        body = response_text or ''
+        section = cls._extract_highlight_section(body)
+        if section is None:
+            return [], 'none'
+
+        body_norm = cls._normalize_text(
+            body[:body.rfind(cls.HIGHLIGHT_SECTION_MARK)]
+        )
+        items = []
+        for item in cls._clean_highlight_items(section):
+            # 二次保险：即便在段内，凡整条是正文子串的一律剔除
+            if cls._normalize_text(item) and cls._normalize_text(item) in body_norm:
+                continue
+            items.append(item)
+            if len(items) >= 5:
+                break
+        return items, 'section'
+
     def _parse_response(self, response_text: str, plan: Plan, report_type: str) -> dict:
         """
         解析千问 API 的响应
@@ -453,19 +526,22 @@ class AIGCReportGenerator:
             'report_type': report_type
         })
 
-        # 尝试提取关键亮点（简单实现）
-        highlights = []
-        sentences = response_text.split('\n')
-        for sentence in sentences[:10]:  # 从前 10 句中找
-            if any(keyword in sentence for keyword in ['优势', '特色', '亮点', '推荐', '值得']):
-                highlights.append(sentence.strip())
-                if len(highlights) >= 3:
-                    break
+        # 🔴 B5：亮点只从模型显式输出的【亮点】段取；无该段则留空，
+        # 绝不回退到「从正文按关键词切句」（那正是 D5 重复的根因）。
+        highlights, highlight_source = self._extract_highlights(response_text)
+        if not highlights:
+            logger.warning("报告未解析出亮点（模型未按格式输出【亮点】段）", extra={
+                'plan_id': plan.id,
+                'report_type': report_type,
+                'highlight_source': highlight_source,
+            })
 
         # 尝试提取建议（针对 optimization 类型）
+        # 🔴 B5 修复：本分支的句子源独立取自 response_text，
+        # 不再依赖 highlights 段已移除的 `sentences` 局部变量（原 NameError 根因）。
         suggestions = []
         if report_type == 'OP':
-            for sentence in sentences:
+            for sentence in (response_text or '').split('\n'):
                 if any(keyword in sentence for keyword in ['建议', '注意', '风险', '考虑']):
                     suggestions.append(sentence.strip())
                     if len(suggestions) >= 3:
@@ -486,7 +562,8 @@ class AIGCReportGenerator:
         logger.info("API 响应解析完成", extra={
             'result_keys': list(result.keys()),
             'highlights_count': len(highlights),
-            'suggestions_count': len(suggestions)
+            'suggestions_count': len(suggestions),
+            'highlight_source': highlight_source,          # ← B5 新增
         })
         return result
 
@@ -548,3 +625,4 @@ class AIGCReportGenerator:
         
         logger.debug("生成报告缓存键", extra={'cache_key': cache_key})
         return cache_key
+

@@ -201,7 +201,9 @@ ALIYUN_BAILIAN_CONFIG = {
 }
 
 # M4-4：Prompt 注册表生效版本（环境变量可注入；不改业务代码即可切版）
-PROMPT_VERSION = os.environ.get('PROMPT_VERSION', 'v1')
+# M4-B5：默认版本切到 v2（v2 = v1 + 报告「亮点」结构化输出要求）。
+# 回滚方式：把这里的 'v2' 改回 'v1' 即可，不需要动任何 .py 业务代码。
+PROMPT_VERSION = os.environ.get('PROMPT_VERSION', 'v2')
 
 # AI 分析配置
 AI_ANALYSIS_CONFIG = {
