@@ -19,6 +19,7 @@
 """
 from io import BytesIO
 from datetime import date
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.http import HttpRequest
 from rest_framework import status
@@ -27,6 +28,7 @@ from rest_framework.request import Request
 from openpyxl import load_workbook
 from ..models import Plan, Student
 from ..views import PlanExportView
+from ..views.PlanExportView import AIGCReportGenerator
 import email.header
 import json
 import traceback
@@ -578,14 +580,23 @@ class PlanExportViewTest(APITestCase):
         self.assertIn('content', response.data.get('data', {}))
 
     # 测试带类型参数的报告获取
-    def test_get_report_with_type_parameter(self):
+    # 旧参数名 type 仍兼容；值用 OP（非默认 IN），避免靠默认值蒙过
+    @patch.object(AIGCReportGenerator, 'generate_report')
+    def test_get_report_with_type_parameter(self, mock_generate_report):
+        mock_generate_report.return_value = {
+            'title': 'AIGC 报告',
+            'content': '这是 AI 生成的个性化报告',
+            'highlights': ['特色 1'],
+            'suggestions': [],
+        }
+        
         # 强制从数据库重新加载
         fresh_plan = Plan.objects.select_related('student', 'student__consultant').get(pk=self.ai_plan.pk)
         
         # 创建模拟请求
         django_request = HttpRequest()
         django_request.method = 'GET'
-        django_request.GET = {'type': 'interpretation'}
+        django_request.GET = {'type': 'OP'}
         
         # 使用 DRF 的 Request 包装
         request = Request(django_request)
@@ -597,6 +608,9 @@ class PlanExportViewTest(APITestCase):
         response = view.get(request, pk=fresh_plan.pk)
         
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        # 旧参数名 type 必须被真实透传为 OP（而非落到默认 IN）
+        mock_generate_report.assert_called_once()
+        self.assertEqual(mock_generate_report.call_args[0][1], 'OP')
 
     # 测试获取报告的权限控制
     def test_get_report_permission_control(self):

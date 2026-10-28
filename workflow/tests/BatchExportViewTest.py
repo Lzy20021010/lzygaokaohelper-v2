@@ -277,7 +277,10 @@ class BatchExportViewTest(APITestCase):
 
         response = self.client.post('/workflow/api/plans/batch-export/', data, format='json')
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        # 空集合 ≠ 未提供参数：空列表走到「查无方案」⇒ 404，与 test_batch_export_empty_student_ids 同口径
+        # 界面不可达：export.vue 空选时按钮 disabled，runBatchExport 另有 length===0 早退（双保险）
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertIn('没有符合条件的方案', response.data.get('error', ''))
 
     # 测试不存在的方案 ID
     def test_batch_export_nonexistent_plans(self):
@@ -532,4 +535,6 @@ class BatchExportViewTest(APITestCase):
         
         response = self.client.post('/workflow/api/plans/batch-export/', data, format='json')
         
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        # CS 视角：不存在与「非本人负责」统一 403，不区分（有意设计，防 student_id 枚举）
+        # 界面不可达：前端 export.vue 只发 plan_ids，student_ids 是 API-only 预留字段
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

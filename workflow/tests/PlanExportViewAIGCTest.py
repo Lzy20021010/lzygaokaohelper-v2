@@ -234,7 +234,7 @@ class PlanExportViewAIGCTest(APITestCase):
         # 创建模拟请求（参考 PlanExportViewTest）
         request = HttpRequest()
         request.method = 'POST'
-        request.GET = {'format': 'pdf'}
+        request.GET = {'export_format': 'pdf'}
         request.query_params = request.GET
         request.user = self.consultant
 
@@ -274,7 +274,7 @@ class PlanExportViewAIGCTest(APITestCase):
         # 创建模拟请求（参考 PlanExportViewTest）
         request = HttpRequest()
         request.method = 'POST'
-        request.GET = {'format': 'word'}
+        request.GET = {'export_format': 'word'}
         request.query_params = request.GET
         request.user = self.consultant
 
