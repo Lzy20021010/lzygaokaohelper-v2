@@ -3,7 +3,7 @@
 
 from types import SimpleNamespace
 
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 from ai_analysis.services.ReportGenerator import AIGCReportGenerator as ReportGenerator
 
@@ -20,7 +20,10 @@ BODY = (
 )
 
 
-class ReportHighlightTest(SimpleTestCase):
+class ReportHighlightTest(TestCase):
+    # 🔴 M4-D1（2026-10-29）：本类用 TestCase 而非 SimpleTestCase。
+    # setUp 构造的 ReportGenerator 会经 QwenAnalyzer._load_real_data 查 MajorCatalog，
+    # SimpleTestCase 禁查库 ⇒ 结果取决于 Redis 缓存是否恰好有非空值（24h TTL 才失效，不可自愈）。
     def setUp(self):
         self.gen = ReportGenerator()
 
