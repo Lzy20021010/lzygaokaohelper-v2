@@ -29,7 +29,6 @@ from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
 from workflow.models import Student
-from core_data.models import AdmissionCode
 
 User = get_user_model()
 
@@ -38,33 +37,19 @@ class PlanGenerationAPITestCase(APITestCase):
     @classmethod
     def setUpTestData(cls):
         from .score_rank_seed import seed_score_rank_table
+        from .admission_seed import seed_admission_graph
         seed_score_rank_table()
         # 使用现有测试用户
         cls.consultant = User.objects.get(username='testcs')
         cls.analyst = User.objects.get(username='testas')
         cls.admin = User.objects.get(username='testia')
-        
-        # 获取现有的 GK 类型招生数据（用于验证数据存在性）
-        gk_admission_code = AdmissionCode.objects.filter(
-            exam_type='GK',
-            admission_year=2025
-        ).first()
-        
-        if gk_admission_code:
-            cls.gk_admission_code = gk_admission_code
-        else:
-            cls.gk_admission_code = None
-        
-        # 获取现有的 VE 类型招生数据
-        ve_admission_code = AdmissionCode.objects.filter(
-            exam_type='VE',
-            admission_year=2025
-        ).first()
-        
-        if ve_admission_code:
-            cls.ve_admission_code = ve_admission_code
-        else:
-            cls.ve_admission_code = None
+
+        # 合成招生数据图（ENV-T3）：测试库不复制业务数据，只能自造最小数据
+        gk_graph = seed_admission_graph()
+        ve_graph = seed_admission_graph(candidate_type='GS', exam_type='VE',
+                                        admission_major_code='01')
+        cls.gk_admission_code = gk_graph[2025].admission_code
+        cls.ve_admission_code = ve_graph[2025].admission_code
     
     # 每个测试前的准备工作
     def setUp(self):

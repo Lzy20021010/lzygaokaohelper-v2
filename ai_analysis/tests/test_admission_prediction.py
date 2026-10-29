@@ -28,7 +28,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
 from workflow.models import Student
-from core_data.models import AdmissionMajorCode, AdmissionCode
+from core_data.models import AdmissionMajorCode
 
 User = get_user_model()
 
@@ -38,70 +38,20 @@ class AdmissionPredictionAPITestCase(APITestCase):
     def setUpTestData(cls):
         from .score_rank_seed import seed_score_rank_table
         seed_score_rank_table()
+        from .admission_seed import seed_admission_graph
         # 使用现有测试用户
         cls.consultant = User.objects.get(username='testcs')
         cls.analyst = User.objects.get(username='testas')
         cls.admin = User.objects.get(username='testia')
-        
-        # 获取现有的 GK 类型招生数据
-        gk_admission_code = AdmissionCode.objects.filter(
-            exam_type='GK',
-            admission_year=2025
-        ).first()
-        
-        if not gk_admission_code:
-            raise ValueError(
-                "数据库中不存在 2025 年 GK 类型的招生数据。\n"
-                "请先导入招生数据或运行数据导入命令。"
-            )
-        
-        # 获取该招生代码下的招生专业
-        gk_admission_major = AdmissionMajorCode.objects.filter(
-            admission_code=gk_admission_code,
-            candidate_type='WL'
-        ).first()
-        
-        if not gk_admission_major:
-            # 尝试获取任意考生类别
-            gk_admission_major = AdmissionMajorCode.objects.filter(
-                admission_code=gk_admission_code
-            ).first()
-        
-        if not gk_admission_major:
-            raise ValueError(
-                f"招生代码 {gk_admission_code} 下没有招生专业数据。\n"
-                "请先导入招生专业数据。"
-            )
-        
-        cls.gk_admission_code = gk_admission_code
-        cls.gk_admission_major = gk_admission_major
-        
-        # 获取现有的 VE 类型招生数据
-        ve_admission_code = AdmissionCode.objects.filter(
-            exam_type='VE',
-            admission_year=2025
-        ).first()
-        
-        if ve_admission_code:
-            ve_admission_major = AdmissionMajorCode.objects.filter(
-                admission_code=ve_admission_code,
-                candidate_type='GS'
-            ).first()
-            
-            if not ve_admission_major:
-                ve_admission_major = AdmissionMajorCode.objects.filter(
-                    admission_code=ve_admission_code
-                ).first()
-            
-            if ve_admission_major:
-                cls.ve_admission_code = ve_admission_code
-                cls.ve_admission_major = ve_admission_major
-            else:
-                cls.ve_admission_code = None
-                cls.ve_admission_major = None
-        else:
-            cls.ve_admission_code = None
-            cls.ve_admission_major = None
+
+        # 合成招生数据图（ENV-T3）：测试库不复制业务数据，只能自造最小数据
+        graph = seed_admission_graph()
+        cls.gk_admission_code = graph[2025].admission_code
+        cls.gk_admission_major = graph[2025]
+
+        # VE 用例继续 skip：本例不合成高职分类数据
+        cls.ve_admission_code = None
+        cls.ve_admission_major = None
 
     # 每个测试前的准备工作
     def setUp(self):

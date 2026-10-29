@@ -27,7 +27,6 @@ from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 from rest_framework import status
 from workflow.models import Student
-from core_data.models import AdmissionMajorCode, AdmissionCode
 
 User = get_user_model()
 
@@ -36,34 +35,13 @@ class PredictionCacheAPITestCase(APITestCase):
     @classmethod
     def setUpTestData(cls):
         from .score_rank_seed import seed_score_rank_table
+        from .admission_seed import seed_admission_graph
         seed_score_rank_table()
         # 使用现有测试用户
         cls.test_user = User.objects.get(username='testia')
 
-        # 获取现有的 GK 类型招生数据
-        gk_admission_code = AdmissionCode.objects.filter(
-            exam_type='GK',
-            admission_year=2025
-        ).first()
-        
-        if not gk_admission_code:
-            raise ValueError("数据库中不存在 2025 年 GK 类型的招生数据")
-        
-        # 获取招生专业
-        gk_admission_major = AdmissionMajorCode.objects.filter(
-            admission_code=gk_admission_code,
-            candidate_type='WL'
-        ).first()
-        
-        if not gk_admission_major:
-            gk_admission_major = AdmissionMajorCode.objects.filter(
-                admission_code=gk_admission_code
-            ).first()
-        
-        if not gk_admission_major:
-            raise ValueError("招生代码下没有招生专业数据")
-        
-        cls.gk_admission_major = gk_admission_major
+        # 合成招生数据图（ENV-T3）：测试库不复制业务数据，只能自造最小数据
+        cls.gk_admission_major = seed_admission_graph()[2025]
 
     def setUp(self):
         self.client.force_authenticate(user=self.test_user)
