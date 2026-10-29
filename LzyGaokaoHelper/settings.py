@@ -3,6 +3,7 @@ Lzy高招咨询业务智能平台 综合配置文件
 """
 import os
 import sys
+import tempfile
 from pathlib import Path
 from dotenv import load_dotenv
 from import_export.formats.base_formats import CSV,XLSX
@@ -48,6 +49,12 @@ DATABASES = {
     }
 }
 
+# 🔴 ENV-T6：测试进程与 runserver 共用 logs/*.log 时，Windows 下 rollover 的动作是
+# 「关句柄 → rename」；另一进程持有该句柄时 rename 必抛 PermissionError [WinError 32]，
+# 导致轮转静默失败、备份链被空转（一次失败丢一个备份档）、logs 无限增长。
+# 判据与 DATA-10 同源：runserver/worker 命令行不含 test ⇒ 对业务零影响。
+TESTING = "test" in sys.argv
+
 # 日志配置
 LOGGING = {
     'version': 1,
@@ -89,7 +96,7 @@ LOGGING = {
         # -----------------------------
         # AI 核心模型服务（高频、关键路径）
         # -----------------------------
-        'QwenAnalyzer': {
+        'ai_analysis.services.QwenAnalyzer': {
             'handlers': ['ai_model_file'],
             'level': 'INFO',
             'propagate': False,
@@ -135,6 +142,16 @@ LOGGING = {
     }
 }
 
+# 🔴 ENV-T6：测试进程的文件日志改写本进程独立文件（%TEMP%/gkh-test-<pid>-*.log），
+# 与 runserver 永不争抢句柄 ⇒ logs/*.log 只剩单进程写、轮转不再失败。
+# 日志仍可事后查（文件名带 pid），且不污染仓库。
+if TESTING:
+    _TEST_LOG_DIR = tempfile.gettempdir()
+    LOGGING['handlers']['module_file']['filename'] = os.path.join(
+        _TEST_LOG_DIR, 'gkh-test-%d-modules.log' % os.getpid())
+    LOGGING['handlers']['ai_model_file']['filename'] = os.path.join(
+        _TEST_LOG_DIR, 'gkh-test-%d-ai.log' % os.getpid())
+
 # Redis 缓存配置
 REDIS_HOST = '127.0.0.1'
 REDIS_PORT = 6379
@@ -144,7 +161,7 @@ REDIS_PASSWORD = os.getenv('REDIS_PASSWORD', '')
 # 🔴 DATA-10：测试与业务共用 Redis，必须以键前缀硬隔离，否则测试库（空表）会把
 # region_map 等缓存写成空值，污染业务环境并挂满 24h TTL。
 # 判定对 manage.py test 及其子进程一次到位；runserver/worker 命令行不含 test ⇒ 零影响。
-TESTING = "test" in sys.argv
+# TESTING 已上移至日志配置之前定义（ENV-T6 复用同一判据，全文件仅一处赋值）。
 _CACHE_NS = "lzygaokaohepler_test_" if TESTING else "lzygaokaohepler_"
 
 CACHES = {
