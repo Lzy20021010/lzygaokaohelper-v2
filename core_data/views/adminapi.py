@@ -2,9 +2,15 @@ from core_data.models import *
 from common.utils.CacheManager import CacheManager
 from django.http import JsonResponse
 import logging
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def unified_university_api(request):
     exam_type = request.GET.get('exam_type')
     region = request.GET.get('region')
@@ -129,6 +135,8 @@ def unified_university_api(request):
 
     return JsonResponse(result, safe=False)
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def get_candidate_types(request):
     admission_code_id = request.GET.get('admission_code_id')
     
@@ -158,6 +166,8 @@ def get_candidate_types(request):
         logger.warning("未找到对应的招生代码", extra={'admission_code_id': admission_code_id})
         return JsonResponse({'error': '未找到对应的 AdmissionCode'}, status=404)
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def get_admission_codes(request):
     admission_year = request.GET.get('admission_year')
     exam_type = request.GET.get('exam_type')
@@ -261,10 +271,6 @@ def _get_client_ip(request):
 # GET /core_data/api/admission-majors/?admission_code_id=<int>[&search=<str>][&limit=<int>]
 # 返回指定招生院校（项目）下全部招生专业（8 键，含 major_name）。本笔不改任何现有函数体。
 # ============================================================
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from django.db.models import Q
 
 
 @api_view(['GET'])

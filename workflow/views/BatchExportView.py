@@ -21,7 +21,7 @@ class BatchExportView(BaseWorkflowView, APIView):
     参数:
     - plan_ids: 方案 ID 列表（推荐，精确控制）
     - student_ids: 学生 ID 列表（可选，自动获取每个学生的最终方案）
-    - format: 导出格式 (pdf|word|excel)，默认 excel
+    - export_format: 导出格式 (pdf|word|excel)，默认 excel；旧名 format 仍兼容
     - is_final_only: 是否仅导出最终方案（当使用 student_ids 时），默认 True
     """
     permission_classes = [WorkflowAccessPermission]
@@ -36,7 +36,10 @@ class BatchExportView(BaseWorkflowView, APIView):
 
         plan_ids = request.data.get('plan_ids', [])
         student_ids = request.data.get('student_ids', [])
-        export_format = request.data.get('format', 'excel').lower()
+        # 参数名统一为 export_format（与单方案导出一致）；保留旧名 format 作兼容降级。
+        export_format = (request.data.get('export_format')
+                         or request.data.get('format')
+                         or 'excel').lower()
         is_final_only = request.data.get('is_final_only', True)
         
         logger.debug("解析请求参数完成", extra={
