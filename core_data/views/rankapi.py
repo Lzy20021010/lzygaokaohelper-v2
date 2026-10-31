@@ -1,0 +1,370 @@
+"""core_data 只读视图：按位次/分数反查可报院校专业（API-R1）。"""
+import math
+import logging
+
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from core_data.models import (AdmissionCode, AdmissionData, ScoreRankTable)
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_LIMIT = 100
+MAX_LIMIT = 300
+DEFAULT_YEAR_COUNT = 3
+
+# 缺省分档窗口：(档位, 下限, 上限)，半开区间 [lo, hi)；hi 为 None 表示不封顶。
+# rank 模式量＝行位次/考生位次；score 模式量＝考生分数-行最低分。
+DEFAULT_RANK_WINDOW = (
+    ('rush', 0.60, 0.90),
+    ('stable', 0.90, 1.10),
+    ('safe', 1.10, 1.40),
+    ('pillow', 1.40, None),
+)
+DEFAULT_SCORE_WINDOW = (
+    ('rush', -20.0, -5.0),
+    ('stable', -5.0, 5.0),
+    ('safe', 5.0, 20.0),
+    ('pillow', 20.0, None),
+)
+
+
+def _pos_int(value):
+    """'119155' -> 119155；''/None/'待定'/'0' -> None"""
+    s = str(value).strip() if value is not None else ''
+    if not s.isdigit():
+        return None
+    v = int(s)
+    return v if v > 0 else None
+
+
+def _to_float(value):
+    """'5460' -> 5460.0；'待定'/'免费'/None -> None"""
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_student(sid):
+    from workflow.models.StudentModel import Student   # 延迟导入，见 §1.3
+    return Student.objects.filter(id=sid).first()
+
+
+def _fail(message, status_code=400):
+    return Response({'success': False, 'message': message}, status=status_code)
+
+
+def _band_of(value, window):
+    """半开区间 [lo, hi)；hi is None 表示不封顶。落不进任何窗口返回 None。"""
+    for name, lo, hi in window:
+        if value >= lo and (hi is None or value < hi):
+            return name
+    return None
+
+
+def _normalize_window(raw, default):
+    """把入参 window 规整为 ((name, lo, hi), ...)；格式非法返回 None。"""
+    if not isinstance(raw, dict):
+        return None
+    out = []
+    for name, d_lo, d_hi in default:
+        seg = raw.get(name, (d_lo, d_hi))
+        if not isinstance(seg, (list, tuple)) or len(seg) != 2:
+            return None
+        lo = _to_float(seg[0])
+        hi = None if seg[1] is None else _to_float(seg[1])
+        if lo is None or (hi is not None and hi <= lo):
+            return None
+        out.append((name, lo, hi))
+    return tuple(out)
+
+
+def _latest_dict(d, year):
+    return {
+        'admission_year': year,
+        'planned_enrollment': d.planned_enrollment,
+        'lowest_score': d.lowest_score,
+        'highest_score': d.highest_score,
+        'average_score': d.average_score,
+        'admission_rank': d.admission_rank,
+        'tuition_fee': d.tuition_fee,
+    }
+
+
+def _history_row(d, year):
+    return {
+        'admission_year': year,
+        'admission_data_id': d.id,
+        'admission_major_id': d.admission_major_id,
+        'planned_enrollment': d.planned_enrollment,
+        'lowest_score': d.lowest_score,
+        'highest_score': d.highest_score,
+        'average_score': d.average_score,
+        'admission_rank': d.admission_rank,
+        'tuition_fee': d.tuition_fee,
+    }
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def rank_recommend(request):
+    """按位次/分数反查可报院校专业；每行带跨年 history 与四档 suggest_band（只读）。
+
+    不返回 gradient：梯度仍归 batchPrediction（避免双真相源）。
+    """
+    payload = request.data if isinstance(request.data, dict) else {}
+
+    # ---- 1. limit：缺省 100；非 int 或 <=0 -> 400；>300 -> 400
+    raw_limit = payload.get('limit', DEFAULT_LIMIT)
+    if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
+        return _fail('limit 必须为整数')
+    if raw_limit <= 0:
+        return _fail('limit 必须为正整数')
+    if raw_limit > MAX_LIMIT:
+        return _fail('limit=%s 超过上限 %s' % (raw_limit, MAX_LIMIT))
+    limit = raw_limit
+
+    # ---- 2. 考生上下文
+    student = None
+    sid = payload.get('student_id')
+    if sid is not None:
+        sid_int = _pos_int(sid)
+        if sid_int is None:
+            return _fail('student_id 非法：%r' % (sid,))
+        student = _load_student(sid_int)
+        if student is None:
+            return _fail('考生不存在：student_id=%s' % sid_int, 404)
+        if not (request.user.is_superuser
+                or getattr(request.user, 'role', None) in ('SA', 'IA')):
+            if getattr(request.user, 'role', None) == 'CS' and student.consultant_id != request.user.id:
+                return _fail('无权访问该考生', 403)
+        exam_type = (student.exam_type or '').strip()
+        candidate_type = (student.candidate_type or '').strip()
+        if not exam_type or not candidate_type:
+            return _fail('考生缺少考试类型或考生类别')
+    else:
+        exam_type = str(payload.get('exam_type') or '').strip()
+        candidate_type = str(payload.get('candidate_type') or '').strip()
+        if not exam_type or not candidate_type:
+            return _fail('无 student_id 时必须提供 exam_type 与 candidate_type')
+
+    # ---- 3. mode：缺省 GK->rank、VE->score
+    mode = str(payload.get('mode') or '').strip().lower()
+    if not mode:
+        mode = 'score' if exam_type == 'VE' else 'rank'
+    if mode not in ('rank', 'score'):
+        return _fail("mode 只能是 'rank' 或 'score'")
+
+    # ---- 4/5. 位次与分数
+    student_rank = _pos_int(getattr(student, 'rank', None)) if student is not None else None
+    student_score = _to_float(getattr(student, 'score', None)) if student is not None else None
+    rank_source = 'student' if student_rank is not None else 'none'
+    if student is None:
+        student_rank = _pos_int(payload.get('rank'))
+        student_score = _to_float(payload.get('score'))
+        rank_source = 'student' if student_rank is not None else 'none'
+
+    if mode == 'rank':
+        if student_rank is None:
+            # 位次回填：仅 GK/LS、GK/WL（ScoreRankTable 无 VE 数据，VE 一律不回填）
+            back_score = student_score
+            if exam_type != 'VE' and back_score is not None:
+                converted = ScoreRankTable.objects.filter(
+                    exam_type=exam_type,
+                    candidate_type=candidate_type,
+                    admission_year=getattr(student, 'admission_year', None),
+                    score=int(back_score),
+                ).values_list('cumulative', flat=True).first()
+                converted = _pos_int(converted)
+                if converted is not None:
+                    student_rank = converted
+                    rank_source = 'score_table'
+        if student_rank is None:
+            return _fail('考生缺少分数与位次，无法推荐')
+    else:
+        if student_score is None:
+            student_score = _to_float(payload.get('score'))
+        if student_score is None:
+            return _fail('考生缺少分数，无法推荐')
+
+    # ---- 6. data_years：缺省＝库内最新三年（动态取，禁硬编码）
+    raw_years = payload.get('data_years')
+    if raw_years is None:
+        data_years = list(
+            AdmissionCode.objects.values_list('admission_year', flat=True)
+            .distinct().order_by('-admission_year')[:DEFAULT_YEAR_COUNT])
+    else:
+        if not isinstance(raw_years, (list, tuple)) or not raw_years:
+            return _fail('data_years 必须为非空整数列表')
+        data_years = []
+        for y in raw_years:
+            yi = _pos_int(y)
+            if yi is None:
+                return _fail('data_years 含非法年份：%r' % (y,))
+            data_years.append(yi)
+    if not data_years:
+        return _fail('库内无可用招生年份，无法推荐')
+
+    # ---- 分档窗口
+    default_window = DEFAULT_RANK_WINDOW if mode == 'rank' else DEFAULT_SCORE_WINDOW
+    window = default_window
+    if payload.get('window') is not None:
+        window = _normalize_window(payload.get('window'), default_window)
+        if window is None:
+            return _fail('window 格式非法')
+
+    filters = payload.get('filters') or {}
+    if not isinstance(filters, dict):
+        return _fail('filters 必须为对象')
+
+    # ---- 查询：SQL 只做能安全做的（exam_type / candidate_type / data_years 三条件必带）
+    qs = (AdmissionData.objects
+          .select_related('admission_major__admission_code__university',
+                          'admission_major__major')
+          .exclude(admission_major__major__isnull=True)          # 对齐 sql_recall.py:95 的挂空口径
+          .filter(admission_major__admission_code__exam_type=exam_type,
+                  admission_major__candidate_type=candidate_type,
+                  admission_major__admission_code__admission_year__in=data_years))
+
+    regions = filters.get('region')
+    if regions:
+        if isinstance(regions, str):
+            regions = [regions]
+        qs = qs.filter(admission_major__admission_code__university__region__in=regions)
+
+    edu_level = filters.get('education_level')
+    if edu_level:
+        qs = qs.filter(admission_major__admission_code__university__education_level=edu_level)
+
+    natures = filters.get('school_nature')
+    if natures:
+        if isinstance(natures, str):
+            natures = [natures]
+        qs = qs.filter(admission_major__admission_code__university__school_nature__in=natures)
+
+    keyword = filters.get('major_keyword')
+    if keyword:
+        qs = qs.filter(admission_major__major__major_name__icontains=str(keyword).strip())
+
+    # tuition_max / planned_min：六字段皆 CharField，禁止 SQL 侧比较，一律 Python 侧转数值
+    tuition_max = _to_float(filters.get('tuition_max'))
+    planned_min = _pos_int(filters.get('planned_min'))
+
+    # ---- 聚合：五元组 (univ, major, candidate_type, direction, target_region)
+    combos = {}
+    for d in qs.iterator(chunk_size=1000):
+        am = d.admission_major
+        ac = am.admission_code
+        year = ac.admission_year
+        key = (ac.university_id, am.major_id, am.candidate_type,
+               am.major_direction or '', am.target_region or '')
+        slot = combos.get(key)
+        if slot is None:
+            slot = {'latest': d, 'latest_key': (year, am.id), 'history': []}
+            combos[key] = slot
+        slot['history'].append((year, am.id, d))
+        cur = slot['latest']
+        if (year, am.id) > slot['latest_key']:
+            slot['latest'] = d            # 取最新年；同年取 admission_major_id 更大者
+            slot['latest_key'] = (year, am.id)
+
+    # ---- 分档 + 过滤
+    items = []
+    excluded = {'no_metric': 0, 'out_of_window': 0}
+
+    for slot in combos.values():
+        latest = slot['latest']
+        am = latest.admission_major
+        ac = am.admission_code
+        uni = ac.university
+        year = ac.admission_year
+
+        if tuition_max is not None:
+            fee = _to_float(latest.tuition_fee)
+            if fee is not None and fee > tuition_max:
+                continue                  # 未知（待定/免费）不等于超标，保留该行
+        if planned_min is not None:
+            planned = _pos_int(latest.planned_enrollment)
+            if planned is None or planned < planned_min:
+                continue
+
+        if mode == 'rank':
+            row_rank = _pos_int(latest.admission_rank)
+            if row_rank is None:
+                excluded['no_metric'] += 1
+                continue
+            ratio = round(row_rank / float(student_rank), 6)
+            band = _band_of(ratio, window)
+            rank_ratio, score_gap = ratio, None
+            sort_metric = abs(math.log(ratio))
+        else:
+            low = _to_float(latest.lowest_score)
+            if low is None:
+                excluded['no_metric'] += 1
+                continue
+            gap = round(float(student_score) - low, 6)
+            band = _band_of(gap, window)
+            rank_ratio, score_gap = None, gap
+            sort_metric = abs(gap)
+
+        if band is None:                  # 低于下限或落在窗口之外：排除，不清零整批
+            excluded['out_of_window'] += 1
+            continue
+
+        hist = sorted(slot['history'], key=lambda t: (t[0], t[1]))
+        items.append({
+            'admission_major_id': am.id,
+            'admission_data_id': latest.id,
+            'admission_year': year,
+            'university': {
+                'id': uni.id,
+                'name': uni.name,
+                'education_level': uni.education_level,
+                'school_nature': uni.school_nature,
+                'region': uni.region,
+                'city': uni.city,
+            },
+            'major': {
+                'name': am.major.major_name if am.major_id else None,
+                'direction': am.major_direction or None,
+                'target_region': am.target_region or None,
+                'candidate_type_display': am.get_candidate_type_display(),
+            },
+            'latest': _latest_dict(latest, year),
+            'history': [_history_row(d, y) for y, _mid, d in hist],
+            'rank_ratio': rank_ratio,
+            'score_gap': score_gap,
+            'suggest_band': band,
+            '_sort_metric': sort_metric,
+            '_sort_name': uni.name or '',
+        })
+
+    # ---- 排序与截断：最贴近考生位次/分数的在前
+    items.sort(key=lambda it: (it['_sort_metric'], it['_sort_name'], it['admission_major_id']))
+    items = items[:limit]
+    for it in items:
+        it.pop('_sort_metric', None)
+        it.pop('_sort_name', None)
+
+    logger.info('rank_recommend 完成', extra={
+        'mode': mode, 'exam_type': exam_type, 'candidate_type': candidate_type,
+        'data_years': data_years, 'count': len(items), 'excluded': excluded,
+    })
+
+    return Response({
+        'success': True,
+        'student_context': {
+            'rank': student_rank,
+            'score': int(student_score) if student_score is not None and float(student_score).is_integer() else student_score,
+            'exam_type': exam_type,
+            'candidate_type': candidate_type,
+            'mode': mode,
+            'rank_source': rank_source,
+        },
+        'data_years_used': data_years,
+        'count': len(items),
+        'excluded': excluded,
+        'items': items,
+    })

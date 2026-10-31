@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import *
+from .views.rankapi import rank_recommend
 
 urlpatterns = [
     # path('api/limit_ve_university/', limit_ve_university, name='limit_ve_university'),
@@ -9,4 +10,5 @@ urlpatterns = [
     path('api/unified_university_api/', unified_university_api, name='unified_university_api'),
     path('api/admission-majors/', admission_majors_api, name='admission_majors_api'),
     path('api/admission-data/resolve/', resolve_admission_data_ids, name='resolve_admission_data_ids'),
+    path('api/rank-recommend/', rank_recommend, name='rank_recommend'),
 ]
