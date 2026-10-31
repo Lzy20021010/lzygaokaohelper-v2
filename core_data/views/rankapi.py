@@ -29,6 +29,18 @@ DEFAULT_SCORE_WINDOW = (
     ('pillow', 20.0, None),
 )
 
+# 档位配额权重（API-R1-FIX）：按档位分配 limit，而不是全局按接近度取前 limit 条。
+# 依据：典型 40 个志愿的梯度配比约「冲 10 / 稳 12 / 保 14 / 垫 4」，四档取整后为 25/30/35/10。
+BAND_QUOTA = (
+    ('rush', 0.25),
+    ('stable', 0.30),
+    ('safe', 0.35),
+    ('pillow', 0.10),
+)
+# 某档候选不足以填满配额时，缺口按此顺序补给其他仍有剩余的档：
+# 先补「稳」（决策主体），再补「保」（兜底主体），再补「冲」（可冲可不冲），最后才补「垫」（垫多无益）。
+BAND_REFILL_ORDER = ('stable', 'safe', 'rush', 'pillow')
+
 
 def _pos_int(value):
     """'119155' -> 119155；''/None/'待定'/'0' -> None"""
@@ -341,16 +353,41 @@ def rank_recommend(request):
             '_sort_name': uni.name or '',
         })
 
-    # ---- 排序与截断：最贴近考生位次/分数的在前
-    items.sort(key=lambda it: (it['_sort_metric'], it['_sort_name'], it['admission_major_id']))
-    items = items[:limit]
+    # ---- 分档配额截断（API-R1-FIX）
+    # 旧实现按 |ln(ratio)| 全局升序 + items[:limit]，只截得到 ratio≈1 的窄带，
+    # 四档中仅 stable 有货，冲/保/垫被整体截掉（limit=300 时 300 条全 stable）。
+    # 现改为：先按档位分桶 → 桶内按接近度排序 → 按配额抽取 → 缺口按 BAND_REFILL_ORDER 补位。
+    buckets = {name: [] for name, _lo, _hi in window}
+    for it in items:
+        buckets[it['suggest_band']].append(it)
+    for name in buckets:
+        buckets[name].sort(key=lambda it: (it['_sort_metric'], it['_sort_name'], it['admission_major_id']))
+
+    # 四档总数：截断前统计，供前端组头计数与「本档暂无候选」判断
+    band_counts = {name: len(buckets[name]) for name, _lo, _hi in window}
+
+    quota = {name: int(limit * weight) for name, weight in BAND_QUOTA}
+    picked = []
+    for name, _lo, _hi in window:                # 输出顺序固定：rush → stable → safe → pillow
+        picked.extend(buckets[name][:quota[name]])
+    left = limit - len(picked)                   # 名额盈余（某档不足）或配额取整余数
+    if left > 0:
+        for name in BAND_REFILL_ORDER:
+            if left <= 0:
+                break
+            extra = buckets[name][quota[name]:quota[name] + left]
+            picked.extend(extra)
+            left -= len(extra)
+
+    items = picked
     for it in items:
         it.pop('_sort_metric', None)
         it.pop('_sort_name', None)
 
     logger.info('rank_recommend 完成', extra={
         'mode': mode, 'exam_type': exam_type, 'candidate_type': candidate_type,
-        'data_years': data_years, 'count': len(items), 'excluded': excluded,
+        'data_years': data_years, 'count': len(items), 'band_counts': band_counts,
+        'excluded': excluded,
     })
 
     return Response({
@@ -365,6 +402,7 @@ def rank_recommend(request):
         },
         'data_years_used': data_years,
         'count': len(items),
+        'band_counts': band_counts,
         'excluded': excluded,
         'items': items,
     })
