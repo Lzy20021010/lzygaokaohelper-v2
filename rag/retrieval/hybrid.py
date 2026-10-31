@@ -114,7 +114,16 @@ class HybridRetriever:
                         extra={'reason': 'query_vector only'})
 
         if criteria and structured_mode == 'filter':
-            sid_set = set(self._structured.ids(criteria))
+            # P0-R1：admission_year 表示「参考数据年份」，不是业务筛选条件。库内无该年份数据时
+            # （如考生 2026 届而库内只有 2023–2025），硬交集会把全部结果清零，表现为「未找到匹配」。
+            # 🔴 只剔除这一个键：业务条件（科类/省份/专业/层次）无匹配时仍须如实返回 0 条。
+            crit = criteria
+            year = crit.get('admission_year')
+            if year is not None and self._structured.count({'admission_year': year}) == 0:
+                crit = {k: v for k, v in crit.items() if k != 'admission_year'}
+                logger.warning('admission_year=%s 库内无任何数据，已从结构化条件中剔除（P0-R1）',
+                               year, extra={'criteria': criteria})
+            sid_set = set(self._structured.ids(crit)) if crit else None
         elif criteria and structured_mode == 'boost':
             struct_list = self._structured.search(
                 criteria, limit=candidate_k, output_fields=output_fields or None, use_cache=True)
@@ -222,7 +231,7 @@ class HybridRetriever:
 
         rows = self._fuse(dense_list, sparse_list, struct_list, strategy,
                           structured_mode, output_fields)
-        if structured_mode == 'filter' and criteria:
+        if structured_mode == 'filter' and criteria and sid_set is not None:
             rows = [r for r in rows if r['admission_data_id'] in sid_set]   # 后置硬约束（ids 无截断）
         rows = self._rerank(rows)
         return rows[:top_k]
