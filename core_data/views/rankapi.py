@@ -219,6 +219,30 @@ def rank_recommend(request):
     if not data_years:
         return _fail('库内无可用招生年份，无法推荐')
 
+    # ---- 6b. data_year：候选池的「当年」（API-R1-FIX2）
+    # 旧实现把 data_years（三年）的行全部混进候选池，当年已停招的专业也进了推荐，
+    # 考生根本报不了。现改为：候选池只收 data_year 一年的行；data_years 仅用于 history。
+    # 🔴 注意区分：data_year（单数）＝候选池当年；data_years（复数）＝history 年份集合。
+    latest_year = max(data_years)
+    raw_dy = payload.get('data_year')
+    fallback = False
+    if raw_dy is not None:
+        dy_int = _pos_int(raw_dy)
+        if dy_int is None:
+            return _fail('data_year 非法：%r' % (raw_dy,))
+        if not AdmissionCode.objects.filter(admission_year=dy_int).exists():
+            return _fail('库内无 %s 年招生数据' % dy_int)
+        data_year = dy_int                      # 显式指定：库内无该年 ⇒ 400，不静默降级
+    else:
+        want = _pos_int(getattr(student, 'admission_year', None)) if student is not None else None
+        if want is not None and AdmissionCode.objects.filter(admission_year=want).exists():
+            data_year = want                    # 考生届次年份库内有数据 ⇒ 用它
+        else:
+            data_year = latest_year             # 降级到库内最新年
+            fallback = want is not None         # 仅「考生有届次但该年无数据」才算降级
+    if data_year not in data_years:
+        data_years = sorted(data_years + [data_year], reverse=True)
+
     # ---- 分档窗口
     default_window = DEFAULT_RANK_WINDOW if mode == 'rank' else DEFAULT_SCORE_WINDOW
     window = default_window
@@ -265,6 +289,8 @@ def rank_recommend(request):
     planned_min = _pos_int(filters.get('planned_min'))
 
     # ---- 聚合：五元组 (univ, major, candidate_type, direction, target_region)
+    # API-R1-FIX2：history 收集全部 data_years 的行（按年份去重），
+    # 但只有 data_year 当年的行才有资格成为候选（latest）。
     combos = {}
     for d in qs.iterator(chunk_size=1000):
         am = d.admission_major
@@ -274,11 +300,14 @@ def rank_recommend(request):
                am.major_direction or '', am.target_region or '')
         slot = combos.get(key)
         if slot is None:
-            slot = {'latest': d, 'latest_key': (year, am.id), 'history': []}
+            slot = {'latest': None, 'latest_key': None, 'history': {}}
             combos[key] = slot
-        slot['history'].append((year, am.id, d))
-        cur = slot['latest']
-        if (year, am.id) > slot['latest_key']:
+        hist = slot['history']
+        if year not in hist or am.id > hist[year][0]:
+            hist[year] = (am.id, d)       # 同年去重：取 admission_major_id 更大者
+        if year != data_year:
+            continue                      # 🔴 FIX2 核心：非当年行只进 history，不参与候选
+        if slot['latest'] is None or (year, am.id) > slot['latest_key']:
             slot['latest'] = d            # 取最新年；同年取 admission_major_id 更大者
             slot['latest_key'] = (year, am.id)
 
@@ -288,6 +317,8 @@ def rank_recommend(request):
 
     for slot in combos.values():
         latest = slot['latest']
+        if latest is None:                # 🔴 FIX2：该组在 data_year 无数据 ⇒ 不是候选
+            continue
         am = latest.admission_major
         ac = am.admission_code
         uni = ac.university
@@ -325,7 +356,7 @@ def rank_recommend(request):
             excluded['out_of_window'] += 1
             continue
 
-        hist = sorted(slot['history'], key=lambda t: (t[0], t[1]))
+        hist = sorted((y, mid, d) for y, (mid, d) in slot['history'].items())
         items.append({
             'admission_major_id': am.id,
             'admission_data_id': latest.id,
@@ -386,7 +417,8 @@ def rank_recommend(request):
 
     logger.info('rank_recommend 完成', extra={
         'mode': mode, 'exam_type': exam_type, 'candidate_type': candidate_type,
-        'data_years': data_years, 'count': len(items), 'band_counts': band_counts,
+        'data_years': data_years, 'data_year': data_year, 'fallback': fallback,
+        'count': len(items), 'band_counts': band_counts,
         'excluded': excluded,
     })
 
@@ -401,6 +433,8 @@ def rank_recommend(request):
             'rank_source': rank_source,
         },
         'data_years_used': data_years,
+        'data_year': data_year,
+        'fallback': fallback,
         'count': len(items),
         'band_counts': band_counts,
         'excluded': excluded,
