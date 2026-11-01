@@ -119,6 +119,44 @@ def _history_row(d, year):
     }
 
 
+def _prev_dict(d, year):
+    return {
+        'admission_year': year,
+        'planned_enrollment': d.planned_enrollment,
+        'highest_score': d.highest_score,
+        'lowest_score': d.lowest_score,
+        'average_score': d.average_score,
+        'admission_rank': d.admission_rank,
+        'tuition_fee': d.tuition_fee,
+    }
+
+
+def _calc_ref_rank(prev_d, student_rank, exam_type, candidate_type, data_year, mode):
+    """{Y}参考位次 = round(前一年投档位次 × 考生位次 / convert_rank(考生位次, Y→Y-1))。
+
+    🔴 只调【正向】convert_rank（把考生搬到往年）。反向调 convert_rank(前一年位次, Y-1→Y)
+       会让 k 的分母从 T(Y-1) 变成 T(Y)，本例差约 0.5%，结果是「参考位次说能冲、档位却是保」
+       的自相矛盾。用等价变形只调一次正向，档位与参考位次共用一个 k。
+    VE 无一分一段表（convert_rank 内部直接返回 None）⇒ 一律 None。
+    """
+    if prev_d is None or student_rank is None or data_year is None or mode != 'rank':
+        return None
+    if exam_type != 'GK':
+        return None
+    prev_rank = _pos_int(prev_d.admission_rank)
+    if prev_rank is None:
+        return None
+    try:
+        from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
+        r_eq = ScoreRankConverter.convert_rank(
+            int(student_rank), exam_type, candidate_type, data_year, data_year - 1)
+    except Exception:
+        return None
+    if not r_eq:
+        return None
+    return int(round(prev_rank * (float(student_rank) / float(r_eq))))
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def rank_recommend(request):
@@ -356,6 +394,10 @@ def rank_recommend(request):
             excluded['out_of_window'] += 1
             continue
 
+        prev_slot = slot['history'].get(data_year - 1)
+        prev_d = prev_slot[1] if prev_slot else None
+        ref_rank = _calc_ref_rank(prev_d, student_rank, exam_type, candidate_type, data_year, mode)
+
         hist = sorted((y, mid, d) for y, (mid, d) in slot['history'].items())
         items.append({
             'admission_major_id': am.id,
@@ -380,6 +422,11 @@ def rank_recommend(request):
             'rank_ratio': rank_ratio,
             'score_gap': score_gap,
             'suggest_band': band,
+            'project_code': ac.project_code,
+            'project_name': ac.project_name,
+            'major_code': am.major_code,
+            'prev_year': _prev_dict(prev_d, data_year - 1) if prev_d else None,
+            'ref_rank': ref_rank,
             '_sort_metric': sort_metric,
             '_sort_name': uni.name or '',
         })
