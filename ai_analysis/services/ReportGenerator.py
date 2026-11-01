@@ -508,6 +508,26 @@ class AIGCReportGenerator:
                 break
         return items, 'section'
 
+    # 【亮点】段之后若还有别的段（如【建议】），从该段起原样保留
+    _NEXT_SECTION_RE = re.compile(r'\n\s*【[^】]{1,10}】')
+
+    @classmethod
+    def _strip_highlight_section(cls, text: str) -> str:
+        """从正文中剥掉【亮点】段（该段已由 highlights 单独渲染，留在正文里会被前端再画一遍）。
+
+        - 无该段 ⇒ 原样返回（绝大多数存量报告走这支）
+        - 段后仍有其它段（如【建议】）⇒ 只删本段，其后内容原样保留
+        - 段在末尾 ⇒ 直接截断并 rstrip，不产生尾随空行
+        """
+        raw = text or ''
+        idx = raw.rfind(cls.HIGHLIGHT_SECTION_MARK)
+        if idx < 0:
+            return raw
+        tail = raw[idx + len(cls.HIGHLIGHT_SECTION_MARK):]
+        m = cls._NEXT_SECTION_RE.search(tail)
+        rest = tail[m.start():] if m else ''
+        return (raw[:idx].rstrip() + rest).strip()
+
     def _parse_response(self, response_text: str, plan: Plan, report_type: str) -> dict:
         """
         解析千问 API 的响应
@@ -547,9 +567,12 @@ class AIGCReportGenerator:
                     if len(suggestions) >= 3:
                         break
 
+        # 🔴 D5 真修：正文里剥掉【亮点】段，否则前端「正文 + 亮点列表」会把它画两遍
+        content = self._strip_highlight_section(response_text)
+
         result = {
             'title': f'{plan.name} - {self._get_report_type_name(report_type)}报告',
-            'content': response_text,
+            'content': content,
             'highlights': highlights,
             'suggestions': suggestions,
             'plan_id': plan.id,

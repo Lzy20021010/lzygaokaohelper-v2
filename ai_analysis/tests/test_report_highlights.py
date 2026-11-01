@@ -64,3 +64,21 @@ class ReportHighlightTest(TestCase):
         data = self._parse(BODY + "\n【亮点】\n" + lines)
         self.assertEqual(len(data['highlights']), 5)
         self.assertEqual(data['highlights'][-1], '结论5号')
+
+    def test_content_excludes_highlight_section(self):
+        """T6 正文不含【亮点】段，只由 highlights 渲染一次（D5 的展示层判据）。"""
+        text = BODY + "\n【亮点】\n1. 冲刺档覆盖与位次匹配\n2. 地域偏好满足度 100%\n3. 保底档冗余充足\n"
+        data = self._parse(text)
+        self.assertEqual(len(data['highlights']), 3)
+        self.assertNotIn('【亮点】', data['content'])
+        self.assertNotIn('保底档冗余充足', data['content'])
+        self.assertIn('冲刺档包含 2 所院校', data['content'])   # 正文主体不能被一起吃掉
+
+    def test_section_strip_keeps_following_section(self):
+        """T7 【亮点】段后还有【建议】段 ⇒ 只删亮点段，其后原样保留。"""
+        text = BODY + "\n【亮点】\n1. 甲结论\n\n【建议】\n请优先关注调剂规则。"
+        data = self._parse(text)
+        self.assertNotIn('【亮点】', data['content'])
+        self.assertNotIn('甲结论', data['content'])
+        self.assertIn('【建议】', data['content'])
+        self.assertIn('请优先关注调剂规则', data['content'])
