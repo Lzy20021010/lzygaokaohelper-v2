@@ -20,6 +20,7 @@ from ai_analysis.services.ExamParamCalculator import (
     S_NEEDS_MARK,
     S_MANUAL,
     S_UNAVAILABLE,
+    S_NOT_NEEDED,
 )
 from workflow.models import ExamYearParam
 
@@ -42,6 +43,11 @@ _STATUS_MAP = {
     S_MANUAL: ExamYearParam.STATUS_NEEDS_MARK,
     S_UNAVAILABLE: ExamYearParam.STATUS_NEEDS_MARK,
 }
+
+# API-R4：put_na() 写「不适用」键时使用的固定 source。
+# --prune-only 用它区分「该考试类型不适用」（清理目标）与 derive() 里既有的
+# second_round_plan_delta（规格 §二 #7「本笔不需要」，不清理）。
+NA_SOURCE = '不适用'
 
 
 def _model_status(entry):
@@ -70,6 +76,8 @@ class Command(BaseCommand):
         parser.add_argument('--ref-year', type=int, default=None)
         parser.add_argument('--allow-ref-fallback', action='store_true', default=False)
         parser.add_argument('--dry-run', action='store_true', default=False)
+        parser.add_argument('--prune-only', action='store_true', default=False,
+                            help='只删除「不适用」键的存量记录，不写任何值（清理空壳用）')
 
     def handle(self, *args, **options):
         exam_type = options['exam_type']
@@ -78,6 +86,7 @@ class Command(BaseCommand):
         ref_year = options['ref_year']
         allow_ref_fallback = options['allow_ref_fallback']
         dry_run = options['dry_run']
+        prune_only = options['prune_only']
 
         if exam_type and candidate_type:
             combos = [(exam_type, candidate_type)]
@@ -91,16 +100,24 @@ class Command(BaseCommand):
 
         for et, ct in combos:
             for y in years:
-                self._run_combo(et, ct, y, ref_year, allow_ref_fallback, dry_run)
+                self._run_combo(et, ct, y, ref_year, allow_ref_fallback, dry_run, prune_only)
 
-    def _run_combo(self, exam_type, candidate_type, year, ref_year, allow_ref_fallback, dry_run):
+    def _run_combo(self, exam_type, candidate_type, year, ref_year, allow_ref_fallback, dry_run,
+                   prune_only=False):
         report = ExamParamCalculator.derive(exam_type, candidate_type, year,
                                             ref_year=ref_year,
                                             allow_ref_fallback=allow_ref_fallback)
 
-        stats = {'created': 0, 'updated': 0, 'protected': 0, 'dry_run': 0}
+        stats = {'created': 0, 'updated': 0, 'protected': 0, 'dry_run': 0, 'deleted': 0}
+
+        if prune_only:
+            self._prune(report, exam_type, candidate_type, year, dry_run, stats)
+            self._emit_summary(exam_type, candidate_type, year, stats, dry_run)
+            return
 
         for key, entry in report['params'].items():          # 动态遍历，禁硬编码 15 键
+            if entry.get('status') == S_NOT_NEEDED:          # 🔴 API-R4：不适用键不落库
+                continue
             snap = _snapshot(report, key)
             calc_fields = {
                 'source': entry.get('source') or '',
@@ -148,6 +165,31 @@ class Command(BaseCommand):
                     )
                     stats['updated'] += 1
 
+        self._emit_summary(exam_type, candidate_type, year, stats, dry_run)
+
+    def _prune(self, report, exam_type, candidate_type, year, dry_run, stats):
+        """只删「不适用」键的存量行（清理空壳）；键集合由 derive() 现算，禁硬编码键名。
+
+        🔴 判别用 put_na() 的固定 source（NA_SOURCE）：derive() 里另一个 not_needed 键
+           second_round_plan_delta（规格 §二 #7「本笔不需要」）不在清理范围。
+        🔴 只删不写：不碰任何 suggested_value / source / formula（零副作用）。
+        🔴 reviewed 记录永不删除，命中计入 protected。
+        """
+        na_keys = [k for k, e in (report.get('params') or {}).items()
+                   if e.get('status') == S_NOT_NEEDED and e.get('source') == NA_SOURCE]
+        base = ExamYearParam.objects.filter(
+            exam_type=exam_type, candidate_type=candidate_type,
+            admission_year=year, param_key__in=na_keys)
+        stats['protected'] += base.filter(status=ExamYearParam.STATUS_REVIEWED).count()
+        qs = base.exclude(status=ExamYearParam.STATUS_REVIEWED)
+        matched = qs.count()
+        if dry_run:
+            stats['deleted'] += matched      # dry-run：记「将删数」，便于清理前对数
+            stats['dry_run'] += matched
+            return
+        stats['deleted'] += qs.delete()[0]
+
+    def _emit_summary(self, exam_type, candidate_type, year, stats, dry_run):
         summary = {
             'exam_type': exam_type,
             'candidate_type': candidate_type,
@@ -155,6 +197,7 @@ class Command(BaseCommand):
             'created': stats['created'],
             'updated': stats['updated'],
             'protected': stats['protected'],
+            'deleted': stats['deleted'],
         }
         if dry_run:
             summary['dry_run_rows'] = stats['dry_run']
