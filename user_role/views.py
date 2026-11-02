@@ -99,7 +99,9 @@ class LogoutView(BaseUserRoleView, APIView):
         # 清除用户的所有会话数据
         if user.is_authenticated:
             # 删除用户的所有活动会话
-            Session.objects.filter(expire_date__gt=timezone.now()).delete()
+            for session in Session._default_manager.all():
+                if str(session.get_decoded().get('_auth_user_id')) == str(user.pk) and session.expire_date > timezone.now():
+                    session.delete()
             
             # Django内置登出 - 同步清除session和认证状态
             logout(request)
