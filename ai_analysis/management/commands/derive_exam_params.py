@@ -4,7 +4,6 @@
     python manage.py derive_exam_params                               # 全组合全年份
     python manage.py derive_exam_params --year 2026                   # 指定年份（全组合）
     python manage.py derive_exam_params --exam-type GK --candidate-type WL --year 2026
-    python manage.py derive_exam_params --year 2026 --allow-ref-fallback
     python manage.py derive_exam_params --year 2026 --dry-run
 """
 
@@ -74,7 +73,6 @@ class Command(BaseCommand):
         parser.add_argument('--candidate-type', default=None)
         parser.add_argument('--year', type=int, default=None)
         parser.add_argument('--ref-year', type=int, default=None)
-        parser.add_argument('--allow-ref-fallback', action='store_true', default=False)
         parser.add_argument('--dry-run', action='store_true', default=False)
         parser.add_argument('--prune-only', action='store_true', default=False,
                             help='只删除「不适用」键的存量记录，不写任何值（清理空壳用）')
@@ -84,7 +82,6 @@ class Command(BaseCommand):
         candidate_type = options['candidate_type']
         year = options['year']
         ref_year = options['ref_year']
-        allow_ref_fallback = options['allow_ref_fallback']
         dry_run = options['dry_run']
         prune_only = options['prune_only']
 
@@ -100,13 +97,11 @@ class Command(BaseCommand):
 
         for et, ct in combos:
             for y in years:
-                self._run_combo(et, ct, y, ref_year, allow_ref_fallback, dry_run, prune_only)
+                self._run_combo(et, ct, y, ref_year, dry_run, prune_only)
 
-    def _run_combo(self, exam_type, candidate_type, year, ref_year, allow_ref_fallback, dry_run,
-                   prune_only=False):
+    def _run_combo(self, exam_type, candidate_type, year, ref_year, dry_run, prune_only=False):
         report = ExamParamCalculator.derive(exam_type, candidate_type, year,
-                                            ref_year=ref_year,
-                                            allow_ref_fallback=allow_ref_fallback)
+                                            ref_year=ref_year)
 
         stats = {'created': 0, 'updated': 0, 'protected': 0, 'dry_run': 0, 'deleted': 0}
 

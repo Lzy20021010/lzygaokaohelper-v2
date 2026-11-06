@@ -47,9 +47,9 @@ class ExamParamCalculator:
     ARTICLE_BENCH = {
         ('GK', 'WL', 2025): {'fj_pu_plan': 27917, 'jc_plan_delta': 12011, 'benke_plan_delta': 7582},
         ('GK', 'LS', 2025): {'fj_pu_plan': 8009},
-        ('VE', 'GS', 2023): {'ve_pub_avg_score': 549, 've_pub_low_score': 450, 've_priv_low_score': 221},
-        ('VE', 'GS', 2024): {'ve_pub_avg_score': 613, 've_pub_low_score': 566, 've_priv_low_score': 220},
-        ('VE', 'GS', 2025): {'ve_pub_avg_score': 624, 've_pub_low_score': 584, 've_priv_low_score': 220},
+        ('VE', 'GS', 2023): {'ve_pub_avg_score': 549, 've_pub_low_score': 450},
+        ('VE', 'GS', 2024): {'ve_pub_avg_score': 613, 've_pub_low_score': 566},
+        ('VE', 'GS', 2025): {'ve_pub_avg_score': 624, 've_pub_low_score': 584},
     }
 
     # ---------- 工具 ----------
@@ -131,7 +131,7 @@ class ExamParamCalculator:
 
     @classmethod
     def derive(cls, exam_type: str, candidate_type: str, year: int, ref_year: int = None,
-           allow_ref_fallback: bool = False) -> dict:
+           ) -> dict:
         """算一份考情参数 JSON 报告（词 §3.1 derive 返回结构，键名固定）。
 
         返回：
@@ -201,7 +201,7 @@ class ExamParamCalculator:
             put('benke_line_rank', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据', '-',
                 reason=_REASON_GK_NO_TABLE)
         elif benke_row_cur is None:
-            reason = '本科批控制线未标记（运行 manage.py mark_batch_line 写入 batch_line="benke"）'
+            reason = '本科批控制线未公布/未录入'
             put('benke_line_score', None, S_NEEDS_MARK, 'ScoreRankTable.batch_line',
                 "filter(batch_line='benke').score", reason=reason)
             put('benke_line_rank', None, S_NEEDS_MARK, 'ScoreRankTable.batch_line',
@@ -229,10 +229,9 @@ class ExamParamCalculator:
                     'ScoreRankConverter._batch_line_rank（OC-8 同源同表）',
                     '_batch_line_rank(year) − _batch_line_rank(ref_year)')
             else:
-                missing_years = [y for y, r in ((year, r_year), (ref_year, r_ref)) if r is None]
                 put('benke_plan_delta', None, S_NEEDS_MARK, 'ScoreRankConverter._batch_line_rank',
                     '_batch_line_rank(year) − _batch_line_rank(ref_year)',
-                    reason='本科线位次缺失（%s 未标记 batch_line="benke"）' % missing_years)
+                    reason='本科线位次未公布/未录入')
 
         # ---------- #5 省内公办计划（不含 education_level='JC'） ----------
         fj_formula = ("SUM(planned_enrollment) WHERE exam_type/ct/year + "
@@ -397,17 +396,8 @@ class ExamParamCalculator:
             put_na('ve_priv_low_score', formula=priv_formula,
                    reason='VE 民办最低投档分口径，GK 不适用')
         else:
-            qs_pr = ve_base.filter(admission_major__admission_code__university__school_nature='PR')
-            lows, skipped = cls._collect(qs_pr, 'lowest_score', positive=True)
-            note_skips('ve_priv_low_score', skipped)
-            if lows:
-                put('ve_priv_low_score', int(round(min(lows))), S_COMPUTED,
-                    'AdmissionData 聚合（命中 %d 行 / 跳过 %d 行）' % (len(lows), skipped),
-                    priv_formula)
-            else:
-                put('ve_priv_low_score', None, S_UNAVAILABLE,
-                    'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped, priv_formula,
-                    reason='库内无数据（VE %s %d 民办最低分）' % (candidate_type, year))
+            put_na('ve_priv_low_score', formula=priv_formula,
+                   reason='与省控线一致，不单设该量（Lzy 2026-11-06 裁定）')
 
         # ---------- #13 分层边界（非年度参数，既有逻辑承载） ----------
         put('tier_boundary', None, S_EXISTING, 'PlanGenerator/DeltaSafeMin（OC-2/OC-6）', '-',
@@ -426,30 +416,6 @@ class ExamParamCalculator:
                 reason='换算系数不可得（同 #8）')
 
 
-        # ---------- M4-3-OC-9b：报考年数据未公布时，按 Lzy 裁决「沿用参考年数据并明示」顶替 ----------
-        # 只顶「水平量」；增量量（benke_plan_delta/jc_plan_delta）严禁顶替（见词 §2 B-2）
-        FALLBACK_KEYS = ('benke_line_score', 'benke_line_rank', 'jc_plan_total', 'fj_pu_plan',
-                         've_pub_avg_score', 've_pub_low_score', 've_priv_low_score')
-        if allow_ref_fallback and ref_year != year:
-            need = [k for k in FALLBACK_KEYS if k in params and params[k]['value'] is None]
-            if need:
-                _ref = cls.derive(exam_type, candidate_type, ref_year, ref_year - 1,
-                                  allow_ref_fallback=False)          # 递归关掉，防链式顶替
-                for _k in need:
-                    _rp = _ref['params'].get(_k)
-                    if not _rp or _rp['value'] is None:
-                        continue
-                    _e = params[_k]
-                    _e['value'] = _rp['value']
-                    _e['status'] = S_NEEDS_MARK
-                    _e['source'] = 'ref_year 顶替（%d 年值）：%s' % (ref_year, _rp['source'])
-                    _e['source_year'] = ref_year
-                    _e['fallback'] = True
-                    _e['reason'] = ('报考年 %d 该量未公布/不可得，按 Lzy 2026-10-25 裁决'
-                                    '「沿用参考年数据并明示」暂用 %d 年值，须顾问审定' % (year, ref_year))
-                    if _k in missing:
-                        missing.remove(_k)
-                    diag.setdefault('fallback_used', []).append(_k)
         # ---------- 文章逐项偏差对照（bench） ----------
         bench = []
         article = cls.ARTICLE_BENCH.get((exam_type, candidate_type, year), {})
