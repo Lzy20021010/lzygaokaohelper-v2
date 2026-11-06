@@ -399,9 +399,9 @@ class ExamParamCalculator:
             put_na('ve_priv_low_score', formula=priv_formula,
                    reason='与省控线一致，不单设该量（Lzy 2026-11-06 裁定）')
 
-        # ---------- #13 分层边界（非年度参数，既有逻辑承载） ----------
-        put('tier_boundary', None, S_EXISTING, 'PlanGenerator/DeltaSafeMin（OC-2/OC-6）', '-',
-            reason='分层边界逐考生由 DeltaSafeMin + d_safe 计算，不是年度参数')
+        # ---------- #13 分层边界（Lzy 2026-11-06 裁定「梯度边界」下线，不再落库） ----------
+        put_na('tier_boundary', formula='-',
+               reason='「梯度边界」下线：分层边界逐考生由 DeltaSafeMin + d_safe 计算，非年度参数（Lzy 2026-11-06 裁定）')
 
         # ---------- #14 考生人数变化项 k_pop（取自 #8 diag，只作建议默认不并入） ----------
         if dg.get('k_pop') is not None:
