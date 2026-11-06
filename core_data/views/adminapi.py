@@ -400,15 +400,35 @@ def preference_options_api(request):
         .order_by('region')
     )
     cities_by_province = {}
-    for region, city in University.objects.exclude(city='').values_list('region', 'city').distinct():
+    # UAT-R5[(一)<2>]：Meta ordering=['school_code'] 会混入 SELECT 使 distinct 失效 ⇒ 显式 order_by 覆盖
+    for region, city in University.objects.exclude(city='').values_list('region', 'city').distinct().order_by('region', 'city'):
         cities_by_province.setdefault(region, []).append(city)
     for k in list(cities_by_province):
         cities_by_province[k] = sorted(cities_by_province[k])
+    # UAT-R5[(一)<2>]：大类→小类→专业三级树（数据源＝MajorCatalog 专科目录 19 大类/97 小类/802 专业；
+    # 本科目录源数据未入库，导入后另笔扩展，不在本笔范围）
+    tree: dict = {}
+    for cat, sub, name in MajorCatalog.objects.exclude(major_name='').values_list(
+        'major_category', 'sub_category', 'major_name'
+    ):
+        tree.setdefault(cat, {}).setdefault(sub, set()).add(name)
+    major_tree = [
+        {
+            'name': cat,
+            'subs': [
+                {'name': sub, 'majors': sorted(names)}
+                for sub, names in sorted(subs.items())
+            ],
+        }
+        for cat, subs in sorted(tree.items())
+    ]
+
     return Response({
         'success': True,
         'data': {
             'majors': majors,
             'provinces': provinces,
             'cities_by_province': cities_by_province,
+            'major_tree': major_tree,
         },
     })
