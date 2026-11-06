@@ -383,3 +383,32 @@ def resolve_admission_data_ids(request):
         for r in rows
     ]
     return Response({"success": True, "count": len(data), "data": data}, status=200)
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def preference_options_api(request):
+    """UAT-R3[一4]：偏好录入选项（只读聚合）——专业名/省份/省→市映射。"""
+    majors = list(
+        MajorCatalog.objects.exclude(major_name='')
+        .values_list('major_name', flat=True)
+        .distinct()
+        .order_by('major_name')
+    )
+    provinces = list(
+        University.objects.exclude(region='')
+        .values_list('region', flat=True)
+        .distinct()
+        .order_by('region')
+    )
+    cities_by_province = {}
+    for region, city in University.objects.exclude(city='').values_list('region', 'city').distinct():
+        cities_by_province.setdefault(region, []).append(city)
+    for k in list(cities_by_province):
+        cities_by_province[k] = sorted(cities_by_province[k])
+    return Response({
+        'success': True,
+        'data': {
+            'majors': majors,
+            'provinces': provinces,
+            'cities_by_province': cities_by_province,
+        },
+    })
