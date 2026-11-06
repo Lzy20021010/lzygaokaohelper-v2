@@ -74,3 +74,34 @@ class Plan(models.Model):
                  .exclude(pk=self.pk)
                  .update(is_final=False))
             return super().save(*args, **kwargs)
+
+class PlanSnapshot(models.Model):
+    """A7-IMPL：方案历史快照（原地改语义，Lzy 2026-11-06 定稿）。
+
+    - API 修改 Plan.content 前，旧 content 整体压入快照（reason='edit'）
+    - 回滚前把当前 content 压入快照（reason='rollback'），再把所选快照写回
+    - 快照只增不改不删（无更新/删除端点）
+    """
+
+    REASON_CHOICES = (
+        ('edit', '保存修改前自动存档'),
+        ('rollback', '回滚前当前内容存档'),
+    )
+
+    plan = models.ForeignKey(
+        Plan,
+        on_delete=models.CASCADE,
+        related_name='snapshots',
+        verbose_name='所属方案',
+    )
+    content = models.JSONField('快照内容')
+    reason = models.CharField('存档原因', max_length=10, choices=REASON_CHOICES)
+    created_at = models.DateTimeField('存档时间', auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = '方案历史快照'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return f'#{self.plan_id} 快照@{self.created_at:%Y-%m-%d %H:%M}({self.reason})'

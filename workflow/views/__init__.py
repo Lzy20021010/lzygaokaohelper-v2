@@ -19,6 +19,7 @@ from .ServiceProgressView import ServiceProgressView
 from .StudentPlanListView import StudentPlanListView
 from .PlanDetailView import PlanDetailView
 from .PlanExportView import PlanExportView
+from .PlanSnapshotView import PlanSnapshotListView, PlanRollbackView, PlanCopyView
 
 # 批量操作API
 from .BatchExportView import BatchExportView

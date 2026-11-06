@@ -27,6 +27,9 @@ urlpatterns = [
     path('api/plans/<int:pk>/', views.PlanDetailView.as_view(), name='plan-detail'),
     path('api/plans/<int:pk>/export', views.PlanExportView.as_view(), name='plan-export-no-slash'),
     path('api/plans/<int:pk>/export/', views.PlanExportView.as_view(), name='plan-export'),
+    path('api/plans/<int:pk>/snapshots/', views.PlanSnapshotListView.as_view(), name='plan-snapshots'),
+    path('api/plans/<int:pk>/rollback/', views.PlanRollbackView.as_view(), name='plan-rollback'),
+    path('api/plans/<int:pk>/copy/', views.PlanCopyView.as_view(), name='plan-copy'),
     path('api/plans/<int:pk>/report/', views.PlanExportView.as_view(), name='plan-report'),
     
     # 批量操作API

@@ -1,11 +1,11 @@
 from rest_framework import generics, status
 from rest_framework.response import Response
 from . import BaseWorkflowView
-from ..models import Plan
+from ..models import Plan, PlanSnapshot
 from ..serializers.PlanSerializers import PlanDetailSerializer
 from ..permissions import WorkflowAccessPermission, IsConsultantOrAdmin
 import logging
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +127,12 @@ class PlanDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView):
 
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
+        # A7-IMPL 口径③：AI 方案 content 只读（is_final/name 仍可改）
+        if instance.type == 'AI' and 'content' in request.data:
+            return Response({
+                'success': False,
+                'message': 'AI 方案只读，请先「复制为 CS 方案」后再修改',
+            }, status=status.HTTP_400_BAD_REQUEST)
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         
         if serializer.is_valid():
@@ -166,6 +172,16 @@ class PlanDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView):
                 'message': '方案更新失败',
                 'errors': serializer.errors
             }, status=status.HTTP_400_BAD_REQUEST)
+
+    def perform_update(self, serializer):
+        """A7-IMPL：content 有实质变更时，先把旧 content 压入 PlanSnapshot（reason='edit'）。"""
+        old_content = serializer.instance.content
+        new_content = serializer.validated_data.get('content')
+        with transaction.atomic():
+            if new_content is not None and new_content != old_content:
+                PlanSnapshot.objects.create(
+                    plan=serializer.instance, content=old_content, reason='edit')
+            super().perform_update(serializer)
 
     # 删除方案
     def destroy(self, request, *args, **kwargs):
