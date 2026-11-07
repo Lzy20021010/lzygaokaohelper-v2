@@ -332,6 +332,10 @@ class ExamParamCalculator:
         put('pub_regular_rank', None, S_MANUAL, '规格 §七-2（顾问凭经验估算）', '-',
             reason='该量为顾问凭经验估算，9a 无可靠公式，不得编造')
 
+        # ---------- #9b 不挑专业最低参考位次（顾问经验占位；规格 §二补遗，Lzy 2026-11-07 裁定） ----------
+        put('pub_low_rank', None, S_MANUAL, '规格 §二补遗（顾问凭经验估算）', '-',
+            reason='该量为顾问结合冷门专业/出省因素估算，无公式，不得编造；2023 年原文仅有分数无位次，可留空')
+
         # ---------- #10/#11/#12 VE 投档分（仅 VE；非 GS 若库内有值也可算，判据 10） ----------
         ve_base = None
         if is_ve:
@@ -339,6 +343,9 @@ class ExamParamCalculator:
                        .filter(admission_major__admission_code__exam_type='VE',
                                admission_major__candidate_type=candidate_type,
                                admission_major__admission_code__admission_year=year))
+
+        # 🔴 消费侧红线（Lzy 2026-11-07）：平均/最低投档分两行只有录取结束后才有 AdmissionData 可算，
+        #    报考当年消费锚点必须取上一年审定值＋等位分换算，禁直取当年行。
 
         # #10 VE 公办平均投档分（专业级 mean；alt.school_level 院校级先均再均）
         avg_formula = ("AVG(average_score) WHERE VE+ct+year + school_nature='PU'"
@@ -357,9 +364,12 @@ class ExamParamCalculator:
                     avg_formula,
                     alt={'school_level': round(sl_mean, 2) if sl_mean is not None else None})
             else:
+                _why = ('当年录取未结束，投档数据尚未生成，本行无法推算；报考参考＝上一年审定值＋等位分换算'
+                        if year >= datetime.now(timezone.utc).year else
+                        '库内无数据（VE %s %d 公办平均分）' % (candidate_type, year))
                 put('ve_pub_avg_score', None, S_UNAVAILABLE,
                     'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped, avg_formula,
-                    reason='库内无数据（VE %s %d 公办平均分）' % (candidate_type, year))
+                    reason=_why)
 
         # #11 VE 公办最低投档分（专业级 min；alt.school_min / alt.p5_trimmed 三口径）
         low_formula = "MIN(lowest_score) WHERE VE+ct+year + school_nature='PU'"
@@ -386,9 +396,12 @@ class ExamParamCalculator:
                          'excluded_values': excl,
                          'gap_cut_at': cut_at})
             else:
+                _why = ('当年录取未结束，投档数据尚未生成，本行无法推算；报考参考＝上一年审定值＋等位分换算'
+                        if year >= datetime.now(timezone.utc).year else
+                        '库内无数据（VE %s %d 公办最低分）' % (candidate_type, year))
                 put('ve_pub_low_score', None, S_UNAVAILABLE,
                     'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped, low_formula,
-                    reason='库内无数据（VE %s %d 公办最低分）' % (candidate_type, year))
+                    reason=_why)
 
         # #12 VE 民办最低投档分
         priv_formula = "MIN(lowest_score) WHERE VE+ct+year + school_nature='PR'"
