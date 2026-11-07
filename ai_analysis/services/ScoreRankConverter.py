@@ -180,6 +180,8 @@ class ScoreRankConverter:
             cls._note(stats, 'no_plan')
 
         k_plan = delta / float(t_to)
+        k_benke = ((r_from - r_to) / float(t_to)) if (r_from is not None and r_to is not None) else None
+        k_zhuanke = ((p_from - p_to) / float(t_to)) if (p_from is not None and p_to is not None) else None
         # ②b 考生人数变化项：只算出来给顾问审定当依据，🔴 默认不并入 k（词 §5-5）
         t_from = cls._total(exam_type, candidate_type, from_year)
         k_pop = ((t_from - t_to) / float(t_to)) if t_from else None
@@ -191,6 +193,8 @@ class ScoreRankConverter:
         if isinstance(stats, dict):
             dg = stats.setdefault('diag', {})
             dg['k_plan'] = round(k_plan, 6)
+            dg['k_plan_benke'] = (round(k_benke, 6) if k_benke is not None else None)
+            dg['k_plan_zhuanke'] = (round(k_zhuanke, 6) if k_zhuanke is not None else None)
             dg['k_pop'] = (round(k_pop, 6) if k_pop is not None else None)
             dg['k_suggest'] = (round(k_plan + k_pop, 6) if k_pop is not None else None)
             dg['k_used'] = round(k, 6)

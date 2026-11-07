@@ -322,12 +322,26 @@ class ExamParamCalculator:
             put('k_conversion', None, S_UNAVAILABLE, 'ScoreRankConverter.convert_rank',
                 'convert_rank(rank=1, from=year, to=ref_year) ⇒ diag["k_used"]',
                 reason='换算系数不可得（VE 无一分一段表／跨两年以上／无表）')
-        for key in ('k_plan', 'k_pop', 'k_suggest', 'k_used', 'k_mode'):
+        for key in ('k_plan', 'k_plan_benke', 'k_plan_zhuanke', 'k_pop', 'k_suggest', 'k_used', 'k_mode'):
             v = dg.get(key)
             diag[key] = round(v, 6) if isinstance(v, (int, float)) else v
         for _k, _v in st.items():
             if _k != 'diag':
                 diag['notes'][_k] = _v
+        # ---------- #8b 换算系数分量（UAT-F 方案A：两分量键＋合成主键并存，主键 k_conversion 不动） ----------
+        for _pk, _src in (('k_plan_benke', '本科线位次差 ÷ T(参考年)，本科批计划增量的代理口径（文章 +4.5% 对应项）'),
+                          ('k_plan_zhuanke', '专科批计划增量 ÷ T(参考年)，精确口径（文章 −3.3% 对应项）')):
+            _pv = dg.get(_pk) if dg else None
+            if _pv is not None:
+                put(_pk, round(_pv, 6), S_COMPUTED,
+                    "ScoreRankConverter.convert_rank(stats['diag'])['%s']" % _pk, _src)
+            elif is_ve:
+                put_na(_pk, formula="convert_rank(rank=1, from=year, to=ref_year) ⇒ diag['%s']" % _pk,
+                       reason='换算系数分量不可得（VE 无一分一段表／跨两年以上／无表）')
+            else:
+                put(_pk, None, S_UNAVAILABLE, 'ScoreRankConverter.convert_rank',
+                    "convert_rank(rank=1, from=year, to=ref_year) ⇒ diag['%s']" % _pk,
+                    reason='分量数据源缺失（本科线位次或专科批计划缺一 ⇒ 该分量为 None）')
         # ---------- #9 公办常规线位次（顾问经验，本笔只占位） ----------
         put('pub_regular_rank', None, S_MANUAL, '规格 §七-2（顾问凭经验估算）', '-',
             reason='该量为顾问凭经验估算，9a 无可靠公式，不得编造')
@@ -418,9 +432,9 @@ class ExamParamCalculator:
 
         # ---------- #14 考生人数变化项 k_pop（取自 #8 diag，只作建议默认不并入） ----------
         if dg.get('k_pop') is not None:
-            put('k_pop', round(dg['k_pop'], 6), S_COMPUTED,
-                "ScoreRankConverter.convert_rank diag['k_pop']",
-                '取自 #8 的 diag["k_pop"]（文章作者按年判断是否并入，默认不并入，只作建议）')
+            put('k_pop', 0.0, S_COMPUTED,
+                "UAT-F 补充裁定（Lzy 2026-11-07）：建议值固定 0",
+                '文章仅 2023 年历史组使用人数项，其余年份不修正 ⇒ 建议值 0；实测人数变化率保留在 #8 diag["k_pop"] 供审计；顾问如判断某年需并入，审定 k_conversion 时一并考虑')
         elif is_ve:
             put_na('k_pop', formula='同 #8', reason='换算系数不可得（同 #8）')
         else:
