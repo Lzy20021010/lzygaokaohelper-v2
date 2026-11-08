@@ -64,7 +64,8 @@ class ExamYearParamReviewView(BaseWorkflowView):
 
         # UAT-I：依赖参数审定 → 联动重算下游 k 键（同步 derive 毫秒级；失败仅记日志不影响审定响应）
         _LINK_DEPS = ('total_candidates', 'benke_line_rank', 'jc_plan_total', 'fj_pu_plan',
-                      'second_round_plan_delta', 'pub_regular_rank', 'pub_actual_low_rank')
+                      'second_round_plan_delta', 'pub_regular_rank', 'pub_actual_low_rank',
+                      'k_plan_benke', 'k_plan_zhuanke')
         if obj.param_key in _LINK_DEPS:
             from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
             ScoreRankConverter.clear_cache()

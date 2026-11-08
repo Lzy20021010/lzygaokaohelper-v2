@@ -250,7 +250,8 @@ class ExamParamCalculator:
         _dep_rows = _EYP.objects.filter(
             exam_type=exam_type, candidate_type=candidate_type,
             admission_year__in=(year, ref_year),
-            param_key__in=('total_candidates', 'benke_line_rank', 'jc_plan_total'),
+            param_key__in=('total_candidates', 'benke_line_rank', 'jc_plan_total',
+                           'k_plan_benke', 'k_plan_zhuanke'),
             status=_EYP.STATUS_REVIEWED,
         ).exclude(reviewed_value=None)
         dep_overrides = {(r.param_key, r.admission_year): r.reviewed_value for r in _dep_rows}
@@ -367,24 +368,54 @@ class ExamParamCalculator:
         dg = st.get('diag') or {}
         k_used = dg.get('k_used')
         degenerate = bool(st.get('no_batch_line')) and bool(st.get('no_plan'))
+
+        def _k_from_components():
+            """🔴 UAT-N-FE5：计划侧数据不足以自算时，用「本科＋专科招生计划变化率」生效值合成主键。
+
+            生效值 = 审定值优先（dep_overrides 注入），否则用本次实算分量；
+            两项都可用才合成，缺任一或不满足 1+k > 0.2 ⇒ 返回 False，交回原降级处理。
+            """
+            _b = dep_overrides.get(('k_plan_benke', year))
+            _z = dep_overrides.get(('k_plan_zhuanke', year))
+            if _b is None:
+                _b = dg.get('k_plan_benke')
+            if _z is None:
+                _z = dg.get('k_plan_zhuanke')
+            if _b is None or _z is None:
+                return False
+            _s = float(_b) + float(_z)
+            if (1.0 + _s) <= 0.2:                  # 与 convert_rank 同一异常保护
+                return False
+            _e = put('k_conversion', round(_s, 6), S_COMPUTED,
+                     '本科招生计划变化率 %s ＋ 专科招生计划变化率 %s（审定优先）；'
+                     '原始计划数据不足，按分量合成'
+                     % (round(float(_b), 6), round(float(_z), 6)))
+            _e['k_mode'] = 'components'
+            dg['k_mode'] = 'components'
+            diag['notes']['k_fallback'] = 'components'
+            return True
+
         if dg and degenerate:
             # 🔴 UAT-N-FE4：计划侧两年数据全缺（本科线位次 + 专科计划）⇒ 本键无值可算。
             #    k_pop 只留 diag 供审计，禁止冒充「本专科招生计划变化率」（Lzy 2026-11-08）。
-            _e = put('k_conversion', None, S_UNAVAILABLE,
-                     "ScoreRankConverter.convert_rank：缺 %d 年本科线位次与专科计划，无法计算本专科招生计划变化率"
-                     % ref_year)
-            _e['k_mode'] = 'pop_only'
-            dg['k_mode'] = 'pop_only'
-            diag['notes']['k_fallback'] = 'plan_missing'
+            # 🔴 UAT-N-FE5：两分量已有生效值（审定优先）时改为合成，不再留空（Lzy 2026-11-08）。
+            if not _k_from_components():
+                _e = put('k_conversion', None, S_UNAVAILABLE,
+                         "ScoreRankConverter.convert_rank：缺 %d 年本科线位次与专科计划，无法计算本专科招生计划变化率"
+                         % ref_year)
+                _e['k_mode'] = 'pop_only'
+                dg['k_mode'] = 'pop_only'
+                diag['notes']['k_fallback'] = 'plan_missing'
         elif dg:
             # 🔴 UAT-N-FE4：单项缺失 ⇒ delta 只含一半，属半截值，不得以「系统算出」落库。
             if st.get('no_batch_line') or st.get('no_plan'):
-                _e = put('k_conversion', None, S_UNAVAILABLE,
-                         "ScoreRankConverter.convert_rank：%s缺失，无法计算完整的本专科招生计划变化率"
-                         % ('本科线位次' if st.get('no_batch_line') else '专科计划'))
-                _e['k_mode'] = 'plan_partial'
-                dg['k_mode'] = 'plan_partial'
-                diag['notes']['k_fallback'] = 'plan_partial'
+                if not _k_from_components():
+                    _e = put('k_conversion', None, S_UNAVAILABLE,
+                             "ScoreRankConverter.convert_rank：%s缺失，无法计算完整的本专科招生计划变化率"
+                             % ('本科线位次' if st.get('no_batch_line') else '专科计划'))
+                    _e['k_mode'] = 'plan_partial'
+                    dg['k_mode'] = 'plan_partial'
+                    diag['notes']['k_fallback'] = 'plan_partial'
             else:
                 put('k_conversion', round(k_used, 6), S_COMPUTED,
                     "ScoreRankConverter.convert_rank(stats['diag'])")
