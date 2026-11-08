@@ -128,7 +128,7 @@ class ScoreRankConverter:
 
     @classmethod
     def convert_rank(cls, rank, exam_type, candidate_type, from_year, to_year,
-                     stats=None, k_override=None):
+                     stats=None, k_override=None, dep_overrides=None):
         """相邻年位次换算（M4-3-OC-8）。
 
         from_year（报考年）位次 → to_year（参考年）参考位次。
@@ -141,6 +141,10 @@ class ScoreRankConverter:
           - 非 None ⇒ k = k_override，对应考生人数变化等人工判断项已由顾问审定并入。
           ⚠️ `k_override` 只允许来自审定记录（带 `reviewed_by/at/note`）；
              🔴 禁止在代码或 settings 里写死「年份 → 系数」对照表（词 §5-5）。
+
+        dep_overrides：UAT-I 依赖审定值注入（联动重算）。形如 {('total_candidates', 2025): 66356, ...}；
+          键为 (param_key, admission_year)，值必须来自 ExamYearParam.reviewed_value。
+          None（默认）⇒ 行为与本函数历史版本完全一致（取值直读源表）。
 
         公式（词 §1.3，文章原法「今年 = 去年 × (1+k)」；本项目方向是【把考生搬到往年】⇒ 除以 (1+k)）：
             Δ      = Δ本科批（本科线位次差） + Δ专科批总计划
@@ -158,22 +162,29 @@ class ScoreRankConverter:
         if exam_type != 'GK':
             cls._note(stats, 'skipped_non_gk')     # VE 无一分一段表，走人工录入（OC-4）
             return None
-        t_to = cls._total(exam_type, candidate_type, to_year)
+        # UAT-I：依赖审定值优先，回退源表（依赖键: total_candidates/benke_line_rank/jc_plan_total）
+        _dep = dep_overrides or {}
+
+        def _rv(key, y, fallback):
+            v = _dep.get((key, int(y)))
+            return fallback if v is None else v
+
+        t_to = _rv('total_candidates', to_year, cls._total(exam_type, candidate_type, to_year))
         if not t_to:
             cls._note(stats, 'no_table')           # 判据 8：无表 ⇒ None，绝不插值
             return None
 
         delta = 0.0
         # ① 本科批扩招量 = 本科线位次(from) − 本科线位次(to)
-        r_from = cls._batch_line_rank(exam_type, candidate_type, from_year)
-        r_to = cls._batch_line_rank(exam_type, candidate_type, to_year)
+        r_from = _rv('benke_line_rank', from_year, cls._batch_line_rank(exam_type, candidate_type, from_year))
+        r_to = _rv('benke_line_rank', to_year, cls._batch_line_rank(exam_type, candidate_type, to_year))
         if r_from is not None and r_to is not None:
             delta += (r_from - r_to)
         else:
             cls._note(stats, 'no_batch_line')      # 降级为「仅专科计划增量」
         # ② 专科批总计划增量
-        p_from = cls._jc_plan_total(exam_type, candidate_type, from_year)
-        p_to = cls._jc_plan_total(exam_type, candidate_type, to_year)
+        p_from = _rv('jc_plan_total', from_year, cls._jc_plan_total(exam_type, candidate_type, from_year))
+        p_to = _rv('jc_plan_total', to_year, cls._jc_plan_total(exam_type, candidate_type, to_year))
         if p_from is not None and p_to is not None:
             delta += (p_from - p_to)
         else:
@@ -183,7 +194,7 @@ class ScoreRankConverter:
         k_benke = ((r_from - r_to) / float(t_to)) if (r_from is not None and r_to is not None) else None
         k_zhuanke = ((p_from - p_to) / float(t_to)) if (p_from is not None and p_to is not None) else None
         # ②b 考生人数变化项：只算出来给顾问审定当依据，🔴 默认不并入 k（词 §5-5）
-        t_from = cls._total(exam_type, candidate_type, from_year)
+        t_from = _rv('total_candidates', from_year, cls._total(exam_type, candidate_type, from_year))
         k_pop = ((t_from - t_to) / float(t_to)) if t_from else None
 
         k = k_override if k_override is not None else k_plan

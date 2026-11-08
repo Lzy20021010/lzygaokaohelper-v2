@@ -62,5 +62,21 @@ class ExamYearParamReviewView(BaseWorkflowView):
                 updated_at=timezone.now(),
             )
 
+        # UAT-I：依赖参数审定 → 联动重算下游 k 键（同步 derive 毫秒级；失败仅记日志不影响审定响应）
+        _LINK_DEPS = ('total_candidates', 'benke_line_rank', 'jc_plan_total')
+        if obj.param_key in _LINK_DEPS:
+            import logging
+            from django.core.management import call_command
+            from ai_analysis.management.commands.derive_exam_params import YEARS as _DERIVE_YEARS
+            for _y in (obj.admission_year, obj.admission_year + 1):
+                if _y in _DERIVE_YEARS:
+                    try:
+                        call_command('derive_exam_params', exam_type=obj.exam_type,
+                                     candidate_type=obj.candidate_type, year=_y)
+                    except Exception:
+                        logging.getLogger(__name__).warning(
+                            'UAT-I 联动重算失败 %s/%s/%s', obj.exam_type, obj.candidate_type, _y,
+                            exc_info=True)
+
         obj.refresh_from_db()
         return Response(ExamYearParamSerializer(obj).data, status=status.HTTP_200_OK)

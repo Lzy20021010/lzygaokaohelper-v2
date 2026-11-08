@@ -151,6 +151,15 @@ class ExamParamCalculator:
                 'k_used': None, 'k_mode': None, 'notes': {},
                 'fallback_used': []}
         missing = []
+        # UAT-I 联动：同组合（year/ref_year 两年）依赖参数审定值注入，k 重算以审定值为准
+        from workflow.models import ExamYearParam as _EYP
+        _dep_rows = _EYP.objects.filter(
+            exam_type=exam_type, candidate_type=candidate_type,
+            admission_year__in=(year, ref_year),
+            param_key__in=('total_candidates', 'benke_line_rank', 'jc_plan_total'),
+            status=_EYP.STATUS_REVIEWED,
+        ).exclude(reviewed_value=None)
+        dep_overrides = {(r.param_key, r.admission_year): r.reviewed_value for r in _dep_rows}
 
         def put(key, value, status, source, formula, reason=None, alt=None):
             entry = {'value': value, 'status': status, 'source': source, 'formula': formula}
@@ -287,7 +296,8 @@ class ExamParamCalculator:
 
         # ---------- #8 换算系数 k（复用 OC-8 convert_rank 的 diag，不重写公式） ----------
         st = {}
-        ScoreRankConverter.convert_rank(1, exam_type, candidate_type, year, ref_year, stats=st)
+        ScoreRankConverter.convert_rank(1, exam_type, candidate_type, year, ref_year, stats=st,
+                                        dep_overrides=dep_overrides)
         dg = st.get('diag') or {}
         k_used = dg.get('k_used')
         degenerate = bool(st.get('no_batch_line')) and bool(st.get('no_plan'))
