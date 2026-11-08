@@ -40,5 +40,7 @@ class ExamYearParamSerializer(serializers.ModelSerializer):
 class ExamYearParamReviewSerializer(serializers.Serializer):
     """写：审定单个参数。🔴 只收 value + note，不收 param_key（id 已唯一确定）。"""
 
-    value = serializers.JSONField(required=True, allow_null=True)
+    # 🔴 UAT-P[3]（Lzy 2026-11-08）：审定值必须为数值（可正可负、可小数、可为零），禁空。
+    #    allow_null=False ⇒ 传 null 序列化阶段直接 400；字符串/布尔由视图层类型精判。
+    value = serializers.JSONField(required=True, allow_null=False)
     note = serializers.CharField(required=False, allow_blank=True, default='')

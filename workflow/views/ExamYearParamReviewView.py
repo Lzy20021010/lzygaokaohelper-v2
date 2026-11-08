@@ -44,11 +44,16 @@ class ExamYearParamReviewView(BaseWorkflowView):
         note = (ser.validated_data.get('note') or '').strip()
 
         # —— 3.1 校验语义 ——
+        # 🔴 UAT-P[3]（Lzy 2026-11-08）：禁止「生效值为空」的审定。
+        #    审定值必须是数值（正负数 / 正负小数 / 零）；null / str / bool 一律 400。
+        #    不使用的参数按 0 审定（0 是合法数值，不特殊处理）。
+        if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+            return Response(
+                {'detail': '审定值必须是数值（可正可负、可小数、可为零），不允许为空或非数值；'
+                           '不使用的参数请填 0'},
+                status=status.HTTP_400_BAD_REQUEST)
         if obj.status == ExamYearParam.STATUS_NEEDS_MARK and not note:
             return Response({'detail': 'needs_mark 参数确认时必须填写理由（note）'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        if value is None and not note:
-            return Response({'detail': '审定值为空时必须填写理由（note）'},
                             status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
