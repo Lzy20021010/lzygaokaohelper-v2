@@ -79,8 +79,16 @@ class ScoreRankConverter:
 
     @classmethod
     def _jc_plan_total(cls, exam_type: str, candidate_type: str, year: int):
-        """该年专科批（education_level='JC'）计划总数；口径与文章差 2~4%（文章不含定向培养军士），
-        按「库内自洽优先」使用。取不到 ⇒ None。"""
+        """该年专科批计划总数。取不到 ⇒ None。
+
+        🔴 口径（2026-11-08 UAT-N-FE7 修订）：按「该年该考生类别的全部招生计划」汇总，
+           不再按院校办学层次 education_level='JC' 过滤。原口径漏掉「本科院校办的专科批专业」
+           （2025 年 LS 987 人 / WL 2353 人），与考试院口径差 4~6%。
+           实测校验：改后 2025 LS 17213 / WL 61713，与「2026 审定总数 − 审定增量」反推的
+           17215 / 61755 仅差 2 / 42 人。
+           前提：库内 AdmissionData 仅含专科批数据（各年合计均远小于当年本科线位次，已实测）。
+           若将来导入本科批，须改为按批次字段过滤（见 PRE-1）。
+        """
         key = ('jc', exam_type, candidate_type, year)
         if key in cls._plan_cache:
             return cls._plan_cache[key]
@@ -88,8 +96,7 @@ class ScoreRankConverter:
         vals = (AdmissionData.objects
                 .filter(admission_major__admission_code__exam_type=exam_type,
                         admission_major__candidate_type=candidate_type,
-                        admission_major__admission_code__admission_year=year,
-                        admission_major__admission_code__university__education_level='JC')
+                        admission_major__admission_code__admission_year=year)
                 .values_list('planned_enrollment', flat=True))
         total, hit = 0, 0
         for v in vals:
