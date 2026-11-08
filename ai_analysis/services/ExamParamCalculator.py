@@ -138,6 +138,20 @@ class ExamParamCalculator:
         return row.effective_value if row is not None else None
 
     @classmethod
+    def _eff_reviewed(cls, exam_type, candidate_type, year, key):
+        """只读审定值：该行未审定返回 None。
+
+        🔴 UAT-N：`_eff` 会回落到库内**陈旧建议值**；递推类计算（pub_low）必须用本方法，
+           否则"本次未重算的上年建议值"会污染当年建议值，破坏可复现性。
+        """
+        from workflow.models import ExamYearParam as _E
+        row = _E.objects.filter(exam_type=exam_type, candidate_type=candidate_type,
+                                admission_year=year, param_key=key).first()
+        if row is not None and row.status == _E.STATUS_REVIEWED:
+            return row.reviewed_value
+        return None
+
+    @classmethod
     def _fj_pu_plan(cls, exam_type, candidate_type, year):
         """省内公办计划（PU + 福建，**不限学历层次**）。返回 (值, 命中行数, 跳过行数)。"""
         qs = (AdmissionData.objects
@@ -153,22 +167,32 @@ class ExamParamCalculator:
 
     @classmethod
     def _pub_regular(cls, exam_type, candidate_type, year):
-        """公办常规线位次 = 本科线位次 + 省内公办计划 − 上年本科二征降分计划。
+        """公办常规线位次 = 本科线位次 + 省内公办计划 − 前一年度本科批第二次征求志愿计划。
 
-        返回 (value, source, status)；任一入参缺失 ⇒ value=None + 对应 status。
+        🔴 UAT-N（Lzy 2026-11-08）：二征参数为本年度参数，本年度常规线消费的是 year-1 那一行；
+           该参数未录入时按 0 计（"一般取建议值0"），不再降级 needs_mark。
+        返回 (value, source, status)；本科线位次或计划缺失 ⇒ value=None + unavailable。
         """
         benke = cls._eff(exam_type, candidate_type, year, 'benke_line_rank')
         if benke is None:
             benke = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year)
         plan, nrow, _sk = cls._fj_pu_plan(exam_type, candidate_type, year)
-        sec = cls._eff(exam_type, candidate_type, year, 'second_round_plan_delta')
+        plan_src = '省内公办计划 %d（AdmissionData %d 行）' % (int(round(plan)), nrow) if plan else ''
+        if not plan:
+            # 🔴 UAT-N：当年录取/计划明细未导入时，回退已审定的 fj_pu_plan（建议值不再是空）
+            _p = cls._eff_reviewed(exam_type, candidate_type, year, 'fj_pu_plan')
+            if _p is not None:
+                plan = float(_p)
+                plan_src = '省内公办计划 %d（取已审定 fj_pu_plan）' % int(round(plan))
         if benke is None or not plan:
             return None, ('本科线位次或省内公办计划缺失（命中 %d 行）' % nrow), S_UNAVAILABLE
-        if sec is None:
-            return None, '缺「上年本科二征降分计划」，无法扣减', S_NEEDS_MARK
-        src = ('本科线位次 %d + 省内公办计划 %d（%d 行） − 上年二征降分计划 %s'
-               % (int(benke), int(round(plan)), nrow, sec))
-        return int(round(benke + plan - sec)), src, S_COMPUTED
+        sec_prev = cls._eff(exam_type, candidate_type, year - 1, 'second_round_plan_delta')
+        sec_used = 0 if sec_prev is None else sec_prev
+        src = ('本科线位次 %d + %s − 前一年度本科批第二次征求志愿计划 %s'
+               % (int(benke), plan_src, sec_used))
+        if sec_prev is None:
+            src += '（%d 年该参数未录入，按 0 计）' % (year - 1)
+        return int(round(benke + plan - sec_used)), src, S_COMPUTED
 
     @classmethod
     def _pub_actual_low(cls, exam_type, candidate_type, year):
@@ -325,19 +349,16 @@ class ExamParamCalculator:
             else:
                 put('jc_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total')
 
-        # ---------- #7 上年本科二征降分计划（UAT-M：Lzy 2026-11-08 裁定补回） ----------
-        # 🔴 语义：本行(year) 存「计算 year 年常规线所用的上年(year-1) 本科二征降分计划」。
-        # 🔴 数据源：库内无任何可算字段（AdmissionCode 无征求批次），只能人工录入审定值。
+        # ---------- #7 本科批第二次征求志愿计划（UAT-N：本年度参数，下一年度消费） ----------
+        # 🔴 语义：本行(year) 存「year 年普通类本科批第二次征求志愿计划数」；
+        #    year 年常规线扣减的是 year-1 那一行（见 _pub_regular）。
+        # 🔴 数据源：库内无任何可算字段（AdmissionCode 无征求批次），只能人工录入审定值；
+        #    未录入时建议值按 0（Lzy 2026-11-08：「一般取建议值0」）。
         if not is_gk:
             put_na('second_round_plan_delta')
         else:
-            _sec_now = cls._eff(exam_type, candidate_type, year, 'second_round_plan_delta')
-            if _sec_now is None:
-                put('second_round_plan_delta', None, S_MANUAL,
-                    '人工录入：上年本科二征降分计划（库内无源，须按文章/考试院口径录入审定值）')
-            else:
-                put('second_round_plan_delta', _sec_now, S_MANUAL,
-                    '人工录入审定值：上年本科二征降分计划')
+            put('second_round_plan_delta', 0, S_MANUAL,
+                '人工录入：本年度普通类本科批第二次征求志愿计划数（库内无源；未录入按建议值 0）')
 
         # ---------- #8 换算系数 k（复用 OC-8 convert_rank 的 diag，不重写公式） ----------
         st = {}
@@ -399,15 +420,19 @@ class ExamParamCalculator:
             _act_v, _act_src, _act_st = cls._pub_actual_low(exam_type, candidate_type, year)
             put('pub_actual_low_rank', _act_v, _act_st, _act_src)
 
-        # ---------- #9c 历史最低参考位次 = 当年常规 + (上年实际最低 − 上年常规) ----------
+        # ---------- #9c 历史最低参考位次 = 当年常规(生效值) + (上年实际最低 − 上年常规) ----------
         if not is_gk:
             put_na('pub_low_rank')
         else:
-            _reg_cur = params['pub_regular_rank']['value']
-            _reg_prev = cls._eff(exam_type, candidate_type, year - 1, 'pub_regular_rank')
+            # 🔴 UAT-N：三个入参一律取「生效值」——审定优先，未审定则用本次实算值，
+            #    禁读库内陈旧建议值（否则建议值不可复现）。
+            _reg_cur = cls._eff_reviewed(exam_type, candidate_type, year, 'pub_regular_rank')
+            if _reg_cur is None:
+                _reg_cur = params['pub_regular_rank']['value']
+            _reg_prev = cls._eff_reviewed(exam_type, candidate_type, year - 1, 'pub_regular_rank')
             if _reg_prev is None:
                 _reg_prev = cls._pub_regular(exam_type, candidate_type, year - 1)[0]
-            _act_prev = cls._eff(exam_type, candidate_type, year - 1, 'pub_actual_low_rank')
+            _act_prev = cls._eff_reviewed(exam_type, candidate_type, year - 1, 'pub_actual_low_rank')
             if _act_prev is None:
                 _act_prev = cls._pub_actual_low(exam_type, candidate_type, year - 1)[0]
             if _reg_cur is None or _reg_prev is None or _act_prev is None:

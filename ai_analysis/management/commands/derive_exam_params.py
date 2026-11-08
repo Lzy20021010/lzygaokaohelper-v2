@@ -65,6 +65,8 @@ class Command(BaseCommand):
         parser.add_argument('--dry-run', action='store_true', default=False)
         parser.add_argument('--prune-only', action='store_true', default=False,
                             help='只删除「不适用」键的存量记录，不写任何值（清理空壳用）')
+        parser.add_argument('--param-key', default=None,
+                            help='只落库该参数键（UAT-N 单参数重算）；缺省落全量')
 
     def handle(self, *args, **options):
         exam_type = options['exam_type']
@@ -73,6 +75,7 @@ class Command(BaseCommand):
         ref_year = options['ref_year']
         dry_run = options['dry_run']
         prune_only = options['prune_only']
+        param_key = options['param_key']
 
         if exam_type and candidate_type:
             combos = [(exam_type, candidate_type)]
@@ -86,9 +89,10 @@ class Command(BaseCommand):
 
         for et, ct in combos:
             for y in years:
-                self._run_combo(et, ct, y, ref_year, dry_run, prune_only)
+                self._run_combo(et, ct, y, ref_year, dry_run, prune_only, param_key=param_key)
 
-    def _run_combo(self, exam_type, candidate_type, year, ref_year, dry_run, prune_only=False):
+    def _run_combo(self, exam_type, candidate_type, year, ref_year, dry_run, prune_only=False,
+                   param_key=None):
         report = ExamParamCalculator.derive(exam_type, candidate_type, year,
                                             ref_year=ref_year)
 
@@ -96,10 +100,12 @@ class Command(BaseCommand):
 
         if prune_only:
             self._prune(report, exam_type, candidate_type, year, dry_run, stats)
-            self._emit_summary(exam_type, candidate_type, year, stats, dry_run)
+            self._emit_summary(exam_type, candidate_type, year, stats, dry_run, param_key)
             return
 
         for key, entry in report['params'].items():          # 动态遍历，禁硬编码 15 键
+            if param_key and key != param_key:      # UAT-N：单参数重算只落该键
+                continue
             if entry.get('status') == S_NOT_NEEDED:          # 🔴 API-R4：不适用键不落库
                 continue
             calc_fields = {
@@ -142,7 +148,7 @@ class Command(BaseCommand):
                     )
                     stats['updated'] += 1
 
-        self._emit_summary(exam_type, candidate_type, year, stats, dry_run)
+        self._emit_summary(exam_type, candidate_type, year, stats, dry_run, param_key)
 
     def _prune(self, report, exam_type, candidate_type, year, dry_run, stats):
         """只删「不适用」键的存量行（清理空壳）；键集合由 derive() 现算，禁硬编码键名。
@@ -166,11 +172,12 @@ class Command(BaseCommand):
             return
         stats['deleted'] += qs.delete()[0]
 
-    def _emit_summary(self, exam_type, candidate_type, year, stats, dry_run):
+    def _emit_summary(self, exam_type, candidate_type, year, stats, dry_run, param_key=None):
         summary = {
             'exam_type': exam_type,
             'candidate_type': candidate_type,
             'year': year,
+            'param_key': param_key,
             'created': stats['created'],
             'updated': stats['updated'],
             'protected': stats['protected'],
