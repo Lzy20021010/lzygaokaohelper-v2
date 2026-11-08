@@ -30,14 +30,8 @@ class ExamYearParam(models.Model):
     suggested_value = models.JSONField('建议值（9a 算出，每次重算覆盖）', null=True, blank=True)
     reviewed_value = models.JSONField('审定值（审定后生效，重算不动）', null=True, blank=True)
 
-    # 来源与算式（9a 输出，供审定人判断）
+    # 来源（9a 输出，页面「来源」直接展示）
     source = models.TextField('来源', blank=True, default='')
-    formula = models.TextField('算式', blank=True, default='')
-    reason = models.TextField('说明/不可用原因', blank=True, default='')
-    source_year = models.PositiveSmallIntegerField('顶替来源年', null=True, blank=True)
-    fallback = models.BooleanField('是否为参考年顶替值', default=False)
-    alt = models.JSONField('候选口径（VE 多口径并列）', null=True, blank=True)
-    calc_snapshot = models.JSONField('计算快照', default=dict, blank=True)
 
     # 审定留痕（review action 写）
     reviewed_by = models.ForeignKey(User, null=True, blank=True,
