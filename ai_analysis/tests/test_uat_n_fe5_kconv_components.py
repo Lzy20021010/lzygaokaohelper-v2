@@ -30,7 +30,8 @@ BENKE, ZHUANKE = 0.049543, 0.080086
 
 def _fake_convert(stats_payload):
     def _inner(rank, exam_type, candidate_type, from_year, to_year,
-               stats=None, k_override=None, dep_overrides=None):
+               stats=None, k_override=None, dep_overrides=None,
+               plan_delta_override=None):
         if stats is not None:
             stats.update(stats_payload)
         return 1

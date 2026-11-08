@@ -128,7 +128,8 @@ class ScoreRankConverter:
 
     @classmethod
     def convert_rank(cls, rank, exam_type, candidate_type, from_year, to_year,
-                     stats=None, k_override=None, dep_overrides=None):
+                     stats=None, k_override=None, dep_overrides=None,
+                     plan_delta_override=None):
         """相邻年位次换算（M4-3-OC-8）。
 
         from_year（报考年）位次 → to_year（参考年）参考位次。
@@ -145,6 +146,10 @@ class ScoreRankConverter:
         dep_overrides：UAT-I 依赖审定值注入（联动重算）。形如 {('total_candidates', 2025): 66356, ...}；
           键为 (param_key, admission_year)，值必须来自 ExamYearParam.reviewed_value。
           None（默认）⇒ 行为与本函数历史版本完全一致（取值直读源表）。
+
+        plan_delta_override：🔴 UAT-N-FE6「专科批招生计划增量」生效值（审定优先）。
+          非 None ⇒ 专科项直接用该增量（delta_override / T），不再用两年 total 相减；
+          None（默认）⇒ 本函数历史行为（total 相减），数值与改前逐位相同。
 
         公式（词 §1.3，文章原法「今年 = 去年 × (1+k)」；本项目方向是【把考生搬到往年】⇒ 除以 (1+k)）：
             Δ      = Δ本科批（本科线位次差） + Δ专科批总计划
@@ -182,17 +187,25 @@ class ScoreRankConverter:
             delta += (r_from - r_to)
         else:
             cls._note(stats, 'no_batch_line')      # 降级为「仅专科计划增量」
-        # ② 专科批总计划增量
-        p_from = _rv('jc_plan_total', from_year, cls._jc_plan_total(exam_type, candidate_type, from_year))
-        p_to = _rv('jc_plan_total', to_year, cls._jc_plan_total(exam_type, candidate_type, to_year))
-        if p_from is not None and p_to is not None:
-            delta += (p_from - p_to)
+        # ② 专科批计划增量（UAT-N-FE6：审定「专科批招生计划增量」优先，否则两年 total 相减）
+        if plan_delta_override is not None:
+            d_zhuanke = float(plan_delta_override)
+            delta += d_zhuanke
         else:
-            cls._note(stats, 'no_plan')
+            p_from = _rv('jc_plan_total', from_year,
+                         cls._jc_plan_total(exam_type, candidate_type, from_year))
+            p_to = _rv('jc_plan_total', to_year,
+                       cls._jc_plan_total(exam_type, candidate_type, to_year))
+            if p_from is not None and p_to is not None:
+                d_zhuanke = p_from - p_to
+                delta += d_zhuanke
+            else:
+                d_zhuanke = None
+                cls._note(stats, 'no_plan')
 
         k_plan = delta / float(t_to)
         k_benke = ((r_from - r_to) / float(t_to)) if (r_from is not None and r_to is not None) else None
-        k_zhuanke = ((p_from - p_to) / float(t_to)) if (p_from is not None and p_to is not None) else None
+        k_zhuanke = (d_zhuanke / float(t_to)) if d_zhuanke is not None else None
         # ②b 考生人数变化项：只算出来给顾问审定当依据，🔴 默认不并入 k（词 §5-5）
         t_from = _rv('total_candidates', from_year, cls._total(exam_type, candidate_type, from_year))
         k_pop = ((t_from - t_to) / float(t_to)) if t_from else None

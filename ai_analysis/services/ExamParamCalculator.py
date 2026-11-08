@@ -251,7 +251,7 @@ class ExamParamCalculator:
             exam_type=exam_type, candidate_type=candidate_type,
             admission_year__in=(year, ref_year),
             param_key__in=('total_candidates', 'benke_line_rank', 'jc_plan_total',
-                           'k_plan_benke', 'k_plan_zhuanke'),
+                           'k_plan_benke', 'k_plan_zhuanke', 'jc_plan_delta'),
             status=_EYP.STATUS_REVIEWED,
         ).exclude(reviewed_value=None)
         dep_overrides = {(r.param_key, r.admission_year): r.reviewed_value for r in _dep_rows}
@@ -362,9 +362,15 @@ class ExamParamCalculator:
                 '人工录入：本年度普通类本科批第二次征求志愿计划数（库内无源；未录入按建议值 0）')
 
         # ---------- #8 换算系数 k（复用 OC-8 convert_rank 的 diag，不重写公式） ----------
+        # 🔴 UAT-N-FE6：专科项改用「专科批招生计划增量」生效值（审定优先，否则本次实算），
+        #    与本科项同口径（增量 ÷ T），不再用两年 total 相减（2026 两值审定后不自洽）。
+        _jc_delta_eff = dep_overrides.get(('jc_plan_delta', year))
+        if _jc_delta_eff is None:
+            _jc_delta_eff = params.get('jc_plan_delta', {}).get('value')
         st = {}
         ScoreRankConverter.convert_rank(1, exam_type, candidate_type, year, ref_year, stats=st,
-                                        dep_overrides=dep_overrides)
+                                        dep_overrides=dep_overrides,
+                                        plan_delta_override=_jc_delta_eff)
         dg = st.get('diag') or {}
         k_used = dg.get('k_used')
         degenerate = bool(st.get('no_batch_line')) and bool(st.get('no_plan'))
