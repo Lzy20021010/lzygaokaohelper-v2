@@ -368,20 +368,26 @@ class ExamParamCalculator:
         k_used = dg.get('k_used')
         degenerate = bool(st.get('no_batch_line')) and bool(st.get('no_plan'))
         if dg and degenerate:
-            k_pop = dg.get('k_pop')
-            if k_pop is None:
-                put('k_conversion', None, S_NEEDS_MARK,
-                    "ScoreRankConverter.convert_rank(stats['diag'])")
-                dg['k_mode'] = 'pop_only'
-                dg['k_used'] = None
+            # 🔴 UAT-N-FE4：计划侧两年数据全缺（本科线位次 + 专科计划）⇒ 本键无值可算。
+            #    k_pop 只留 diag 供审计，禁止冒充「本专科招生计划变化率」（Lzy 2026-11-08）。
+            _e = put('k_conversion', None, S_UNAVAILABLE,
+                     "ScoreRankConverter.convert_rank：缺 %d 年本科线位次与专科计划，无法计算本专科招生计划变化率"
+                     % ref_year)
+            _e['k_mode'] = 'pop_only'
+            dg['k_mode'] = 'pop_only'
+            diag['notes']['k_fallback'] = 'plan_missing'
+        elif dg:
+            # 🔴 UAT-N-FE4：单项缺失 ⇒ delta 只含一半，属半截值，不得以「系统算出」落库。
+            if st.get('no_batch_line') or st.get('no_plan'):
+                _e = put('k_conversion', None, S_UNAVAILABLE,
+                         "ScoreRankConverter.convert_rank：%s缺失，无法计算完整的本专科招生计划变化率"
+                         % ('本科线位次' if st.get('no_batch_line') else '专科计划'))
+                _e['k_mode'] = 'plan_partial'
+                dg['k_mode'] = 'plan_partial'
+                diag['notes']['k_fallback'] = 'plan_partial'
             else:
-                _e = put('k_conversion', round(k_pop, 6), S_NEEDS_MARK,
-                         "ScoreRankConverter.convert_rank(stats['diag'])['k_pop']")
-                _e['k_mode'] = 'pop_only'
-                _e['k_plan'] = round(dg.get('k_plan') or 0.0, 6)   # 保留 0.0 供审计对照
-                dg['k_mode'] = 'pop_only'                          # :250-252 会把它回填进 diag
-                dg['k_used'] = round(k_pop, 6)
-                diag['notes']['k_fallback'] = 'pop_only'           # 写 derive 自己的 diag['notes']
+                put('k_conversion', round(k_used, 6), S_COMPUTED,
+                    "ScoreRankConverter.convert_rank(stats['diag'])")
         elif dg:
             put('k_conversion', round(k_used, 6), S_COMPUTED,          # 以下原样，勿改
                 "ScoreRankConverter.convert_rank(stats['diag'])")
