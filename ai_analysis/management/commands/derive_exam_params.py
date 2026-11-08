@@ -54,17 +54,6 @@ def _model_status(entry):
     return _STATUS_MAP.get(entry.get('status')) or ExamYearParam.STATUS_AUTO
 
 
-def _snapshot(report, key):
-    """行级冗余存组级诊断（词 §3.1）：原样存、禁裁剪。"""
-    return {
-        'generated_at': report['meta'].get('generated_at'),
-        'entry': report['params'].get(key),
-        'diag': report.get('diag') or {},
-        'bench': report.get('bench') or [],
-        'missing': report.get('missing') or [],
-    }
-
-
 class Command(BaseCommand):
     help = '按 ExamParamCalculator.derive() 重算考情参数并落库（不覆盖已审定值）'
 
@@ -113,15 +102,8 @@ class Command(BaseCommand):
         for key, entry in report['params'].items():          # 动态遍历，禁硬编码 15 键
             if entry.get('status') == S_NOT_NEEDED:          # 🔴 API-R4：不适用键不落库
                 continue
-            snap = _snapshot(report, key)
             calc_fields = {
                 'source': entry.get('source') or '',
-                'formula': entry.get('formula') or '',
-                'reason': entry.get('reason') or '',
-                'alt': entry.get('alt'),
-                'source_year': entry.get('source_year'),
-                'fallback': bool(entry.get('fallback', False)),
-                'calc_snapshot': snap,
             }
 
             if dry_run:
@@ -167,7 +149,7 @@ class Command(BaseCommand):
 
         🔴 判别用 put_na() 的固定 source（NA_SOURCE）：derive() 里另一个 not_needed 键
            second_round_plan_delta（规格 §二 #7「本笔不需要」）不在清理范围。
-        🔴 只删不写：不碰任何 suggested_value / source / formula（零副作用）。
+        🔴 只删不写：不碰任何 suggested_value / source（零副作用）。
         🔴 reviewed 记录永不删除，命中计入 protected。
         """
         na_keys = [k for k, e in (report.get('params') or {}).items()

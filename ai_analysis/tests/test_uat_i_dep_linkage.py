@@ -101,8 +101,7 @@ class UatIDepLinkageTest(TestCase):
         return ExamYearParam.objects.create(
             exam_type=EXAM, candidate_type=CT, admission_year=2025,
             param_key='total_candidates', status=ExamYearParam.STATUS_NEEDS_MARK,
-            suggested_value=T_SRC_2025, source='_TMP 源表 max_cum',
-            formula='max_cum（ScoreRankConverter._total）')
+            suggested_value=T_SRC_2025, source='_TMP 源表 max_cum')
 
     def _row_2026(self, key):
         return ExamYearParam.objects.get(exam_type=EXAM, candidate_type=CT,

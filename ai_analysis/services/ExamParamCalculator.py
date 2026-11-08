@@ -3,7 +3,7 @@
 
 - 不写库、不加迁移、不改任何现有逻辑。
 - 只输出「参数」，不做预测、不做承诺（规格 §六-3）。
-- 算不出来 -> value=None + status + reason，禁止插值。
+- 算不出来 -> value=None + status，禁止插值。
 - 复用 OC-8 的 ScoreRankConverter._total/_jc_plan_total/_batch_line_rank（禁止重写）。
 """
 import logging
@@ -22,7 +22,7 @@ S_NEEDS_MARK  = 'needs_mark'     # 需要标记/录入（库内暂无）
 S_MANUAL      = 'manual'         # 必须顾问判断，本服务只占位
 S_NOT_NEEDED  = 'not_needed'     # 本笔不需要（规格 §二 #7）
 S_EXISTING    = 'existing'       # 已由既有逻辑承载，非年度参数
-S_UNAVAILABLE = 'unavailable'    # 数据缺失/不适用，附 reason
+S_UNAVAILABLE = 'unavailable'    # 数据缺失/不适用
 
 _REASON_VE_NO_TABLE = 'VE 无一分一段表（BC-1/CF-1），本笔只做 GS'
 _REASON_GK_NO_TABLE = '该年无一分一段表数据（GK 表覆盖 2021–2026）'
@@ -38,7 +38,7 @@ class ExamParamCalculator:
       1. 只用报考年及之前的数据；报考年的 `AdmissionData` 只可作「计划/位次」输入，
          禁取其 lowest_score 作任何推断（词 §1-1、§5-8，OC-5 已定）。
       2. 不做预测、不做承诺；输出字段名只能是「参数」。
-      3. 算不出来 -> value=None + status + reason，绝不插值、绝不猜。
+      3. 算不出来 -> value=None + status，绝不插值、绝不猜。
     """
 
     SPEC_VERSION = 'oc9a-v1'
@@ -136,7 +136,7 @@ class ExamParamCalculator:
 
         返回：
           meta    spec_version/exam_type/candidate_type/year/ref_year/generated_at
-          params  key -> {value, status, source, formula[, reason][, alt]}
+          params  key -> {value, status, source}
           diag    k_plan/k_pop/k_suggest/k_used/k_mode/notes（#8 留痕）
           bench   文章逐项偏差对照 [{key, ours, article, delta, delta_pct}]
           missing value 为 None 的 key 列表
@@ -161,23 +161,16 @@ class ExamParamCalculator:
         ).exclude(reviewed_value=None)
         dep_overrides = {(r.param_key, r.admission_year): r.reviewed_value for r in _dep_rows}
 
-        def put(key, value, status, source, formula, reason=None, alt=None):
-            entry = {'value': value, 'status': status, 'source': source, 'formula': formula}
-            if reason is not None:
-                entry['reason'] = reason
-            if alt is not None:
-                entry['alt'] = alt
+        def put(key, value, status, source):
+            entry = {'value': value, 'status': status, 'source': source}
             params[key] = entry
             if value is None:
                 missing.append(key)
             return entry
 
-        def put_na(key, source='不适用', formula='-', reason=None):
+        def put_na(key, source='不适用'):
             """写「该考试类型不适用」的键：状态 not_needed，且不计入 missing（不是数据缺失）。"""
-            entry = {'value': None, 'status': S_NOT_NEEDED,
-                     'source': source, 'formula': formula}
-            if reason is not None:
-                entry['reason'] = reason
+            entry = {'value': None, 'status': S_NOT_NEEDED, 'source': source}
             params[key] = entry
             return entry
 
@@ -191,63 +184,44 @@ class ExamParamCalculator:
         # ---------- #1 考生总人数 ----------
         if has_cur:
             put('total_candidates', ScoreRankConverter._total(exam_type, candidate_type, year),
-                S_COMPUTED, 'ScoreRankTable 一分一段表（同源同表）',
-                'max_cum（ScoreRankConverter._total）')
+                S_COMPUTED, 'ScoreRankTable 一分一段表（同源同表）')
         elif is_ve:
-            put_na('total_candidates', reason=_REASON_VE_NO_TABLE)
+            put_na('total_candidates')
         else:
-            put('total_candidates', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据', '-',
-                reason=_REASON_GK_NO_TABLE)
+            put('total_candidates', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据')
 
         # ---------- #2/#3 本科线分数/位次（同源同表） ----------
         benke_row_cur = cls._benke_row(exam_type, candidate_type, year) if has_cur else None
         if not is_gk:
-            put_na('benke_line_score', reason=_REASON_VE_NO_TABLE)
-            put_na('benke_line_rank', reason=_REASON_VE_NO_TABLE)
+            put_na('benke_line_score')
+            put_na('benke_line_rank')
         elif not has_cur:
-            put('benke_line_score', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据', '-',
-                reason=_REASON_GK_NO_TABLE)
-            put('benke_line_rank', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据', '-',
-                reason=_REASON_GK_NO_TABLE)
+            put('benke_line_score', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据')
+            put('benke_line_rank', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据')
         elif benke_row_cur is None:
-            reason = '本科批控制线未公布/未录入'
-            put('benke_line_score', None, S_NEEDS_MARK, 'ScoreRankTable.batch_line',
-                "filter(batch_line='benke').score", reason=reason)
-            put('benke_line_rank', None, S_NEEDS_MARK, 'ScoreRankTable.batch_line',
-                "同一行 cumulative（与 #2 同源同表）", reason=reason)
+            put('benke_line_score', None, S_NEEDS_MARK, 'ScoreRankTable.batch_line')
+            put('benke_line_rank', None, S_NEEDS_MARK, 'ScoreRankTable.batch_line')
         else:
-            put('benke_line_score', benke_row_cur[0], S_COMPUTED, 'ScoreRankTable.batch_line',
-                "filter(batch_line='benke').score")
-            put('benke_line_rank', benke_row_cur[1], S_COMPUTED, 'ScoreRankTable.batch_line',
-                "同一行 cumulative（与 #2 同源同表）")
+            put('benke_line_score', benke_row_cur[0], S_COMPUTED, 'ScoreRankTable.batch_line')
+            put('benke_line_rank', benke_row_cur[1], S_COMPUTED, 'ScoreRankTable.batch_line')
 
         # ---------- #4 本科批计划增量（相邻年本科线位次差） ----------
         if not is_gk:
-            put_na('benke_plan_delta',
-                   formula='_batch_line_rank(year) − _batch_line_rank(ref_year)',
-                   reason=_REASON_VE_NO_TABLE)
+            put_na('benke_plan_delta')
         elif not has_cur or not has_ref:
-            put('benke_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._batch_line_rank',
-                '_batch_line_rank(year) − _batch_line_rank(ref_year)',
-                reason=_REASON_GK_NO_TABLE)
+            put('benke_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._batch_line_rank')
         else:
             r_year = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year)
             r_ref = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, ref_year)
             if r_year is not None and r_ref is not None:
                 put('benke_plan_delta', r_year - r_ref, S_COMPUTED,
-                    'ScoreRankConverter._batch_line_rank（OC-8 同源同表）',
-                    '_batch_line_rank(year) − _batch_line_rank(ref_year)')
+                    'ScoreRankConverter._batch_line_rank（OC-8 同源同表）')
             else:
-                put('benke_plan_delta', None, S_NEEDS_MARK, 'ScoreRankConverter._batch_line_rank',
-                    '_batch_line_rank(year) − _batch_line_rank(ref_year)',
-                    reason='本科线位次未公布/未录入')
+                put('benke_plan_delta', None, S_NEEDS_MARK, 'ScoreRankConverter._batch_line_rank')
 
         # ---------- #5 省内公办计划（不含 education_level='JC'） ----------
-        fj_formula = ("SUM(planned_enrollment) WHERE exam_type/ct/year + "
-                      "school_nature='PU' + region='福建'（不得加 education_level='JC'）")
         if not is_gk:
-            put_na('fj_pu_plan', formula=fj_formula,
-                   reason='省内公办计划（P_fj_pu）为 GK（WL/LS）口径，VE 不适用')
+            put_na('fj_pu_plan')
         else:
             qs_fj = (AdmissionData.objects
                      .filter(admission_major__admission_code__exam_type=exam_type,
@@ -259,40 +233,30 @@ class ExamParamCalculator:
             note_skips('fj_pu_plan', skipped)
             src = 'AdmissionData 聚合（命中 %d 行 / 跳过 %d 行）' % (len(vals), skipped)
             if vals:
-                put('fj_pu_plan', int(round(sum(vals))), S_COMPUTED, src, fj_formula)
+                put('fj_pu_plan', int(round(sum(vals))), S_COMPUTED, src)
             else:
-                put('fj_pu_plan', None, S_UNAVAILABLE, src, fj_formula,
-                    reason='库内无匹配计划行（GK %s %d 省内公办计划）' % (candidate_type, year))
+                put('fj_pu_plan', None, S_UNAVAILABLE, src)
 
         # ---------- #6 专科批总计划 + 增量（含 education_level='JC'） ----------
-        jc_formula = '_jc_plan_total(exam_type, ct, year)（内含 education_level="JC"）'
         if not is_gk:
-            put_na('jc_plan_total', formula=jc_formula,
-                   reason='专科批总计划（P_jc）为 GK（WL/LS）口径，VE 不适用')
-            put_na('jc_plan_delta',
-                   formula='_jc_plan_total(year) − _jc_plan_total(ref_year)',
-                   reason='专科批总计划（P_jc）为 GK（WL/LS）口径，VE 不适用')
+            put_na('jc_plan_total')
+            put_na('jc_plan_delta')
         else:
             v_year = ScoreRankConverter._jc_plan_total(exam_type, candidate_type, year)
             v_ref = ScoreRankConverter._jc_plan_total(exam_type, candidate_type, ref_year)
             if v_year is not None:
                 put('jc_plan_total', int(round(v_year)), S_COMPUTED,
-                    'ScoreRankConverter._jc_plan_total（OC-8）', jc_formula)
+                    'ScoreRankConverter._jc_plan_total（OC-8）')
             else:
-                put('jc_plan_total', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total',
-                    jc_formula, reason='库内无专科批计划数据（GK %s %d）' % (candidate_type, year))
+                put('jc_plan_total', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total')
             if v_year is not None and v_ref is not None:
                 put('jc_plan_delta', int(round(v_year - v_ref)), S_COMPUTED,
-                    'ScoreRankConverter._jc_plan_total（OC-8）',
-                    '_jc_plan_total(year) − _jc_plan_total(ref_year)')
+                    'ScoreRankConverter._jc_plan_total（OC-8）')
             else:
-                put('jc_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total',
-                    '_jc_plan_total(year) − _jc_plan_total(ref_year)',
-                    reason='任一参考年缺专科批计划数据')
+                put('jc_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total')
 
         # ---------- #7 上年二征降分计划（本笔不需要） ----------
-        put('second_round_plan_delta', None, S_NOT_NEEDED, '规格 §二 #7（K-2 已否决）', '-',
-            reason='规格 §二 #7：仅「公办双线」用，而 K-2 已否决')
+        put('second_round_plan_delta', None, S_NOT_NEEDED, '规格 §二 #7（K-2 已否决）')
 
         # ---------- #8 换算系数 k（复用 OC-8 convert_rank 的 diag，不重写公式） ----------
         st = {}
@@ -305,16 +269,12 @@ class ExamParamCalculator:
             k_pop = dg.get('k_pop')
             if k_pop is None:
                 put('k_conversion', None, S_NEEDS_MARK,
-                    "ScoreRankConverter.convert_rank(stats['diag'])",
-                    '两分量同缺 ⇒ k_plan 不可用；人数项亦不可得',
-                    reason='本科线位次与专科批计划双缺，且考生人数项不可得，须顾问人工审定')
+                    "ScoreRankConverter.convert_rank(stats['diag'])")
                 dg['k_mode'] = 'pop_only'
                 dg['k_used'] = None
             else:
                 _e = put('k_conversion', round(k_pop, 6), S_NEEDS_MARK,
-                         "ScoreRankConverter.convert_rank(stats['diag'])['k_pop']",
-                         'k_pop = (T(报考年) − T(参考年)) / T(参考年)（两分量同缺时退人数项，须审定）',
-                         reason='本科线位次与专科批计划双缺，k_plan 不可用；已退考生人数项，须顾问审定后方可用于生产换算')
+                         "ScoreRankConverter.convert_rank(stats['diag'])['k_pop']")
                 _e['k_mode'] = 'pop_only'
                 _e['k_plan'] = round(dg.get('k_plan') or 0.0, 6)   # 保留 0.0 供审计对照
                 dg['k_mode'] = 'pop_only'                          # :250-252 会把它回填进 diag
@@ -322,16 +282,11 @@ class ExamParamCalculator:
                 diag['notes']['k_fallback'] = 'pop_only'           # 写 derive 自己的 diag['notes']
         elif dg:
             put('k_conversion', round(k_used, 6), S_COMPUTED,          # 以下原样，勿改
-                "ScoreRankConverter.convert_rank(stats['diag'])",
-                'convert_rank(rank=1, from=year, to=ref_year) ⇒ diag["k_used"]（返回 rank 丢弃，k 与 rank 无关）')
+                "ScoreRankConverter.convert_rank(stats['diag'])")
         elif is_ve:
-            put_na('k_conversion',
-                   formula='convert_rank(rank=1, from=year, to=ref_year) ⇒ diag["k_used"]',
-                   reason='换算系数不可得（VE 无一分一段表／跨两年以上／无表）')
+            put_na('k_conversion')
         else:
-            put('k_conversion', None, S_UNAVAILABLE, 'ScoreRankConverter.convert_rank',
-                'convert_rank(rank=1, from=year, to=ref_year) ⇒ diag["k_used"]',
-                reason='换算系数不可得（VE 无一分一段表／跨两年以上／无表）')
+            put('k_conversion', None, S_UNAVAILABLE, 'ScoreRankConverter.convert_rank')
         for key in ('k_plan', 'k_plan_benke', 'k_plan_zhuanke', 'k_pop', 'k_suggest', 'k_used', 'k_mode'):
             v = dg.get(key)
             diag[key] = round(v, 6) if isinstance(v, (int, float)) else v
@@ -344,21 +299,16 @@ class ExamParamCalculator:
             _pv = dg.get(_pk) if dg else None
             if _pv is not None:
                 put(_pk, round(_pv, 6), S_COMPUTED,
-                    "ScoreRankConverter.convert_rank(stats['diag'])['%s']" % _pk, _src)
+                    "ScoreRankConverter.convert_rank(stats['diag'])['%s']" % _pk)
             elif is_ve:
-                put_na(_pk, formula="convert_rank(rank=1, from=year, to=ref_year) ⇒ diag['%s']" % _pk,
-                       reason='换算系数分量不可得（VE 无一分一段表／跨两年以上／无表）')
+                put_na(_pk)
             else:
-                put(_pk, None, S_UNAVAILABLE, 'ScoreRankConverter.convert_rank',
-                    "convert_rank(rank=1, from=year, to=ref_year) ⇒ diag['%s']" % _pk,
-                    reason='分量数据源缺失（本科线位次或专科批计划缺一 ⇒ 该分量为 None）')
+                put(_pk, None, S_UNAVAILABLE, 'ScoreRankConverter.convert_rank')
         # ---------- #9 公办常规线位次（顾问经验，本笔只占位） ----------
-        put('pub_regular_rank', None, S_MANUAL, '规格 §七-2（顾问凭经验估算）', '-',
-            reason='该量为顾问凭经验估算，9a 无可靠公式，不得编造')
+        put('pub_regular_rank', None, S_MANUAL, '规格 §七-2（顾问凭经验估算）')
 
         # ---------- #9b 不挑专业最低参考位次（顾问经验占位；规格 §二补遗，Lzy 2026-11-07 裁定） ----------
-        put('pub_low_rank', None, S_MANUAL, '规格 §二补遗（顾问凭经验估算）', '-',
-            reason='该量为顾问结合冷门专业/出省因素估算，无公式，不得编造；2023 年原文仅有分数无位次，可留空')
+        put('pub_low_rank', None, S_MANUAL, '规格 §二补遗（顾问凭经验估算）')
 
         # ---------- #10/#11/#12 VE 投档分（仅 VE；非 GS 若库内有值也可算，判据 10） ----------
         ve_base = None
@@ -372,11 +322,8 @@ class ExamParamCalculator:
         #    报考当年消费锚点必须取上一年审定值＋等位分换算，禁直取当年行。
 
         # #10 VE 公办平均投档分（专业级 mean；alt.school_level 院校级先均再均）
-        avg_formula = ("AVG(average_score) WHERE VE+ct+year + school_nature='PU'"
-                       "（每值先 float 再平均，禁先取整）")
         if not is_ve:
-            put_na('ve_pub_avg_score', formula=avg_formula,
-                   reason='VE 公办平均投档分口径，GK 不适用')
+            put_na('ve_pub_avg_score')
         else:
             qs_pu = ve_base.filter(admission_major__admission_code__university__school_nature='PU')
             avgs, skipped = cls._collect(qs_pu, 'average_score', positive=True)
@@ -384,22 +331,17 @@ class ExamParamCalculator:
             if avgs:
                 sl_mean, _n = cls._school_level_agg(qs_pu, 'average_score', 'mean')
                 put('ve_pub_avg_score', round(sum(avgs) / len(avgs), 2), S_COMPUTED,
-                    'AdmissionData 聚合（专业级命中 %d 行 / 跳过 %d 行）' % (len(avgs), skipped),
-                    avg_formula,
-                    alt={'school_level': round(sl_mean, 2) if sl_mean is not None else None})
+                    'AdmissionData 聚合（专业级命中 %d 行 / 跳过 %d 行）' % (len(avgs), skipped))
             else:
                 _why = ('当年录取未结束，投档数据尚未生成，本行无法推算；报考参考＝上一年审定值＋等位分换算'
                         if year >= datetime.now(timezone.utc).year else
                         '库内无数据（VE %s %d 公办平均分）' % (candidate_type, year))
                 put('ve_pub_avg_score', None, S_UNAVAILABLE,
-                    'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped, avg_formula,
-                    reason=_why)
+                    'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped)
 
         # #11 VE 公办最低投档分（专业级 min；alt.school_min / alt.p5_trimmed 三口径）
-        low_formula = "MIN(lowest_score) WHERE VE+ct+year + school_nature='PU'"
         if not is_ve:
-            put_na('ve_pub_low_score', formula=low_formula,
-                   reason='VE 公办最低投档分口径，GK 不适用')
+            put_na('ve_pub_low_score')
         else:
             qs_pu = ve_base.filter(admission_major__admission_code__university__school_nature='PU')
             lows, skipped = cls._collect(qs_pu, 'lowest_score', positive=True)
@@ -411,46 +353,32 @@ class ExamParamCalculator:
                 p5 = (lows_sorted[n_remove] if n_remove < len(lows) else lows_sorted[0])
                 gt, excl, cut_at = cls._gap_trimmed_min(lows_sorted)
                 put('ve_pub_low_score', int(round(lows_sorted[0])), S_COMPUTED,
-                    'AdmissionData 聚合（命中 %d 行 / 跳过 %d 行）' % (len(lows), skipped),
-                    low_formula,
-                    alt={'school_min': int(round(sl_min)) if sl_min is not None else None,
-                         'p5_trimmed': int(round(p5)),
-                         'gap_trimmed': gt,
-                         'gap_threshold': LOW_TAIL_GAP_THRESHOLD,
-                         'excluded_values': excl,
-                         'gap_cut_at': cut_at})
+                    'AdmissionData 聚合（命中 %d 行 / 跳过 %d 行）' % (len(lows), skipped))
             else:
                 _why = ('当年录取未结束，投档数据尚未生成，本行无法推算；报考参考＝上一年审定值＋等位分换算'
                         if year >= datetime.now(timezone.utc).year else
                         '库内无数据（VE %s %d 公办最低分）' % (candidate_type, year))
                 put('ve_pub_low_score', None, S_UNAVAILABLE,
-                    'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped, low_formula,
-                    reason=_why)
+                    'AdmissionData 聚合（命中 0 行 / 跳过 %d 行）' % skipped)
 
         # #12 VE 民办最低投档分
-        priv_formula = "MIN(lowest_score) WHERE VE+ct+year + school_nature='PR'"
         if not is_ve:
-            put_na('ve_priv_low_score', formula=priv_formula,
-                   reason='VE 民办最低投档分口径，GK 不适用')
+            put_na('ve_priv_low_score')
         else:
-            put_na('ve_priv_low_score', formula=priv_formula,
-                   reason='与省控线一致，不单设该量（Lzy 2026-11-06 裁定）')
+            put_na('ve_priv_low_score')
 
         # ---------- #13 分层边界（Lzy 2026-11-06 裁定「梯度边界」下线，不再落库） ----------
-        put_na('tier_boundary', formula='-',
-               reason='「梯度边界」下线：分层边界逐考生由 DeltaSafeMin + d_safe 计算，非年度参数（Lzy 2026-11-06 裁定）')
+        put_na('tier_boundary')
 
         # ---------- #14 考生人数变化项 k_pop（取自 #8 diag，只作建议默认不并入） ----------
         if dg.get('k_pop') is not None:
             put('k_pop', 0.0, S_COMPUTED,
-                "UAT-F 补充裁定（Lzy 2026-11-07）：建议值固定 0",
-                '文章仅 2023 年历史组使用人数项，其余年份不修正 ⇒ 建议值 0；实测人数变化率保留在 #8 diag["k_pop"] 供审计；顾问如判断某年需并入，审定 k_conversion 时一并考虑')
+                "UAT-F 补充裁定（Lzy 2026-11-07）：建议值固定 0")
         elif is_ve:
-            put_na('k_pop', formula='同 #8', reason='换算系数不可得（同 #8）')
+            put_na('k_pop')
         else:
             put('k_pop', None, S_UNAVAILABLE,
-                "ScoreRankConverter.convert_rank diag['k_pop']", '同 #8',
-                reason='换算系数不可得（同 #8）')
+                "ScoreRankConverter.convert_rank diag['k_pop']")
 
 
         # ---------- 文章逐项偏差对照（bench） ----------

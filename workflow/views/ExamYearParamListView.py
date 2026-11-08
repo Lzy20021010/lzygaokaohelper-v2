@@ -10,7 +10,7 @@ from ..permissions import WorkflowAccessPermission
 class ExamYearParamListView(BaseWorkflowView, generics.ListAPIView):
     """
     GET /workflow/api/exam-params/?exam_type=&candidate_type=&admission_year=&status=
-    列表（含 calc_snapshot 摘要与 params 明细）。CS/IA/SA 可读；AS 由 permission 拒绝。
+    列表（含 params 明细）。CS/IA/SA 可读；AS 由 permission 拒绝。
     """
     serializer_class = ExamYearParamSerializer
     permission_classes = [WorkflowAccessPermission]        # 🔴 只此一个，见 T-1
