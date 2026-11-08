@@ -4,7 +4,10 @@
 造数全部 `_TMP` 前缀/备注 + TestCase 事务回滚；不碰生产库、不调 LLM。
 数值锚点取自生产库实测（词 §六-4）：
   2023/2024 本科线位次 101225 / 111573；省内公办计划 17397 / 23548；
-  二征反解值 2465 / 3125 ⇒ 2024 常规线 = 111573 + 23548 − 3125 = 131996。
+  二征反解值：2022 年度 2465、2023 年度 3125。
+  🔴 UAT-N 口径：二征是「本年度」参数，y 年常规线扣的是 y−1 那一行
+  ⇒ 2023 常规线 = 101225 + 17397 − 2465(2022 行) = 116157；
+    2024 常规线 = 111573 + 23548 − 3125(2023 行) = 131996。
 """
 from io import StringIO
 
@@ -96,20 +99,28 @@ class UatMPubRankTest(TestCase):
         self.assertEqual(st0, 'unavailable')
         self.assertNotEqual(v0, 118622)
 
-        # ② 计划 17397（UG 10000 + JC 7397 ⇒ 证明"不限学历层次"），仍缺二征 ⇒ None
+        # ② 计划 17397（UG 10000 + JC 7397 ⇒ 证明"不限学历层次"）；二征未录入 ⇒ 按 0 计
+        #    🔴 UAT-N：二征不再降级 needs_mark，缺值按 0（Lzy「一般取建议值0」）
         self._mk_plan(2023, 10000, edu='UG')
         self._mk_plan(2023, 7397, edu='JC')
         v1, _s1, st1 = ExamParamCalculator._pub_regular(E, C, 2023)
-        self.assertIsNone(v1)
-        self.assertEqual(st1, 'needs_mark')
+        self.assertEqual(v1, 118622)          # 101225 + 17397 − 0
+        self.assertEqual(st1, 'computed')
 
-        # ③ 补二征审定值 2465 ⇒ 101225 + 17397 − 2465 = 116157
-        self._mk_param(2023, 'second_round_plan_delta',
+        # ③ 🔴 UAT-N：二征是「本年度」参数，2023 年常规线扣的是 2022 那一行
+        #    ⇒ 2465 必须造在 2022 行
+        self._mk_param(2022, 'second_round_plan_delta',
                        ExamYearParam.STATUS_REVIEWED, reviewed=2465, suggested=None)
         v2, src2, st2 = ExamParamCalculator._pub_regular(E, C, 2023)
-        self.assertEqual(v2, 116157)
+        self.assertEqual(v2, 116157)          # 101225 + 17397 − 2465
         self.assertEqual(st2, 'computed')
         self.assertIn('17397', src2)
+
+        # ④ 反向自证：当年行不影响当年（若实现误读 year 而非 year−1，此断言必红 ⇒ 108622）
+        self._mk_param(2023, 'second_round_plan_delta',
+                       ExamYearParam.STATUS_REVIEWED, reviewed=9999, suggested=None)
+        v3, _s3, _t3 = ExamParamCalculator._pub_regular(E, C, 2023)
+        self.assertEqual(v3, 116157)
 
     # ---------- T2 剔定向 ----------
     def test_t2_excludes_targeted_region(self):
@@ -124,7 +135,8 @@ class UatMPubRankTest(TestCase):
     # ---------- T3 递推 ----------
     def test_t3_historical_low_recursion(self):
         self._mk_plan(2024, PLAN_2024, edu='UG')
-        self._mk_param(2024, 'second_round_plan_delta',
+        # 🔴 UAT-N：2024 年常规线扣的是 2023 行（当年行不参与）
+        self._mk_param(2023, 'second_round_plan_delta',
                        ExamYearParam.STATUS_REVIEWED, reviewed=SEC_2024)
         self._mk_param(2023, 'pub_regular_rank',
                        ExamYearParam.STATUS_REVIEWED, reviewed=100000)
@@ -162,7 +174,8 @@ class UatMPubRankTest(TestCase):
     # ---------- T6 审定值优先 ----------
     def test_t6_reviewed_value_wins(self):
         self._mk_plan(2024, PLAN_2024, edu='UG')
-        self._mk_param(2024, 'second_round_plan_delta',
+        # 🔴 UAT-N：同上，2024 年消费 2023 行
+        self._mk_param(2023, 'second_round_plan_delta',
                        ExamYearParam.STATUS_REVIEWED, reviewed=SEC_2024)
         self._mk_param(2023, 'pub_regular_rank', ExamYearParam.STATUS_REVIEWED,
                        reviewed=30537, suggested=99999)
