@@ -27,6 +27,7 @@ from .BatchExportView import BatchExportView
 # 考情参数审定API（M4-3-OC-9c）
 from .ExamYearParamListView import ExamYearParamListView
 from .ExamYearParamReviewView import ExamYearParamReviewView
+from .ExamYearParamRecalcView import ExamYearParamRecalcView
 
 # 测试API
 from .TestWorkflowAPI import TestWorkflowAPI

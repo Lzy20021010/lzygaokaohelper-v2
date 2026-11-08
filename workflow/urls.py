@@ -38,6 +38,7 @@ urlpatterns = [
     # 考情参数审定API（M4-3-OC-9c）
     path('api/exam-params/', views.ExamYearParamListView.as_view(), name='exam-param-list'),
     path('api/exam-params/<int:pk>/review/', views.ExamYearParamReviewView.as_view(), name='exam-param-review'),
+    path('api/exam-params/recalculate/', views.ExamYearParamRecalcView.as_view(), name='exam-param-recalculate'),
 
     # 测试API端点
     path('api/test/', views.TestWorkflowAPI.as_view(), name='test-api'),

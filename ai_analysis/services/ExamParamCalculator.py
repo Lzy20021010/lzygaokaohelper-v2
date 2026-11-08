@@ -127,6 +127,76 @@ class ExamParamCalculator:
                         admission_year=year, batch_line='benke')
                 .values_list('score', 'cumulative').first())
 
+    # ---------- UAT-M：公办三线（常规 / 实际最低 / 历史最低参考） ----------
+
+    @classmethod
+    def _eff(cls, exam_type, candidate_type, year, key):
+        """读该键生效值：审定优先，否则建议值；无行返回 None（禁抛异常）。"""
+        from workflow.models import ExamYearParam as _E
+        row = _E.objects.filter(exam_type=exam_type, candidate_type=candidate_type,
+                                admission_year=year, param_key=key).first()
+        return row.effective_value if row is not None else None
+
+    @classmethod
+    def _fj_pu_plan(cls, exam_type, candidate_type, year):
+        """省内公办计划（PU + 福建，**不限学历层次**）。返回 (值, 命中行数, 跳过行数)。"""
+        qs = (AdmissionData.objects
+              .filter(admission_major__admission_code__exam_type=exam_type,
+                      admission_major__candidate_type=candidate_type,
+                      admission_major__admission_code__admission_year=year,
+                      admission_major__admission_code__university__school_nature='PU',
+                      admission_major__admission_code__university__region='福建'))
+        vals, skipped = cls._collect(qs, 'planned_enrollment', positive=False)
+        if not vals:
+            return None, 0, skipped
+        return sum(vals), len(vals), skipped
+
+    @classmethod
+    def _pub_regular(cls, exam_type, candidate_type, year):
+        """公办常规线位次 = 本科线位次 + 省内公办计划 − 上年本科二征降分计划。
+
+        返回 (value, source, status)；任一入参缺失 ⇒ value=None + 对应 status。
+        """
+        benke = cls._eff(exam_type, candidate_type, year, 'benke_line_rank')
+        if benke is None:
+            benke = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year)
+        plan, nrow, _sk = cls._fj_pu_plan(exam_type, candidate_type, year)
+        sec = cls._eff(exam_type, candidate_type, year, 'second_round_plan_delta')
+        if benke is None or not plan:
+            return None, ('本科线位次或省内公办计划缺失（命中 %d 行）' % nrow), S_UNAVAILABLE
+        if sec is None:
+            return None, '缺「上年本科二征降分计划」，无法扣减', S_NEEDS_MARK
+        src = ('本科线位次 %d + 省内公办计划 %d（%d 行） − 上年二征降分计划 %s'
+               % (int(benke), int(round(plan)), nrow, sec))
+        return int(round(benke + plan - sec)), src, S_COMPUTED
+
+    @classmethod
+    def _pub_actual_low(cls, exam_type, candidate_type, year):
+        """实际录取最低位次：省内公办专科(PU+福建+JC) 剔 target_region 非空后的最低分 → 位次。
+
+        返回 (value, source, status)。分数低于表内最低段 ⇒ 位次 None ⇒ unavailable（不编造）。
+        """
+        from django.db.models import Q
+        qs = (AdmissionData.objects
+              .filter(admission_major__admission_code__exam_type=exam_type,
+                      admission_major__candidate_type=candidate_type,
+                      admission_major__admission_code__admission_year=year,
+                      admission_major__admission_code__university__school_nature='PU',
+                      admission_major__admission_code__university__region='福建',
+                      admission_major__admission_code__university__education_level='JC')
+              .filter(Q(admission_major__target_region='') |
+                      Q(admission_major__target_region__isnull=True)))
+        lows, skipped = cls._collect(qs, 'lowest_score', positive=True)
+        if not lows:
+            return None, ('AdmissionData 命中 0 行 / 跳过 %d 行' % skipped), S_UNAVAILABLE
+        score = int(round(min(lows)))
+        rank = ScoreRankConverter.score_to_rank(score, exam_type, candidate_type, year)
+        if rank is None:
+            return None, ('最低分 %d 低于该年一分一段表最低段，无官方位次' % score), S_UNAVAILABLE
+        src = ('省内公办专科 %d 行（剔定向 %d 行跳过）最低分 %d → 位次 %d'
+               % (len(lows), skipped, score, int(rank)))
+        return int(rank), src, S_COMPUTED
+
     # ---------- 主入口 ----------
 
     @classmethod
@@ -255,8 +325,19 @@ class ExamParamCalculator:
             else:
                 put('jc_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total')
 
-        # ---------- #7 上年二征降分计划（本笔不需要） ----------
-        put('second_round_plan_delta', None, S_NOT_NEEDED, '规格 §二 #7（K-2 已否决）')
+        # ---------- #7 上年本科二征降分计划（UAT-M：Lzy 2026-11-08 裁定补回） ----------
+        # 🔴 语义：本行(year) 存「计算 year 年常规线所用的上年(year-1) 本科二征降分计划」。
+        # 🔴 数据源：库内无任何可算字段（AdmissionCode 无征求批次），只能人工录入审定值。
+        if not is_gk:
+            put_na('second_round_plan_delta')
+        else:
+            _sec_now = cls._eff(exam_type, candidate_type, year, 'second_round_plan_delta')
+            if _sec_now is None:
+                put('second_round_plan_delta', None, S_MANUAL,
+                    '人工录入：上年本科二征降分计划（库内无源，须按文章/考试院口径录入审定值）')
+            else:
+                put('second_round_plan_delta', _sec_now, S_MANUAL,
+                    '人工录入审定值：上年本科二征降分计划')
 
         # ---------- #8 换算系数 k（复用 OC-8 convert_rank 的 diag，不重写公式） ----------
         st = {}
@@ -304,11 +385,42 @@ class ExamParamCalculator:
                 put_na(_pk)
             else:
                 put(_pk, None, S_UNAVAILABLE, 'ScoreRankConverter.convert_rank')
-        # ---------- #9 公办常规线位次（顾问经验，本笔只占位） ----------
-        put('pub_regular_rank', None, S_MANUAL, '规格 §七-2（顾问凭经验估算）')
+        # ---------- #9 公办常规线位次（UAT-M 自动算） ----------
+        if not is_gk:
+            put_na('pub_regular_rank')
+        else:
+            _reg_v, _reg_src, _reg_st = cls._pub_regular(exam_type, candidate_type, year)
+            put('pub_regular_rank', _reg_v, _reg_st, _reg_src)
 
-        # ---------- #9b 不挑专业最低参考位次（顾问经验占位；规格 §二补遗，Lzy 2026-11-07 裁定） ----------
-        put('pub_low_rank', None, S_MANUAL, '规格 §二补遗（顾问凭经验估算）')
+        # ---------- #9b 实际录取最低位次（UAT-M 新键，自动算） ----------
+        if not is_gk:
+            put_na('pub_actual_low_rank')
+        else:
+            _act_v, _act_src, _act_st = cls._pub_actual_low(exam_type, candidate_type, year)
+            put('pub_actual_low_rank', _act_v, _act_st, _act_src)
+
+        # ---------- #9c 历史最低参考位次 = 当年常规 + (上年实际最低 − 上年常规) ----------
+        if not is_gk:
+            put_na('pub_low_rank')
+        else:
+            _reg_cur = params['pub_regular_rank']['value']
+            _reg_prev = cls._eff(exam_type, candidate_type, year - 1, 'pub_regular_rank')
+            if _reg_prev is None:
+                _reg_prev = cls._pub_regular(exam_type, candidate_type, year - 1)[0]
+            _act_prev = cls._eff(exam_type, candidate_type, year - 1, 'pub_actual_low_rank')
+            if _act_prev is None:
+                _act_prev = cls._pub_actual_low(exam_type, candidate_type, year - 1)[0]
+            if _reg_cur is None or _reg_prev is None or _act_prev is None:
+                put('pub_low_rank', None, S_NEEDS_MARK,
+                    '缺当年常规位次或上年(常规/实际最低)位次，无法递推')
+            elif _act_prev <= _reg_prev:
+                put('pub_low_rank', None, S_NEEDS_MARK,
+                    '上年实际最低位次(%s) 不大于上年常规位次(%s)，口径异常' % (_act_prev, _reg_prev))
+            else:
+                _low = int(round(_reg_cur + (_act_prev - _reg_prev)))
+                put('pub_low_rank', _low, S_COMPUTED,
+                    '当年常规 %d + (上年实际最低 %d − 上年常规 %d)'
+                    % (_reg_cur, _act_prev, _reg_prev))
 
         # ---------- #10/#11/#12 VE 投档分（仅 VE；非 GS 若库内有值也可算，判据 10） ----------
         ve_base = None
