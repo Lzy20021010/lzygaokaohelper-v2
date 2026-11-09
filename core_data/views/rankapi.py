@@ -2,6 +2,7 @@
 import math
 import logging
 
+from django.db.models import Q
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -41,6 +42,19 @@ BAND_QUOTA = (
 # 某档候选不足以填满配额时，缺口按此顺序补给其他仍有剩余的档：
 # 先补「稳」（决策主体），再补「保」（兜底主体），再补「冲」（可冲可不冲），最后才补「垫」（垫多无益）。
 BAND_REFILL_ORDER = ('stable', 'safe', 'rush', 'pillow')
+
+# ===== W14-3：招生类别派生口径 =====
+# project_name 是「招生项目名称」，一所院校可有多个项目，以后缀括号区分（RAG-META-CONTRACT 口径）。
+# 6 类为业务定稿（Lzy 2026-11-09 22:10）：乡镇林业站定向/国有林场定向 → 定向专业；面向某市 → 面向招生。
+# 匹配用 icontains 多关键字 OR，一条项目可同时命中多类（如「定向专业，高本贯通」）。
+CANDIDATE_CATEGORY_KEYWORDS = {
+    '高本贯通': ('高本贯通',),
+    '定向专业': ('定向专业', '国有林场定向', '乡镇林业站定向'),
+    '闽台合作': ('闽台合作',),
+    '中外合作': ('中外合作',),
+    '公费师范': ('公费师范',),
+    '面向招生': ('面向',),
+}
 
 
 def _pos_int(value):
@@ -299,6 +313,61 @@ def rank_recommend(request):
     if keyword:
         qs = qs.filter(admission_major__major__major_name__icontains=str(keyword).strip())
 
+    # ===== W14-3：新增筛选维度（旧键行为不变，全部可缺省）=====
+    def _as_list(v):
+        if not v:
+            return []
+        if isinstance(v, str):
+            return [v] if v.strip() else []
+        if isinstance(v, (list, tuple)):
+            return [str(x).strip() for x in v if str(x).strip()]
+        return []
+
+    region_types = _as_list(filters.get('region_type'))
+    if region_types:
+        qs = qs.filter(
+            admission_major__admission_code__university__region_type__in=region_types)
+
+    city_types = _as_list(filters.get('city_type'))
+    if city_types:
+        qs = qs.filter(
+            admission_major__admission_code__university__city_type__in=city_types)
+
+    cities = _as_list(filters.get('city'))
+    if cities:
+        qs = qs.filter(
+            admission_major__admission_code__university__city__in=cities)
+
+    major_category = str(filters.get('major_category') or '').strip()
+    if major_category:
+        qs = qs.filter(admission_major__major__major_category=major_category)
+
+    sub_category = str(filters.get('sub_category') or '').strip()
+    if sub_category:
+        qs = qs.filter(admission_major__major__sub_category=sub_category)
+
+    # 招生类别：project_name 后缀派生 ⇒ 只能 SQL 侧 OR 关键字（禁 Python 侧全表遍历）
+    cat_values = _as_list(filters.get('candidate_category'))
+    if cat_values:
+        cat_q = Q()
+        hit = False
+        for c in cat_values:
+            for kw in CANDIDATE_CATEGORY_KEYWORDS.get(c, ()):
+                cat_q |= Q(
+                    admission_major__admission_code__project_name__icontains=kw)
+                hit = True
+        if hit:
+            qs = qs.filter(cat_q)
+
+    # 综合关键词：院校名 / 专业名 / 招生项目名（与 major_keyword「只搜专业名」互补）
+    keyword_all = str(filters.get('keyword') or '').strip()
+    if keyword_all:
+        qs = qs.filter(
+            Q(admission_major__admission_code__university__name__icontains=keyword_all)
+            | Q(admission_major__major__major_name__icontains=keyword_all)
+            | Q(admission_major__admission_code__project_name__icontains=keyword_all)
+        )
+
     # tuition_max / planned_min：六字段皆 CharField，禁止 SQL 侧比较，一律 Python 侧转数值
     tuition_max = _to_float(filters.get('tuition_max'))
     planned_min = _pos_int(filters.get('planned_min'))
@@ -389,12 +458,16 @@ def rank_recommend(request):
                 'school_nature': uni.school_nature,
                 'region': uni.region,
                 'city': uni.city,
+                'region_type': uni.region_type,
+                'city_type': uni.city_type,
             },
             'major': {
                 'name': am.major.major_name if am.major_id else None,
                 'direction': am.major_direction or None,
                 'target_region': am.target_region or None,
                 'candidate_type_display': am.get_candidate_type_display(),
+                'major_category': am.major.major_category if am.major_id else None,
+                'sub_category': am.major.sub_category if am.major_id else None,
             },
             'latest': _latest_dict(latest, year),
             'history': [_history_row(d, y) for y, _mid, d in hist],

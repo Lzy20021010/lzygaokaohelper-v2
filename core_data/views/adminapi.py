@@ -454,3 +454,45 @@ def preference_options_api(request):
             'major_tree_full': major_tree_full,
         },
     })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def filter_options_api(request):
+    """W14-3：候选池筛选选项 + 地域偏好反推表。
+
+    🔴 值域取自模型 choices 与库内实际值，禁前端硬编码。
+    🔴 University.Meta.ordering=['school_code'] 会把 ordering 列并入 SELECT 使 .distinct() 失效，
+       故所有去重查询必须显式 .order_by() 覆盖（本项目已知坑，勿删）。
+    """
+    from core_data.models import University
+    from .rankapi import CANDIDATE_CATEGORY_KEYWORDS
+
+    region_types = [{'label': label, 'value': value}
+                    for value, label in University.REGION_TYPE_CHOICES]
+    city_types = [{'label': label, 'value': value}
+                  for value, label in University.CITY_TYPE_CHOICES]
+
+    rt_by_prv = {}
+    for prv, rt in (University.objects.exclude(region='')
+                    .values_list('region', 'region_type')
+                    .distinct().order_by('region', 'region_type')):
+        rt_by_prv.setdefault(prv, []).append(rt)
+
+    ct_by_city = {}
+    for city, ct in (University.objects.exclude(city='')
+                     .exclude(city_type__isnull=True).exclude(city_type='')
+                     .values_list('city', 'city_type')
+                     .distinct().order_by('city', 'city_type')):
+        ct_by_city.setdefault(city, []).append(ct)
+
+    return Response({
+        'success': True,
+        'data': {
+            'candidate_categories': list(CANDIDATE_CATEGORY_KEYWORDS.keys()),
+            'city_type_by_city': ct_by_city,
+            'city_types': city_types,
+            'region_type_by_province': rt_by_prv,
+            'region_types': region_types,
+        },
+    })
