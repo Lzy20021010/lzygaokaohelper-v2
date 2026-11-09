@@ -31,6 +31,9 @@ urlpatterns = [
     path('api/plans/<int:pk>/rollback/', views.PlanRollbackView.as_view(), name='plan-rollback'),
     path('api/plans/<int:pk>/copy/', views.PlanCopyView.as_view(), name='plan-copy'),
     path('api/plans/<int:pk>/report/', views.PlanExportView.as_view(), name='plan-report'),
+    # B 方案 BE-4：参考数据依据漂移检测与显式重算
+    path('api/plans/<int:pk>/ref-basis-check/', views.RefBasisCheckView.as_view(), name='plan-ref-basis-check'),
+    path('api/plans/<int:pk>/recalc-ref/', views.RefRecalcView.as_view(), name='plan-recalc-ref'),
     
     # 批量操作API
     path('api/plans/batch-export/', views.BatchExportView.as_view(), name='batch-export'),

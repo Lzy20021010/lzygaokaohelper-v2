@@ -31,3 +31,4 @@ from .ExamYearParamRecalcView import ExamYearParamRecalcView
 
 # 测试API
 from .TestWorkflowAPI import TestWorkflowAPI
+from .RefBasisView import RefBasisCheckView, RefRecalcView
