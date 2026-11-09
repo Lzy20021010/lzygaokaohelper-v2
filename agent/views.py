@@ -1,0 +1,55 @@
+# -*- coding: utf-8 -*-
+"""W14-4 · 全局指令端点。"""
+import logging
+
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from workflow.models import Student
+
+from .command import parse_command
+
+logger = logging.getLogger(__name__)
+
+
+class CommandView(APIView):
+    """POST /agent/api/command/
+
+    🔴 只解析不执行：返回动作列表，前端应用到编辑区后由用户显式保存。
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        text = str(request.data.get('text') or '').strip()
+        if not text:
+            return Response({'success': False, 'message': '指令文本为空'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if len(text) > 1000:
+            return Response({'success': False, 'message': '指令文本超过 1000 字'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        raw_sid = request.data.get('student_id')
+        try:
+            student_id = int(raw_sid)
+        except (TypeError, ValueError):
+            return Response({'success': False, 'message': 'student_id 非法'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if not Student.objects.filter(pk=student_id).exists():
+            return Response({'success': False, 'message': '考生不存在'},
+                            status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            current_count = int(request.data.get('current_count') or 0)
+        except (TypeError, ValueError):
+            current_count = 0
+
+        result = parse_command(text, student_id, current_count)
+        logger.info('agent.command', extra={
+            'student_id': student_id,
+            'ops': [a['op'] for a in result['actions']],
+            'user': getattr(request.user, 'username', None),
+        })
+        return Response({'success': True, **result}, status=status.HTTP_200_OK)
