@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core_data.models import (AdmissionCode, AdmissionData, ScoreRankTable)
+from core_data.services.ref_data import calc_ref_rank, calc_ref_score
 
 logger = logging.getLogger(__name__)
 
@@ -131,47 +132,6 @@ def _prev_dict(d, year):
     }
 
 
-def _calc_ref_rank(prev_d, student_rank, exam_type, candidate_type, data_year, mode):
-    """{Y}参考位次 = round(前一年投档位次 × 考生位次 / convert_rank(考生位次, Y→Y-1))。
-
-    🔴 只调【正向】convert_rank（把考生搬到往年）。反向调 convert_rank(前一年位次, Y-1→Y)
-       会让 k 的分母从 T(Y-1) 变成 T(Y)，本例差约 0.5%，结果是「参考位次说能冲、档位却是保」
-       的自相矛盾。用等价变形只调一次正向，档位与参考位次共用一个 k。
-    VE 无一分一段表（convert_rank 内部直接返回 None）⇒ 一律 None。
-    """
-    if prev_d is None or student_rank is None or data_year is None or mode != 'rank':
-        return None
-    if exam_type != 'GK':
-        return None
-    prev_rank = _pos_int(prev_d.admission_rank)
-    if prev_rank is None:
-        return None
-    try:
-        from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
-        r_eq = ScoreRankConverter.convert_rank(
-            int(student_rank), exam_type, candidate_type, data_year, data_year - 1)
-    except Exception:
-        return None
-    if not r_eq:
-        return None
-    return int(round(prev_rank * (float(student_rank) / float(r_eq))))
-
-
-def _calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
-    """{Y} 参考最低分 = 把「{Y} 参考位次」按 {Y}（报考当年）一分一段表反查分数。
-
-    🔴 只查表、不换算：ref_rank 已是折算后的等效位次，**禁止传 from_year**（会二次换算）。
-    VE 无一分一段表、ref_rank 为空、当年无分段表、位次超出表内累计 ⇒ 返回 None（不编造）。
-    """
-    if ref_rank is None or exam_type != 'GK' or data_year is None:
-        return None
-    try:
-        from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
-        val = ScoreRankConverter.rank_to_score(
-            int(ref_rank), exam_type, candidate_type, data_year)
-        return int(val) if val is not None else None
-    except Exception:
-        return None
 
 
 @api_view(['POST'])
@@ -413,7 +373,9 @@ def rank_recommend(request):
 
         prev_slot = slot['history'].get(data_year - 1)
         prev_d = prev_slot[1] if prev_slot else None
-        ref_rank = _calc_ref_rank(prev_d, student_rank, exam_type, candidate_type, data_year, mode)
+        ref_rank = calc_ref_rank(
+            _pos_int(prev_d.admission_rank) if prev_d is not None else None,
+            student_rank, exam_type, candidate_type, data_year, mode)
 
         hist = sorted((y, mid, d) for y, (mid, d) in slot['history'].items())
         items.append({
@@ -444,7 +406,7 @@ def rank_recommend(request):
             'major_code': am.major_code,
             'prev_year': _prev_dict(prev_d, data_year - 1) if prev_d else None,
             'ref_rank': ref_rank,
-            'ref_score': _calc_ref_score(ref_rank, exam_type, candidate_type, data_year),
+            'ref_score': calc_ref_score(ref_rank, exam_type, candidate_type, data_year),
             '_sort_metric': sort_metric,
             '_sort_name': uni.name or '',
         })

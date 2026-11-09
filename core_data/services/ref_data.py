@@ -1,0 +1,180 @@
+"""{Y} 参考位次 / 参考最低分 的唯一实现 ＋ 跨年取数（B 方案 BE-1）。
+
+原实现位于 core_data/views/rankapi.py 的 `_calc_ref_rank` / `_calc_ref_score`，
+AI 方案生成侧（PlanGenerator / agent / 迁移命令）需要同一套口径，故上移为公共函数，
+rankapi 改为 import 调用。🔴 禁止再复制第二份。
+"""
+from core_data.models import AdmissionData, AdmissionMajorCode
+from django.db.models import Q
+
+
+def calc_ref_rank(prev_rank, student_rank, exam_type, candidate_type, data_year,
+                  mode='rank', stats=None):
+    """{Y}参考位次 = round(前一年投档位次 × 考生位次 / convert_rank(考生位次, Y→Y-1))。
+
+    🔴 只调【正向】convert_rank（把考生搬到往年）。反向调 convert_rank(前一年位次, Y-1→Y)
+       会让 k 的分母从 T(Y-1) 变成 T(Y)，本例差约 0.5%，结果是「参考位次说能冲、档位却是保」
+       的自相矛盾。用等价变形只调一次正向，档位与参考位次共用一个 k。
+    VE 无一分一段表（convert_rank 内部直接返回 None）⇒ 一律 None。
+
+    Args:
+        prev_rank: 前一年投档位次（int 或 None；调用方负责从 CharField 解析）
+        stats: 可选 dict。传入时回填 `stats['k_used']`（本次换算实算的 k，6 位小数；
+               算不出时写 None）与 `stats['diag']`（convert_rank 的诊断项）。
+               🔴 仅写出参，不参与任何判定，不改变返回值。
+    """
+    if prev_rank is None or student_rank is None or data_year is None or mode != 'rank':
+        return None
+    if exam_type != 'GK':
+        return None
+    diag = {}
+    try:
+        from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
+        r_eq = ScoreRankConverter.convert_rank(
+            int(student_rank), exam_type, candidate_type, data_year, data_year - 1,
+            stats=diag)
+    except Exception:
+        return None
+    if isinstance(stats, dict):
+        stats['k_used'] = (diag.get('diag') or {}).get('k_used')
+        stats['diag'] = diag
+    if not r_eq:
+        return None
+    return int(round(prev_rank * (float(student_rank) / float(r_eq))))
+
+
+def calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
+    """{Y} 参考最低分 = 把「{Y} 参考位次」按 {Y}（报考当年）一分一段表反查分数。
+
+    🔴 只查表、不换算：ref_rank 已是折算后的等效位次，**禁止传 from_year**（会二次换算）。
+    VE 无一分一段表、ref_rank 为空、当年无分段表、位次超出表内累计 ⇒ 返回 None（不编造）。
+    """
+    if ref_rank is None or exam_type != 'GK' or data_year is None:
+        return None
+    try:
+        from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
+        val = ScoreRankConverter.rank_to_score(
+            int(ref_rank), exam_type, candidate_type, data_year)
+        return int(val) if val is not None else None
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- 跨年取数
+
+COMBO_FIELDS = ('university_id', 'major_id', 'candidate_type',
+                'major_direction', 'target_region')
+
+
+def row_combo(am):
+    """招生专业行的跨年匹配键 `(university_id, major_id, candidate_type,
+    major_direction, target_region)`。
+
+    🔴 `project_code`（招生代码）**按年重编**：8329 在 2023=三亚航空、2024=眉山药科、
+       2025=南京铁道。拿它跨年匹配会**静默错配到另一所学校**，既不为空也不报错。
+    🔴 禁用 `(project_code, major_code)` 作跨年键。同一学校同一专业的跨年锚点只有本函数。
+
+    `am` 必须是 AdmissionMajorCode 实例（需 `select_related('admission_code')`）。
+    """
+    if am is None:
+        return None
+    ac = getattr(am, 'admission_code', None)
+    return (
+        int(ac.university_id) if ac is not None and ac.university_id else None,
+        int(am.major_id) if am.major_id else None,
+        (am.candidate_type or '').strip(),
+        (am.major_direction or '').strip(),
+        (am.target_region or '').strip(),
+    )
+
+
+def load_year_data(am, year):
+    """按 `row_combo(am)` ＋ `year` 取**指定年份**的招生数据行。
+
+    🔴 `AdmissionData` **没有年份字段**，年份只能经
+       `AdmissionMajorCode.admission_code.admission_year` 过滤。
+       ⇒ **严禁** `AdmissionData.objects.filter(admission_major=major).first()`
+       这种无年份取行 —— 表内一旦按年堆多行，取到哪年就是不确定的。
+
+    Args:
+        am: 基准 AdmissionMajorCode（提供 combo）
+        year: 目标招生年份（int）
+
+    Returns:
+        dict 或 None。键固定为：
+        `am_id` / `ad_id` / `admission_year` / `planned_enrollment` /
+        `admission_rank` / `lowest_score` / `highest_score` / `average_score` /
+        `tuition_fee` / `remarks` / `ambiguous`
+        数值字段解析失败或缺失时为 None（**不填 0、不猜**）；
+        `tuition_fee` / `remarks` 原样透传（CharField，由调用方决定 str/parse）。
+        同 combo 同年在库里存在多行时取 `id` 最小者并在 `ambiguous=True` 标记。
+    """
+    if am is None or year is None:
+        return None
+    key = row_combo(am)
+    if key is None or key[0] is None or key[1] is None:
+        return None
+    cond = Q(admission_code__admission_year=year,
+             admission_code__university_id=key[0],
+             major_id=key[1],
+             candidate_type=key[2])
+    # 🔴 major_direction / target_region 在库里是 3 态（NULL / 空串 / 值）：实测
+    #    24,057 行中 direction 为 NULL 23,395 行、target_region 为 NULL 23,493 行，空串 0 行。
+    #    row_combo 已把 None 归一为空串，故空键必须同时匹配 NULL 与空串，
+    #    否则等值空串条件在 MySQL 下匹配 0 行（VERIFY-19 三态不可跳过）。
+    for _f, _v in (('major_direction', key[3]), ('target_region', key[4])):
+        if _v:
+            cond &= Q(**{_f: _v})
+        else:
+            cond &= (Q(**{_f: ''}) | Q(**{_f + '__isnull': True}))
+    cand = (AdmissionMajorCode.objects
+            .filter(cond)
+            .select_related('admission_code')
+            .order_by('id'))
+    # 🔴 必须显式 order_by('id')：Meta.ordering 的列会被并入 SELECT，
+    #    在需要去重时会让 .distinct() 失效。
+    picked = None
+    extra = 0
+    for m in cand:
+        row = (AdmissionData.objects.filter(admission_major=m).order_by('id').first())
+        if row is None:
+            continue
+        if picked is None:
+            picked = (m, row)
+        else:
+            extra += 1
+    if picked is None:
+        return None
+    m, row = picked
+    return {
+        'am_id': m.id,
+        'ad_id': row.id,
+        'admission_year': year,
+        'planned_enrollment': _as_int(getattr(row, 'planned_enrollment', None)),
+        'admission_rank': _as_int(getattr(row, 'admission_rank', None)),
+        'lowest_score': _as_float(getattr(row, 'lowest_score', None)),
+        'highest_score': _as_float(getattr(row, 'highest_score', None)),
+        'average_score': _as_float(getattr(row, 'average_score', None)),
+        'tuition_fee': getattr(row, 'tuition_fee', None),
+        'remarks': getattr(row, 'remarks', None),
+        'ambiguous': extra > 0,
+    }
+
+
+def _as_int(v):
+    """CharField/数值混存 → int；解析不出返回 None（不填 0）。"""
+    if v is None or v == '':
+        return None
+    try:
+        return int(float(str(v).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_float(v):
+    if v is None or v == '':
+        return None
+    try:
+        return float(str(v).strip())
+    except (TypeError, ValueError):
+        return None
