@@ -157,6 +157,23 @@ def _calc_ref_rank(prev_d, student_rank, exam_type, candidate_type, data_year, m
     return int(round(prev_rank * (float(student_rank) / float(r_eq))))
 
 
+def _calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
+    """{Y} 参考最低分 = 把「{Y} 参考位次」按 {Y}（报考当年）一分一段表反查分数。
+
+    🔴 只查表、不换算：ref_rank 已是折算后的等效位次，**禁止传 from_year**（会二次换算）。
+    VE 无一分一段表、ref_rank 为空、当年无分段表、位次超出表内累计 ⇒ 返回 None（不编造）。
+    """
+    if ref_rank is None or exam_type != 'GK' or data_year is None:
+        return None
+    try:
+        from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
+        val = ScoreRankConverter.rank_to_score(
+            int(ref_rank), exam_type, candidate_type, data_year)
+        return int(val) if val is not None else None
+    except Exception:
+        return None
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def rank_recommend(request):
@@ -427,6 +444,7 @@ def rank_recommend(request):
             'major_code': am.major_code,
             'prev_year': _prev_dict(prev_d, data_year - 1) if prev_d else None,
             'ref_rank': ref_rank,
+            'ref_score': _calc_ref_score(ref_rank, exam_type, candidate_type, data_year),
             '_sort_metric': sort_metric,
             '_sort_name': uni.name or '',
         })
