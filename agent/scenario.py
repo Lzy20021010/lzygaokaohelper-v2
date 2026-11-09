@@ -22,7 +22,7 @@ from . import hitl
 from .state import STATUS_PENDING_GENERATION
 from .statemachine import assert_can_write
 from core_data.services.ref_data import (
-    calc_ref_rank, calc_ref_score, load_year_data, row_combo)
+    calc_ref_rank, calc_ref_score, fmt_num, load_year_data, row_combo)
 
 logger = logging.getLogger(__name__)
 
@@ -91,15 +91,14 @@ def _enrich_item(item, am, student, exam_year):
             str(am.major.major_name) if am.major else
             (str(am.major_direction) if am.major_direction else None)),
         'major_direction': str(am.major_direction) if am.major_direction else None,
-        'plan_y': str((d_y or {}).get('planned_enrollment')) if (d_y or {}).get('planned_enrollment') else None,
-        'plan_prev': str((d_prev or {}).get('planned_enrollment')) if (d_prev or {}).get('planned_enrollment') else None,
-        'prev_highest': str((d_prev or {}).get('highest_score')) if (d_prev or {}).get('highest_score') else None,
-        'prev_lowest': str((d_prev or {}).get('lowest_score')) if (d_prev or {}).get('lowest_score') else None,
-        'prev_average': str((d_prev or {}).get('average_score')) if (d_prev or {}).get('average_score') else None,
-        'prev_rank': str((d_prev or {}).get('admission_rank')) if (d_prev or {}).get('admission_rank') else None,
+        'plan_y': fmt_num((d_y or {}).get('planned_enrollment')),
+        'plan_prev': fmt_num((d_prev or {}).get('planned_enrollment')),
+        'prev_highest': fmt_num((d_prev or {}).get('highest_score')),
+        'prev_lowest': fmt_num((d_prev or {}).get('lowest_score')),
+        'prev_average': fmt_num((d_prev or {}).get('average_score')),
+        'prev_rank': fmt_num((d_prev or {}).get('admission_rank')),
         'ref_rank': ref_rank,
         'ref_score': ref_score,
-        'latest_rank': str((d_y or {}).get('admission_rank')) if (d_y or {}).get('admission_rank') else None,
         'admission_major_id': int(am.id),
         'admission_data_id': (d_y or {}).get('ad_id'),
     })

@@ -1321,7 +1321,6 @@ class HungarianPlanGenerator:
                 'remarks': str(d_y.remarks) if d_y is not None and d_y.remarks else None,
 
                 # 审计/回查
-                'latest_rank': str(d_y.admission_rank) if d_y is not None and d_y.admission_rank else None,
                 'admission_major_id': int(major.id),
                 'admission_data_id': int(d_y.id) if d_y is not None else None,
 
