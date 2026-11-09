@@ -178,3 +178,26 @@ def _as_float(v):
         return float(str(v).strip())
     except (TypeError, ValueError):
         return None
+
+
+def fmt_num(v):
+    """数值 → 展示字符串：整数值不留 ".0"，小数去尾零；空 → None。
+
+    录取库的分数/位次/计划字段均为 CharField，经 `_as_float` 后变 float，
+    直接 str() 会产出 "646.0"，前端按原样渲染。
+    ⇒ 凡经 load_year_data 取值、要写进 content 的数值一律走本函数，
+      **禁 `str()` / f-string 直转**。
+    """
+    if v is None or v == '' or isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return str(v)
+    f = _as_float(v)
+    if f is None:
+        s = str(v).strip()
+        return s or None
+    if f != f or f in (float('inf'), float('-inf')):
+        return None
+    if f.is_integer():
+        return str(int(f))
+    return ('%.4f' % f).rstrip('0').rstrip('.') or None

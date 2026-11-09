@@ -31,7 +31,7 @@ from django.utils import timezone
 
 from core_data.models import AdmissionData, AdmissionMajorCode
 from core_data.services.ref_data import (
-    calc_ref_rank, calc_ref_score, load_year_data, row_combo)
+    calc_ref_rank, calc_ref_score, fmt_num, load_year_data, row_combo)
 from workflow.models import Plan, Student
 
 SCHEMA_VERSION = 2
@@ -62,6 +62,11 @@ def _s(v):
 def _md5(obj):
     return hashlib.md5(
         json.dumps(obj, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
+
+
+def _norm(v):
+    """比较用归一：None 与 '' 视为同一空值，其余转 str 去首尾空白。"""
+    return '' if v is None else str(v).strip()
 
 
 def classify_row(row):
@@ -203,18 +208,17 @@ def build_row(row, cls, am, student, year):
         'city': _s(uni.city) if uni else None,
         'candidate_type': ctype,
         'major_code': _s(am.major_code),
-        'major_name': _s(am.major.major_name) if am.major else (
-            _s(am.major_direction) or out.get('major_name')),
-        'major_direction': _s(am.major_direction),
-        'plan_y': _s((d_y or {}).get('planned_enrollment')),
-        'plan_prev': _s((d_prev or {}).get('planned_enrollment')),
-        'prev_highest': _s((d_prev or {}).get('highest_score')),
-        'prev_lowest': _s((d_prev or {}).get('lowest_score')),
-        'prev_average': _s((d_prev or {}).get('average_score')),
-        'prev_rank': _s((d_prev or {}).get('admission_rank')),
+        'major_name': (_s(am.major.major_name) if am.major else None)
+                      or _s(am.major_direction) or _s(out.get('major_name')),
+        'major_direction': _s(am.major_direction) or _s(out.get('major_direction')),
+        'plan_y': fmt_num((d_y or {}).get('planned_enrollment')),
+        'plan_prev': fmt_num((d_prev or {}).get('planned_enrollment')),
+        'prev_highest': fmt_num((d_prev or {}).get('highest_score')),
+        'prev_lowest': fmt_num((d_prev or {}).get('lowest_score')),
+        'prev_average': fmt_num((d_prev or {}).get('average_score')),
+        'prev_rank': fmt_num((d_prev or {}).get('admission_rank')),
         'ref_rank': ref_rank,
         'ref_score': ref_score,
-        'latest_rank': _s((d_y or {}).get('admission_rank')),
         'admission_major_id': int(am.id),
         'admission_data_id': (d_y or {}).get('ad_id'),
     })
@@ -251,6 +255,7 @@ def migrate_content(plan, student, force=False):
         return content, {'cls': cls, 'rows': len(rows), 'skipped': True}, False
 
     new_rows, missing_all = [], Counter()
+    changed_all, chg_cells = Counter(), 0
     hit_prev = 0
     for r in rows:
         rc = classify_row(r)
@@ -259,6 +264,11 @@ def migrate_content(plan, student, force=False):
         new_rows.append(nr)
         for k in miss:
             missing_all[k] += 1
+        if isinstance(r, dict):
+            for k in TARGET_KEYS:
+                if _norm(r.get(k)) != _norm(nr.get(k)):
+                    changed_all[k] += 1
+                    chg_cells += 1
         if nr.get('prev_rank'):
             hit_prev += 1
 
@@ -281,7 +291,8 @@ def migrate_content(plan, student, force=False):
     report = {
         'cls': cls,
         'rows': len(rows),
-        'changed_keys': len(TARGET_KEYS),
+        'changed_keys': dict(changed_all),   # 键 → 发生变化的行数（真实统计，非常量）
+        'chg_cells': chg_cells,
         'missing': dict(missing_all),
         'prev_hit': hit_prev,
         'year': year,
@@ -307,25 +318,25 @@ class Command(BaseCommand):
         if opts['rollback']:
             return self._rollback(plans, execute=opts['execute'])
 
-        hdr = ('id', 'cls', 'rows', 'chg', 'miss', 'prev', 'year')
-        self.stdout.write('%-5s %-6s %-5s %-5s %-26s %-8s %-6s' % hdr)
-        self.stdout.write('-' * 68)
+        hdr = ('id', 'cls', 'rows', 'chg', 'cells', 'prev', 'year')
+        self.stdout.write('%-5s %-6s %-5s %-5s %-6s %-9s %-6s' % hdr)
+        self.stdout.write('-' * 48)
 
         total = dict(plans=0, rows=0, skipped=0, changed=0)
+        detail = []
         for p in plans:
             st = Student.objects.filter(pk=p.student_id).first()
             new_c, rep, changed = migrate_content(p, st, force=opts['force'])
             miss = rep.get('missing') or {}
-            miss_s = ','.join('%s:%d' % (k, v) for k, v in sorted(miss.items())) or '-'
-            if len(miss_s) > 26:
-                miss_s = miss_s[:23] + '...'
-            self.stdout.write('%-5d %-6s %-5d %-5d %-26s %-8s %-6s' % (
+            chg = rep.get('changed_keys') or {}
+            self.stdout.write('%-5d %-6s %-5d %-5d %-6d %-9s %-6s' % (
                 p.id, rep.get('cls'), rep.get('rows', 0),
-                len(TARGET_KEYS) if changed else 0,
-                miss_s,
+                len(chg), rep.get('chg_cells', 0),
                 '%d/%d' % (rep.get('prev_hit', 0), rep.get('rows', 0)),
                 rep.get('year'),
             ))
+            if changed:
+                detail.append((p.id, rep.get('cls'), miss, chg))
             total['plans'] += 1
             total['rows'] += rep.get('rows', 0)
             if rep.get('skipped'):
@@ -333,9 +344,18 @@ class Command(BaseCommand):
             if changed:
                 total['changed'] += 1
 
-        self.stdout.write('-' * 68)
+        self.stdout.write('-' * 48)
         self.stdout.write('plans=%d rows=%d changed=%d skipped=%d' % (
             total['plans'], total['rows'], total['changed'], total['skipped']))
+
+        if detail:
+            self.stdout.write('')
+            self.stdout.write('--- 明细（键:行数，不截断） ---')
+            for pid, cls, miss, chg in detail:
+                miss_s = ' '.join('%s:%d' % (k, v) for k, v in sorted(miss.items())) or '-'
+                chg_s = ' '.join('%s:%d' % (k, v) for k, v in sorted(chg.items())) or '-'
+                self.stdout.write('P%-4d %-4s miss %s' % (pid, cls, miss_s))
+                self.stdout.write('       chg  %s' % chg_s)
 
         if not opts['execute']:
             self.stdout.write(self.style.WARNING(
@@ -354,9 +374,8 @@ class Command(BaseCommand):
                 Plan.objects.filter(pk=p.id).update(content=new_c)
             p.refresh_from_db()
             after = _md5(p.content)
-            legacy_ok = json.dumps(p.content.get('content_legacy'), sort_keys=True,
-                                   ensure_ascii=False) == json.dumps(
-                p.content.get('content_legacy'), sort_keys=True, ensure_ascii=False)
+            # 🔴 备份保真：content_legacy 的 md5 必须等于迁移前 content 的 md5
+            legacy_ok = _md5(p.content.get('content_legacy')) == before
             rows_ok = len(p.content.get('optimal_plan') or []) == rep.get('rows')
             self.stdout.write('P%-3d %s -> %s rows_ok=%s legacy=%s' % (
                 p.id, before[:8], after[:8], rows_ok, 'Y' if legacy_ok else 'N'))
