@@ -408,15 +408,36 @@ def preference_options_api(request):
     # UAT-R5[(一)<2>]：大类→小类→专业三级树（数据源＝MajorCatalog 专科目录 19 大类/97 小类/802 专业；
     # 本科目录源数据未入库，导入后另笔扩展，不在本笔范围）
     tree: dict = {}
-    for cat, sub, name in MajorCatalog.objects.exclude(major_name='').values_list(
-        'major_category', 'sub_category', 'major_name'
+    codes: dict = {}
+    for cat, sub, name, code in MajorCatalog.objects.exclude(major_name='').values_list(
+        'major_category', 'sub_category', 'major_name', 'major_code'
     ):
         tree.setdefault(cat, {}).setdefault(sub, set()).add(name)
+        # W14-1：键用 (小类, 专业名) 而非专业名——同名专业可能跨小类，禁按名字全局覆盖
+        codes[(sub, name)] = (code or '').strip()
     major_tree = [
         {
             'name': cat,
             'subs': [
                 {'name': sub, 'majors': sorted(names)}
+                for sub, names in sorted(subs.items())
+            ],
+        }
+        for cat, subs in sorted(tree.items())
+    ]
+    # W14-1：树形展示用（带 6 位专业目录代码）。与 major_tree 同源同序，后端一次算好，
+    # 避免前端二次拼装。条目结构 {name, code}；无代码时 code 为空串（不写 null）。
+    major_tree_full = [
+        {
+            'name': cat,
+            'subs': [
+                {
+                    'name': sub,
+                    'majors': [
+                        {'name': n, 'code': codes.get((sub, n), '')}
+                        for n in sorted(names)
+                    ],
+                }
                 for sub, names in sorted(subs.items())
             ],
         }
@@ -430,5 +451,6 @@ def preference_options_api(request):
             'provinces': provinces,
             'cities_by_province': cities_by_province,
             'major_tree': major_tree,
+            'major_tree_full': major_tree_full,
         },
     })
