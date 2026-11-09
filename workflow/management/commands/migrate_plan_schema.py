@@ -120,11 +120,16 @@ def resolve_am(row, cls, year):
         if not code or not mc:
             return None
         short = mc[len(code):] if mc.startswith(code) else (mc[-3:] if len(mc) > 3 else mc)
-        return (AdmissionMajorCode.objects
-                .filter(admission_code__admission_year=year,
-                        admission_code__project_code=code,
-                        major_code=short)
-                .select_related('admission_code', 'admission_code__university', 'major')
+        qs = AdmissionMajorCode.objects.filter(
+            admission_code__admission_year=year,
+            admission_code__project_code=code,
+            major_code=short)
+        # 🔴 同一 project_code 下 WL/LS 共用同一套 major_code 序号，
+        #    不加科类过滤会被 id 更小的另一组抢走 ⇒ 专业张冠李戴（P1 实测 37 行）
+        ct = _s(row.get('candidate_type'))
+        if ct:
+            qs = qs.filter(candidate_type=ct)
+        return (qs.select_related('admission_code', 'admission_code__university', 'major')
                 .order_by('id')
                 .first())
 
