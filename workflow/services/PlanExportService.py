@@ -412,7 +412,9 @@ def render_excel(plan) -> tuple:
 
     for row_idx, vol in enumerate(optimal_plan, start=9):
         ws.cell(row=row_idx, column=1, value=vol.get('volunteer_index', row_idx-8)).alignment = center_alignment
-        ws.cell(row=row_idx, column=2, value=vol.get('admission_code', '')).alignment = center_alignment
+        ws.cell(row=row_idx, column=2,
+                value=vol.get('project_code') or vol.get('admission_code') or '',
+                ).alignment = center_alignment
         ws.cell(row=row_idx, column=3, value=vol.get('university_name', '')).alignment = left_alignment
         ws.cell(row=row_idx, column=4, value=vol.get('major_code', '')).alignment = center_alignment
         ws.cell(row=row_idx, column=5, value=vol.get('major_name', '')).alignment = left_alignment

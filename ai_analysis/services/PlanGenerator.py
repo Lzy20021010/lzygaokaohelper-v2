@@ -6,6 +6,9 @@ from common.utils.CacheManager import CacheManager as _CACHE_KEY_REF
 from django.conf import settings
 from scipy.optimize import linear_sum_assignment
 from core_data.models import AdmissionMajorCode, AdmissionData
+from core_data.services.ref_data import (
+    calc_ref_rank, calc_ref_score, row_combo)
+from django.utils import timezone
 from workflow.services.PlanExportService import DISPLAY_NAME_FALLBACK  # DATA-6c：姓名兜底单点，禁在本模块另写字面量
 from .GradientCalculator import GradientCalculator
 from .ScoreRankConverter import ScoreRankConverter
@@ -15,6 +18,20 @@ import hashlib
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def _pos_int(value):
+    """'119155' -> 119155；''/None/'待定'/'0' -> None（与 rankapi._pos_int 同口径）。
+
+    🔴 与 ref_data._as_int 的区别：本函数把 0 视为「无值」，_as_int 保留 0。
+       位次为 0 无意义，故生成侧用本函数；分数/计划数用 _as_int。
+    """
+    s = str(value).strip() if value is not None else ''
+    if not s.isdigit():
+        return None
+    v = int(s)
+    return v if v > 0 else None
+
 
 class HungarianPlanGenerator:
     """
@@ -1169,6 +1186,46 @@ class HungarianPlanGenerator:
         })
         return row_ind, col_ind
 
+    def _load_year_map(self, candidate_majors, exam_year):
+        """B 方案 BE-2：一次性预取「{Y} 当年」与「{Y−1} 前一年」同 combo 的 AdmissionData。
+
+        🔴 必须显式按年份取：AdmissionData **没有年份字段**，年份只能经
+           admission_code.admission_year 过滤。旧实现
+           `AdmissionData.objects.filter(admission_major=major).first()` 取到的是
+           {Y} 年行，而 prev_* 要的是 {Y−1} ⇒ 旧代码从未取过前一年，属缺陷。
+
+        返回 {(combo, year): AdmissionData}；同 combo 同年多行取
+        admission_major_id 更大者（与 rankapi.py 的同年去重口径一致）。
+        查不到不返回键 ⇒ 调用方落 None，**不编造**。
+        """
+        if exam_year is None:
+            return {}
+        years = {int(exam_year), int(exam_year) - 1}
+        uni_ids, major_ids = set(), set()
+        for m in candidate_majors:
+            ac = getattr(m, 'admission_code', None)
+            if ac is None or ac.university_id is None:
+                continue
+            uni_ids.add(ac.university_id)
+            if m.major_id:
+                major_ids.add(m.major_id)
+        if not uni_ids or not major_ids:
+            return {}
+        qs = (AdmissionData.objects
+              .select_related('admission_major__admission_code')
+              .filter(admission_major__admission_code__university_id__in=uni_ids,
+                      admission_major__major_id__in=major_ids,
+                      admission_major__admission_code__admission_year__in=years)
+              .order_by('id'))
+        out = {}
+        for d in qs.iterator(chunk_size=500):
+            am = d.admission_major
+            k = (row_combo(am), int(am.admission_code.admission_year))
+            cur = out.get(k)
+            if cur is None or am.id > cur.admission_major_id:
+                out[k] = d
+        return out
+
     # 生成最终方案结果
     def _generate_result(self, student, candidate_majors, gradients, gaps,
                          assignment, risk_preference, effective_params=None,
@@ -1183,6 +1240,18 @@ class HungarianPlanGenerator:
         })
 
         row_ind, col_ind = assignment
+        exam_year = _pos_int(getattr(student, 'admission_year', None))
+        year_map = self._load_year_map(candidate_majors, exam_year)
+        ref_basis = {
+            'schema_version': 2,
+            'student_rank': _pos_int(student.rank),
+            'exam_type': str(student.exam_type),
+            'candidate_type': str(student.candidate_type),
+            'data_year': exam_year,          # 🔴 取考生所属年份，禁硬编码
+            'k_used': None,
+            'calc_at': timezone.now().isoformat(),
+            'source': 'generator',
+        }
         optimal_plan = []
         chosen_ids = []                 # 与 optimal_plan 同序，供 §4.5 重排取 Δ
         gradient_counts = {'rush': 0, 'stable': 0, 'safe': 0, 'pillow': 0}
@@ -1197,15 +1266,31 @@ class HungarianPlanGenerator:
             else:
                 ungraded_count += 1
 
-            # 构建志愿项（完整版）
-            university = major.admission_code.university
-            admission_data = AdmissionData.objects.filter(admission_major=major).first()
+            # 构建志愿项（B 方案 BE-2：统一 schema，键名与 rankapi 输出逐字段对齐）
+            ac = major.admission_code
+            university = ac.university
+            y = int(ac.admission_year)
+            combo = row_combo(major)
+            d_y = year_map.get((combo, y))            # {Y} 当年行
+            d_prev = year_map.get((combo, y - 1))     # {Y-1} 前一年行（🔴 旧代码从未取过）
+
+            ref_stats = {}
+            ref_rank = calc_ref_rank(
+                _pos_int(d_prev.admission_rank) if d_prev is not None else None,
+                _pos_int(student.rank), student.exam_type, major.candidate_type,
+                y, 'rank', stats=ref_stats)
+            ref_score = calc_ref_score(ref_rank, student.exam_type, major.candidate_type, y)
+            if ref_score is None:
+                ref_rank = None   # M5：ref_rank/ref_score 同生共死（分段表覆盖不到 ⇒ 成对落 null）
+            if ref_basis['k_used'] is None:
+                ref_basis['k_used'] = ref_stats.get('k_used')
 
             plan_item = {
-                'volunteer_index': int(i) + 1,  # 志愿序号（从 1 开始，转换为 Python int）
+                'volunteer_index': int(i) + 1,  # 志愿序号（从 1 开始）
 
-                # 院校信息
-                'admission_code': str(major.admission_code.project_code),
+                # 院校信息（🔴 project_code/project_name 为权威口径，禁再用 admission_code）
+                'project_code': str(ac.project_code),
+                'project_name': str(ac.project_name),
                 'university_name': str(university.name),
                 'province': str(university.region),
                 'city': str(university.city),
@@ -1216,20 +1301,35 @@ class HungarianPlanGenerator:
                 'candidate_type': str(major.candidate_type),
                 'candidate_type_display': str(major.get_candidate_type_display()),
                 'major_category': str(major.major.major_category) if major.major else None,
-                'major_code': str(f"{major.admission_code.project_code}{major.major_code}"),
-                'major_name': str(major.major.major_name) if major.major else (str(major.major_direction) if major.major_direction else None),  # 🔴 DATA-6a：双空 ⇒ 落 None 对象，禁字符串 'None'
+                'major_code': str(major.major_code),   # 🔴 短码，禁拼接
+                'major_name': str(major.major.major_name) if major.major else (str(major.major_direction) if major.major_direction else None),  # DATA-6a
                 'major_direction': str(major.major_direction) if major.major_direction else None,
 
-                # 招生计划和录取数据
-                'planned_enrollment': int(admission_data.planned_enrollment) if admission_data and admission_data.planned_enrollment else None,
-                'reference_rank': int(admission_data.admission_rank) if admission_data and admission_data.admission_rank else None,
-                'tuition_fee': self._parse_tuition_fee(admission_data.tuition_fee) if admission_data else None,
-                'remarks': str(admission_data.remarks) if admission_data and admission_data.remarks else None,
+                # 招生计划与录取数据（plan_y={Y}；plan_prev/prev_*={Y-1}）
+                'plan_y': str(d_y.planned_enrollment) if d_y is not None and d_y.planned_enrollment else None,
+                'plan_prev': str(d_prev.planned_enrollment) if d_prev is not None and d_prev.planned_enrollment else None,
+                'prev_highest': str(d_prev.highest_score) if d_prev is not None and d_prev.highest_score else None,
+                'prev_lowest': str(d_prev.lowest_score) if d_prev is not None and d_prev.lowest_score else None,
+                'prev_average': str(d_prev.average_score) if d_prev is not None and d_prev.average_score else None,
+                'prev_rank': str(d_prev.admission_rank) if d_prev is not None and d_prev.admission_rank else None,
 
-                # 预测数据（M3-8/Q9：档位与代表分差）
+                # {Y} 参考数据（算法折算，见 core_data/services/ref_data.py）
+                'ref_rank': ref_rank,
+                'ref_score': ref_score,
+
+                'tuition': self._parse_tuition_fee(d_y.tuition_fee) if d_y is not None else None,
+                'remarks': str(d_y.remarks) if d_y is not None and d_y.remarks else None,
+
+                # 审计/回查
+                'latest_rank': str(d_y.admission_rank) if d_y is not None and d_y.admission_rank else None,
+                'admission_major_id': int(major.id),
+                'admission_data_id': int(d_y.id) if d_y is not None else None,
+
+                # 档位（band 供前端，gradient/gradient_label 供报告）
+                'band': gradient,
                 'gradient': gradient,
                 'gradient_label': self._get_gradient_chinese_label(gradient),
-                'score_gap': gaps.get(major.id),  # 代表分差Δ（可空；供前端/审计展示）
+                'score_gap': gaps.get(major.id),
             }
 
             optimal_plan.append(plan_item)
@@ -1270,6 +1370,7 @@ class HungarianPlanGenerator:
             'exam_type_display': str(student.get_exam_type_display()),
             'risk_preference': str(risk_preference),
             'optimal_plan': optimal_plan,
+            'ref_basis': ref_basis,
             'gradient_distribution': {
                 'rush': {
                     'count': rush_count,
