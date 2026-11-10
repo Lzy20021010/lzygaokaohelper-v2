@@ -203,22 +203,9 @@ class BatchExportView(BaseWorkflowView, APIView):
                 if plan.student_id not in plan_dict:
                     plan_dict[plan.student_id] = plan.id
             
-            # 如果有学生没有最终方案，查找他们的 AI 方案
-            missing_student_ids = set(valid_student_ids) - set(plan_dict.keys())
-            if missing_student_ids:
-                ai_plans = Plan.objects.filter(
-                    student_id__in=missing_student_ids,
-                    type='AI'
-                ).order_by('student_id', '-created_at')
-                
-                for plan in ai_plans:
-                    if plan.student_id not in plan_dict:
-                        plan_dict[plan.student_id] = plan.id
-            
             result = list(plan_dict.values())
             logger.info("成功获取学生对应方案ID", extra={
                 'final_plans_count': len(plan_dict),
-                'ai_fallback_count': len(result) - len([sid for sid in valid_student_ids if sid in plan_dict]),
                 'total_result_count': len(result)
             })
             return result

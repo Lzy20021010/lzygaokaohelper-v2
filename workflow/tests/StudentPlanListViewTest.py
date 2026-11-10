@@ -166,7 +166,6 @@ class StudentPlanListViewTest(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         stats = response.data['statistics']
         self.assertEqual(stats['total_count'], 2)
-        self.assertEqual(stats['ai_plan_count'], 1)
         self.assertEqual(stats['consultant_plan_count'], 1)
         self.assertEqual(stats['final_plan_count'], 0)
 

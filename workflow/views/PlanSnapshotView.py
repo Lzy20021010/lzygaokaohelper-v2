@@ -1,11 +1,9 @@
-"""A7-IMPL：方案快照列表 / 回滚 / AI 复制为 CS（Lzy 2026-11-06 定稿口径）。
+"""A7-IMPL：方案快照列表 / 回滚（Lzy 2026-11-06 定稿口径）。
 
 - GET  /workflow/api/plans/{pk}/snapshots/  快照列表（倒序）
 - POST /workflow/api/plans/{pk}/rollback/   body {"snapshot_id": N}
     语义：先把当前 content 压快照（reason='rollback'），再把所选快照内容写回
-- POST /workflow/api/plans/{pk}/copy/       AI 方案复制为 CS 方案（AI 只读的唯一修改通道）
 """
-import copy
 import logging
 
 from django.db import transaction
@@ -74,30 +72,3 @@ class PlanRollbackView(BaseWorkflowView, APIView):
         })
         return Response({'success': True, 'message': '已回滚到所选版本',
                          'data': PlanDetailSerializer(plan).data})
-
-
-class PlanCopyView(BaseWorkflowView, APIView):
-    """AI 方案复制为 CS 方案（深拷贝 content，两行互不共享引用）。"""
-
-    permission_classes = [WorkflowAccessPermission, IsConsultantOrAdmin]
-
-    def post(self, request, pk):
-        plan = _get_plan_for(request, pk)
-        if plan.type != 'AI':
-            return Response({'success': False, 'message': '仅 AI 方案需要复制为 CS 方案'},
-                            status=status.HTTP_400_BAD_REQUEST)
-        with transaction.atomic():
-            new_plan = Plan.objects.create(
-                student=plan.student,
-                name=f'{plan.name}（CS副本）'[:50],
-                type='CS',
-                content=copy.deepcopy(plan.content),
-                is_final=False,
-            )
-        logger.info('AI 方案已复制为 CS', extra={
-            'src_plan_id': plan.id, 'new_plan_id': new_plan.id,
-            'user_id': request.user.id,
-        })
-        return Response({'success': True, 'message': '已复制为 CS 方案，可修改后保存',
-                         'data': PlanDetailSerializer(new_plan).data},
-                        status=status.HTTP_201_CREATED)

@@ -58,16 +58,6 @@ class PlanSnapshotTest(APITestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(plan.snapshots.count(), 0)
 
-    def test_t3_ai_content_readonly(self):
-        """T3 AI 方案改 content ⇒ 400、零快照、原 content 不变。"""
-        plan = self._make_plan('T3', ptype='AI')
-
-        resp = self._patch(plan, {'content': {'v': 9}})
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(plan.snapshots.count(), 0)
-        plan.refresh_from_db()
-        self.assertEqual(plan.content['v'], 1)
-
     def test_t4_rollback_archives_current_then_restores(self):
         """T4 回滚 ⇒ 当前内容先压 rollback 快照，content 写回所选快照。"""
         plan = self._make_plan('T4')
@@ -83,17 +73,3 @@ class PlanSnapshotTest(APITestCase):
         self.assertEqual(plan.content, old)
         reasons = set(plan.snapshots.values_list('reason', flat=True))
         self.assertEqual(reasons, {'edit', 'rollback'})
-
-    def test_t5_copy_ai_to_cs(self):
-        """T5 AI 复制为 CS ⇒ 新行 type=CS 同 content，原行不动。"""
-        plan = self._make_plan('T5', ptype='AI', content={'v': 3})
-
-        resp = self.client.post('/workflow/api/plans/%d/copy/' % plan.id)
-        self.assertEqual(resp.status_code, 201)
-        self.assertEqual(
-            Plan.objects.filter(student=self.student, type='CS',
-                                name__contains='CS副本').count(), 1)
-
-        plan.refresh_from_db()
-        self.assertEqual(plan.type, 'AI')
-        self.assertEqual(plan.content, {'v': 3})

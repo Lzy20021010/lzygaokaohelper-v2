@@ -184,7 +184,6 @@ class StudentPlanListView(BaseWorkflowView, generics.ListCreateAPIView):
         # 添加统计信息
         statistics = {
             'total_count': queryset.count(),
-            'ai_plan_count': queryset.filter(type='AI').count(),
             'consultant_plan_count': queryset.filter(type='CS').count(),
             'final_plan_count': queryset.filter(is_final=True).count(),
         }
@@ -192,7 +191,6 @@ class StudentPlanListView(BaseWorkflowView, generics.ListCreateAPIView):
         logger.info("成功获取志愿方案列表", extra={
             'student_id': self.kwargs.get('student_pk'),
             'total_count': statistics['total_count'],
-            'ai_plan_count': statistics['ai_plan_count'],
             'consultant_plan_count': statistics['consultant_plan_count'],
             'final_plan_count': statistics['final_plan_count']
         })

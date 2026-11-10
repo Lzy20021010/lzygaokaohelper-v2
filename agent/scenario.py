@@ -26,7 +26,7 @@ from core_data.services.ref_data import (
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_PLAN_TYPES = ("AI", "CS", "SD")
+ALLOWED_PLAN_TYPES = ("CS", "SD")
 
 # B 方案 BE-2b：候选行可能只有 id，故统一由 _enrich_item 反查补齐 17 键。
 # 保留下面的白名单仅用于「反查失败时的兜底搬运」（缺失不编造）。
@@ -195,10 +195,10 @@ def _resolve_plan_name(state, plan_name):
             arg = (st.get("args") or {}).get("plan_name")
             if arg:
                 return str(arg)[:50]
-    return ("AI方案-" + timezone.now().strftime("%Y%m%d-%H%M%S"))[:50]
+    return ("方案-" + timezone.now().strftime("%Y%m%d-%H%M%S"))[:50]
 
 
-def commit_plan(state, *, plan_type="AI", plan_name=None):
+def commit_plan(state, *, plan_type="CS", plan_name=None):
     """唯一写库动作：先 assert_can_write（HITL 铁律），空候选拒写；不改 status（已导出归 M4-6）。"""
     from workflow.models import Plan, Student
 

@@ -199,7 +199,6 @@ class AIGCReportGenerator:
 
         # 根据方案类型调整语气和重点
         plan_type_map = {
-            'AI': 'AI 智能推荐',
             'CS': '高考咨询师专业定制',
             'SD': '考生最终确认'
         }

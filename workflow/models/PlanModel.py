@@ -19,7 +19,6 @@ class Plan(models.Model):
     type = models.CharField(
         max_length=2,
         choices=(
-            ('AI', 'AI生成方案'),
             ('CS', '高考咨询师方案'),
             ('SD', '考生最终方案'),
         ),

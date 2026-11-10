@@ -395,64 +395,6 @@ class BatchExportViewTest(APITestCase):
         final_plan = Plan.objects.filter(student=self.student1, is_final=True).first()
         self.assertIsNotNone(final_plan)
     
-    # 测试按学生 ID 批量导出 - 没有最终方案时使用 AI 方案
-    def test_batch_export_student_ids_fallback_ai(self):
-        # 创建一个只有 AI 方案的学生
-        student_no_final = Student.objects.create(
-            name='无最终方案学生',
-            gender='M',
-            mobile='13800138003',
-            wechat='test003',
-            admission_year=2025,
-            exam_type='GK',
-            candidate_type='WL',
-            optional_subjects='CH,BI',
-            score='500',
-            rank='50000',
-            health_restrictions='无',
-            consultant=self.consultant,
-            order_date=date.today()
-        )
-        
-        ai_plan_only = Plan.objects.create(
-            student=student_no_final,
-            name='AI 方案（唯一）',
-            type='AI',
-            content={
-                'optimal_plan': [
-                    {'volunteer_index': 1, 'university_name': '浙江大学', 'major_name': '计算机', 'gradient_label': '冲刺'}
-                ],
-            },
-            is_final=False
-        )
-        
-        try:
-            self.client.force_authenticate(user=self.consultant)
-            data = {
-                'student_ids': [student_no_final.id],
-                'format': 'excel',
-                'is_final_only': True
-            }
-            
-            response = self.client.post('/workflow/api/plans/batch-export/', data, format='json')
-            
-            if response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
-                self.skipTest("openpyxl 库未安装")
-            
-            self.assertEqual(response.status_code, status.HTTP_200_OK)
-            
-            # 验证包含 1 个 sheet（AI 方案）
-            from openpyxl import load_workbook
-            wb = load_workbook(filename=BytesIO(response.content))
-            self.assertEqual(len(wb.sheetnames), 1)
-            # 验证 sheet 名称包含学生姓名
-            self.assertIn(student_no_final.name, wb.sheetnames[0])
-            # 验证使用的是 AI 方案（通过方案名称验证）
-            self.assertEqual(ai_plan_only.name, 'AI 方案（唯一）')
-        finally:
-            ai_plan_only.delete()
-            student_no_final.delete()
-    
     # 测试按学生 ID 批量导出 - 权限验证
     def test_batch_export_student_ids_permission(self):
         # 创建其他咨询师的学生

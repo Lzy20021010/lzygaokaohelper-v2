@@ -127,12 +127,6 @@ class PlanDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView):
 
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
-        # A7-IMPL 口径③：AI 方案 content 只读（is_final/name 仍可改）
-        if instance.type == 'AI' and 'content' in request.data:
-            return Response({
-                'success': False,
-                'message': 'AI 方案只读，请先「复制为 CS 方案」后再修改',
-            }, status=status.HTTP_400_BAD_REQUEST)
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         
         if serializer.is_valid():
