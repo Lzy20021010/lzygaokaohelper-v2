@@ -24,6 +24,8 @@ NUMERIC_FIELDS = ('planned_enrollment_num', 'highest_score_num', 'lowest_score_n
 _INT_NUMERIC = {'planned_enrollment_num', 'admission_rank_num'}   # to_num(integer=True)
 EXAM_TYPE_DISPLAY = {'GK': '普通高考', 'VE': '高职分类招考'}
 MISSING_PLACEHOLDER = '（缺失）'
+# BE-W15-2：候选池展示所需的补充键（不在 25 键溯源契约内；只增不改，不参与 missing/citation 判定）
+DISPLAY_EXTRA_FIELDS = ('admission_major_id', 'project_code', 'project_name', 'admission_major_code')
 
 
 class CitationError(RuntimeError):
@@ -68,6 +70,11 @@ class CitationBuilder:
                     'admission_year': am.admission_code.admission_year,
                     'exam_type': am.admission_code.exam_type,
                     'candidate_type_display': am.get_candidate_type_display(),
+                    # BE-W15-2：候选池展示补充键
+                    'admission_major_id': am.id,
+                    'project_code': am.admission_code.project_code,
+                    'project_name': am.admission_code.project_name,
+                    'admission_major_code': am.major_code,
                 },
                 'raw': {f: getattr(d, f) for f in RAW_FIELDS},
             }
@@ -123,6 +130,9 @@ class CitationBuilder:
                     missing.append(f)
                 else:
                     src[f] = v
+            # BE-W15-2：把展示补充键并入 source（不影响 incomplete / citation 渲染）
+            for f in DISPLAY_EXTRA_FIELDS:
+                src[f] = None if entry is None else entry['source'].get(f)
             incomplete = bool(missing)
             ctx = dict(src)
             ctx['exam_type_display'] = EXAM_TYPE_DISPLAY.get(src['exam_type'], src['exam_type'])

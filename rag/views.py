@@ -3,7 +3,8 @@
 POST /rag/api/search/
 - 请求：{'query': str, 'criteria': dict|None, 'top_k': int|None,
          'strategy': str|None, 'structured_mode': str|None,
-         'include_raw': bool|None, 'include_numeric': bool|None}
+         'include_raw': bool|None, 'include_numeric': bool|None,
+         'student_id': int|None（补 ref_rank/ref_score）}
 - 响应 200：{'query', 'count', 'truncated', 'degraded', 'message', 'results': [...]}
 - 错误 400：{'error': <异常类名>, 'detail': <说明>, 'query': <原样回显>}
 - 未知顶层键 / 非法参数 → 400（报错从严，不静默）；未预期 → 500（logger.exception）
@@ -23,7 +24,7 @@ from rag.services import RAGSearchError, TextLookupError, get_search_service
 logger = logging.getLogger(__name__)
 
 ALLOWED_BODY_KEYS = {'query', 'criteria', 'top_k', 'strategy',
-                     'structured_mode', 'include_raw', 'include_numeric'}
+                     'structured_mode', 'include_raw', 'include_numeric', 'student_id'}
 FORBIDDEN_BODY_KEYS = {'query_vector', 'output_fields'}
 _PARAM_ERRORS = (HybridError, StructuredError, BM25Error, CitationError,
                  RAGSearchError, TextLookupError)
@@ -59,6 +60,7 @@ class RAGSearchView(APIView):
                 structured_mode=body.get('structured_mode'),
                 include_raw=body.get('include_raw'),
                 include_numeric=body.get('include_numeric'),
+                student_id=body.get('student_id'),
             )
             return Response(payload, status=status.HTTP_200_OK)
         except _PARAM_ERRORS as e:
