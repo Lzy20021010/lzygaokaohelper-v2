@@ -287,58 +287,6 @@ class PlanGenerationAPITestCase(APITestCase):
             # 清理测试数据
             other_student.delete()
 
-    def test_get_generated_plan(self):
-        # 先生成方案
-        self.client.force_authenticate(user=self.consultant)
-        
-        generate_data = {
-            'student_id': self.gk_test_student.id,
-            'risk_preference': 'balanced',
-            'plan_name': '测试方案'
-        }
-        
-        generate_response = self.client.post('/ai_analysis/api/plan-generation/', generate_data, format='json')
-        
-        # 如果模型服务未就绪，跳过测试
-        if generate_response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
-            self.skipTest("模型服务未就绪")
-        
-        # 查询方案
-        get_response = self.client.get(f'/ai_analysis/api/plan-generation/{self.gk_test_student.id}/')
-        
-        self.assertEqual(get_response.status_code, status.HTTP_200_OK)
-        self.assertTrue(get_response.data['success'])
-        self.assertIn('data', get_response.data)
-
-    # 测试查询不存在的方案
-    def test_get_plan_not_found(self):
-        # 创建一个新学生但不生成方案
-        new_student = Student.objects.create(
-            name='新考生',
-            gender='M',
-            wechat='test_new_wechat',
-            admission_year=2025,
-            exam_type='GK',
-            candidate_type='WL',
-            score='500',
-            rank='50000',
-            health_restrictions='无',
-            consultant=self.consultant,
-            order_date=date.today()
-        )
-        
-        try:
-            self.client.force_authenticate(user=self.consultant)
-            
-            response = self.client.get(f'/ai_analysis/api/plan-generation/{new_student.id}/')
-            
-            # 应该返回 404
-            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-            self.assertFalse(response.data['success'])
-            self.assertIn('未找到已生成的方案', response.data['message'])
-        finally:
-            new_student.delete()
-
     # 测试查询参考数据
     def test_get_reference_data(self):
         self.client.force_authenticate(user=self.consultant)

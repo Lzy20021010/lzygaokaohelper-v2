@@ -6,16 +6,6 @@ class PlanGenerationRequestSerializer(serializers.Serializer):
         required=True,
         help_text="考生 ID"
     )
-    risk_preference = serializers.ChoiceField(
-        choices=['aggressive', 'balanced', 'conservative'],
-        default='balanced',
-        help_text="风险偏好：aggressive(冲刺型), balanced(稳健型), conservative(保守型)"
-    )
-    plan_name = serializers.CharField(
-        max_length=50,
-        default='AI 推荐方案',
-        help_text="方案名称"
-    )
 
     # 验证学生 ID 有效性
     def validate_student_id(self, value):
