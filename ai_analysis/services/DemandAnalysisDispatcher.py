@@ -246,7 +246,6 @@ class DemandAnalysisDispatcher:
             'career_goal': self._extract_career_by_rule(text),
             'score_req': self._extract_score_by_rule(text),
             'special_req': self._extract_special_by_rule(text),
-            'risk_tol': self._assess_risk_by_rule(text),
             'exam_category': self._extract_exam_by_rule(text, admission_year),
             'constraint_req': self._extract_constraint_by_rule(text),
             'metadata': {
@@ -398,21 +397,6 @@ class DemandAnalysisDispatcher:
                 requirements.append(code)
         
         return requirements
-
-    # 规则引擎：评估风险承受能力
-    def _assess_risk_by_rule(self, text: str) -> str:
-        aggressive_keywords = ['冲刺', '冒险', '搏一搏', '冲一冲']
-        conservative_keywords = ['保底', '稳妥', '稳一点', '保险']
-        
-        ag_count = sum(1 for kw in aggressive_keywords if kw in text)
-        co_count = sum(1 for kw in conservative_keywords if kw in text)
-        
-        if ag_count > co_count:
-            return 'AG'
-        elif co_count > ag_count:
-            return 'CO'
-        else:
-            return 'BA'
 
     # 规则引擎：提取考试类别
     def _extract_exam_by_rule(self, text: str, admission_year: int) -> Optional[Dict]:

@@ -111,7 +111,6 @@ class DemandAnalysisResponseSerializer(serializers.Serializer):
         child=serializers.CharField(),
         help_text="特殊要求列表"
     )
-    risk_tol = serializers.CharField(help_text="风险承受能力")
 
     # 考试类别和约束
     exam_category = ExamCategorySerializer(
