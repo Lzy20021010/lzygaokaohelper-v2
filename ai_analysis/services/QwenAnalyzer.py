@@ -2,6 +2,7 @@ from common.utils.CacheManager import CacheManager
 from dashscope import MultiModalConversation
 from .dashscope_setup import setup_dashscope
 from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
+from .MajorCatalogIndex import get_major_index
 from ..prompts import render   # M4-4：prompt 注册表唯一读取口
 setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from datetime import datetime
@@ -44,6 +45,7 @@ class QwenDemandAnalyzer:
         })
 
         self._load_real_data()
+        self.major_index = get_major_index()
 
     # 加载真实的专业和院校数据
     def _load_real_data(self):
@@ -61,9 +63,7 @@ class QwenDemandAnalyzer:
 
             for item in categories:
                 category = item['major_category']
-                if category not in self.major_category_map:
-                    self.major_category_map[category] = []
-                self.major_category_map[category].append({
+                self.major_category_map.setdefault(category, []).append({
                     'name': item['major_name'],
                     'sub_category': item['sub_category']
                 })
@@ -201,7 +201,8 @@ class QwenDemandAnalyzer:
             logger.info("未能从文本中提取到招生年份")
             return None
 
-    def analyze_and_save(self, student_id: int, text: str, admission_year: int = None) -> Dict:
+    def analyze_and_save(self, student_id: int, text: str, admission_year: int = None,
+                         batch: str = 'JC') -> Dict:
         """
         分析需求并保存到 StudentProfile
         
@@ -228,7 +229,7 @@ class QwenDemandAnalyzer:
         else:
             logger.info("使用调用方指定的招生年份", extra={'admission_year': admission_year})
 
-        cache_key = self._generate_cache_key(text, admission_year)
+        cache_key = self._generate_cache_key(text, admission_year, batch)
         logger.debug("生成缓存键", extra={'cache_key': cache_key})
 
         cached_result = CacheManager.get(cache_key)
@@ -242,7 +243,7 @@ class QwenDemandAnalyzer:
             })
 
             try:
-                preferences = self._call_qwen_api(text, admission_year)
+                preferences = self._call_qwen_api(text, admission_year, batch)
                 prob_mean = np.mean([p['conf'] for p in preferences.get('major_preference', [])]) if preferences.get('major_preference') else 0.0
                 logger.info("Qwen API 调用成功", extra={
                     'confidence_mean': prob_mean,
@@ -272,7 +273,7 @@ class QwenDemandAnalyzer:
         })
         return preferences
 
-    def _generate_cache_key(self, text: str, admission_year: int = None) -> str:
+    def _generate_cache_key(self, text: str, admission_year: int = None, batch: str = 'JC') -> str:
         """
         生成分析结果的缓存键
         
@@ -285,12 +286,12 @@ class QwenDemandAnalyzer:
         """
         year_suffix = f':{admission_year}' if admission_year else ''
         text_hash = hashlib.md5(text.encode('utf-8')).hexdigest()
-        cache_key = CacheManager.get_key('ai_analysis', 'demand', f'qw:{text_hash}{year_suffix}')
+        cache_key = CacheManager.get_key('ai_analysis', 'demand', f'qw:{text_hash}{year_suffix}:{batch}')
         logger.debug("生成缓存键", extra={'cache_key': cache_key})
         return cache_key
 
     # 调用阿里云百炼 API
-    def _call_qwen_api(self, text: str, admission_year: int) -> Dict:
+    def _call_qwen_api(self, text: str, admission_year: int, batch: str = 'JC') -> Dict:
         """
         调用通义千问 API 进行需求分析
         
@@ -307,7 +308,7 @@ class QwenDemandAnalyzer:
             'admission_year': admission_year
         })
 
-        prompt = self._build_prompt(text, admission_year)
+        prompt = self._build_prompt(text, admission_year, batch)
         logger.debug("Prompt 构建完成", extra={'prompt_length': len(prompt)})
 
         # 确保使用正确的模型名称
@@ -348,7 +349,7 @@ class QwenDemandAnalyzer:
                     record(source="ai_analysis.QwenAnalyzer", model=model_name,
                            usage=extract_usage(response),
                            latency_ms=int(duration * 1000), attempt=attempt + 1)
-                    return self._parse_response(result_text, text, admission_year)
+                    return self._parse_response(result_text, text, admission_year, batch)
                 else:
                     error_msg = f"API 调用失败 (状态码 {response.status_code}): {response.message}"
                     duration = (datetime.now() - start_time).total_seconds()
@@ -385,7 +386,7 @@ class QwenDemandAnalyzer:
                     })
 
     # 构建 Prompt 模板（使用 2 字符代码，根据年份动态调整）
-    def _build_prompt(self, text: str, admission_year: int) -> str:
+    def _build_prompt(self, text: str, admission_year: int, batch: str = 'JC') -> str:
         """
         构建发送给 Qwen 模型的 Prompt
         
@@ -402,7 +403,6 @@ class QwenDemandAnalyzer:
             'text_preview': text[:50]
         })
 
-        major_categories = list(self.major_category_map.keys())[:20]
         # 🔴 DATA-9 L2（A+ 定稿）：删除 [:15]/[:30] 硬截断——候选全给、数据驱动（禁硬编码 N）
         provinces = self.region_map['provinces']
         cities = self.region_map['cities']
@@ -421,9 +421,24 @@ class QwenDemandAnalyzer:
         year_note = "2027 年及之前" if admission_year <= 2026 else "2027 年之后"
         version_desc = f"（{year_note}，共{len(year_specific_examples.get('VE', {}))}个类别）"
 
+        idx = self.major_index
+        catalog_lines = []
+        for cat in idx['cat_order']:
+            catalog_lines.append('◆%s' % cat)
+            for sub in idx['sub_order'].get(cat, []):
+                names = idx['sub_majors'].get((cat, sub), [])
+                catalog_lines.append('  ▸%s：%s' % (sub, '、'.join(names)))
+        major_catalog = '\n'.join(catalog_lines)
+
+        batch_label = '专科批' if batch == 'JC' else '本科批'
+        batch_note = ('只能取自《职业教育专业目录（2021年版）》高等职业教育专业目录'
+                      if batch == 'JC' else '本科目录尚未导入，专业名按本科通用名称填写，不做目录校验')
+
         prompt = render("demand.analysis.user", {
             "text": text,
-            "major_categories": ', '.join(major_categories),
+            "batch_label": batch_label,
+            "batch_note": batch_note,
+            "major_catalog": major_catalog,
             "provinces": ', '.join(provinces),
             "cities": ', '.join(cities),
             "version_desc": version_desc,
@@ -439,7 +454,8 @@ class QwenDemandAnalyzer:
         return prompt
 
     # 解析 API 响应
-    def _parse_response(self, response_text: str, original_text: str, admission_year: int) -> Dict:
+    def _parse_response(self, response_text: str, original_text: str, admission_year: int,
+                        batch: str = 'JC') -> Dict:
         """
         解析通义千问 API 返回的响应文本
         
@@ -470,7 +486,7 @@ class QwenDemandAnalyzer:
             })
             raise ValueError(f"JSON 解析失败：{e}")
 
-        preferences = self._validate_and_enhance_data(preferences, original_text, admission_year)
+        preferences = self._validate_and_enhance_data(preferences, original_text, admission_year, batch)
         logger.info("API 响应已成功解析并增强", extra={
             'preference_keys': list(preferences.keys()),
             'has_metadata': 'metadata' in preferences
@@ -495,7 +511,8 @@ class QwenDemandAnalyzer:
         return None
 
     # 验证数据并增强
-    def _validate_and_enhance_data(self, preferences: Dict, original_text: str, admission_year: int) -> Dict:
+    def _validate_and_enhance_data(self, preferences: Dict, original_text: str, admission_year: int,
+                                   batch: str = 'JC') -> Dict:
         """
         对 AI 解析结果进行验证和增强处理
         
@@ -513,32 +530,32 @@ class QwenDemandAnalyzer:
             'admission_year': admission_year
         })
 
-        # 验证专业偏好
-        if 'major_preference' in preferences and preferences['major_preference']:
-            validated_majors = []
-            for major_item in preferences['major_preference']:
-                major_name = major_item.get('name')
-                if major_name:
-                    exists = MajorCatalog.objects.filter(major_name=major_name).exists()
-
-                    if exists:
-                        major_item['lvl'] = 'EX'
-                        validated_majors.append(major_item)
-                    else:
-                        category = major_item.get('cat')
-                        if category and category in self.major_category_map:
-                            sample_majors = self.major_category_map[category][:3]
-                            for sample in sample_majors:
-                                validated_majors.append({
-                                    'name': sample['name'],
-                                    'cat': category,
-                                    'lvl': 'CA',
-                                    'pri': major_item.get('pri', 99),
-                                    'conf': major_item.get('conf', 0.5) * 0.8
-                                })
-
-            preferences['major_preference'] = validated_majors
-            logger.debug("专业偏好验证完成", extra={'validated_count': len(validated_majors)})
+        # —— 专业偏好：闭集归位（CA/SC/EX，KY 取消；1 条不再变 3 条）——
+        validated_majors, dropped = [], []
+        idx = self.major_index
+        for item in (preferences.get('major_preference') or []):
+            raw = (item.get('name') or '').strip()
+            if not raw:
+                continue
+            pri = item.get('pri', 99)
+            conf = item.get('conf', 0.5)
+            hit = idx['names'].get(raw)
+            if hit:
+                validated_majors.append({'name': raw, 'cat': hit[0], 'sub': hit[1],
+                                         'lvl': 'EX', 'pri': pri, 'conf': conf})
+                continue
+            hit = idx['subs'].get(raw)
+            if hit:
+                validated_majors.append({'name': raw, 'cat': hit, 'sub': raw,
+                                         'lvl': 'SC', 'pri': pri, 'conf': conf})
+                continue
+            if raw in idx['cats']:
+                validated_majors.append({'name': raw, 'cat': raw, 'sub': '',
+                                         'lvl': 'CA', 'pri': pri, 'conf': conf})
+                continue
+            dropped.append({'name': raw, 'reason': 'not_in_catalog'})
+        preferences['major_preference'] = validated_majors
+        preferences['dropped'] = dropped           # 只回响应，落库前剔除（见 _save_to_profile）
 
         # 验证地区偏好（DATA-9 L2'：闭集归一 + 回写规范值；🔴 前缀单向，禁双向匹配）
         if 'region_preference' in preferences and preferences['region_preference']:
@@ -558,40 +575,36 @@ class QwenDemandAnalyzer:
             preferences['region_preference'] = validated_regions
             logger.debug("地区偏好验证完成", extra={'validated_count': len(validated_regions)})
 
-        # 验证考试类别（根据年份验证类别有效性）
-        if 'exam_category' in preferences and preferences['exam_category']:
-            exam_cat = preferences['exam_category']
-            if exam_cat.get('type') not in ['GK', 'VE']:
-                exam_cat['type'] = 'GK'  # 默认高考
-                logger.debug("考试类型无效，已修正为默认值", extra={'corrected_value': 'GK'})
+        # —— 候选维度偏好（v3）——
+        NATURE = {'PU', 'PR', 'SF', 'HM', 'OB'}
+        CAT6 = {'高本贯通', '定向专业', '闽台合作', '中外合作', '公费师范', '面向招生'}
+        CAREER = {'EM', 'PG', 'CS', 'EN', 'SA', 'UB'}
+        SPECIAL = {'PA', 'HE', 'HS', 'ST', 'PR', 'MI', 'LI', 'PU', 'LF', 'NH'}
+        src = preferences.get('dim_pref') or {}
+        level = src.get('school_level')
+        if level not in {'UG', 'JC'} or batch == 'JC':
+            level = 'JC'                       # 当前只做专科批（§4.6）
+        tuition = src.get('tuition_max')
+        try:
+            tuition = int(tuition) if tuition is not None else None
+            if tuition is not None and tuition <= 0:
+                tuition = None
+        except (TypeError, ValueError):
+            tuition = None
+        preferences['dim_pref'] = {
+            'school_nature': sorted({x for x in (src.get('school_nature') or []) if x in NATURE}),
+            'school_level': level,
+            'school_category': [x for x in (src.get('school_category') or []) if x in {'98', '21', 'DF'}],
+            'candidate_categories': [x for x in (src.get('candidate_categories') or []) if x in CAT6],
+            'tuition_max': tuition,
+            'career_goal': src.get('career_goal') if src.get('career_goal') in CAREER else None,
+            'special_req': [x for x in (src.get('special_req') or []) if x in SPECIAL],
+            'other': [str(x).strip() for x in (src.get('other') or []) if str(x).strip()][:5],
+        }
 
-            # 设置默认置信度
-            if 'conf' not in exam_cat:
-                exam_cat['conf'] = 0.8
-            if 'lvl' not in exam_cat:
-                exam_cat['lvl'] = 'KY'
-
-            # 添加年份和版本信息
-            exam_cat['admission_year'] = admission_year
-            exam_cat['map_version'] = 'before_2027' if admission_year <= 2026 else 'after_2027'
-
-        # 验证约束条件
-        if 'constraint_req' not in preferences:
-            preferences['constraint_req'] = {
-                'tuition_pref': 'NA',
-                'tuition_max': None,
-                'target_region_only': False
-            }
-            logger.debug("约束条件为空，已填充默认值")
-        else:
-            const_req = preferences['constraint_req']
-            # 确保字段完整
-            if 'tuition_pref' not in const_req:
-                const_req['tuition_pref'] = 'NA'
-            if 'tuition_max' not in const_req:
-                const_req['tuition_max'] = None
-            if 'target_region_only' not in const_req:
-                const_req['target_region_only'] = False
+        # 🔴 模型多吐的已废止键一律清掉（提示词删了，这里再兜一层）
+        for legacy in ('risk_tol', 'sch_type', 'score_req', 'exam_category', 'constraint_req'):
+            preferences.pop(legacy, None)
 
         preferences['metadata'] = {
             'time': datetime.now().isoformat(),
@@ -599,7 +612,8 @@ class QwenDemandAnalyzer:
             'len': len(original_text),
             'src': 'QW',
             'admission_year': admission_year,
-            'map_version': 'before_2027' if admission_year <= 2026 else 'after_2027'
+            'map_version': 'before_2027' if admission_year <= 2026 else 'after_2027',
+            'batch': batch
         }
 
         logger.info("AI 解析数据验证与增强完成", extra={
@@ -629,17 +643,18 @@ class QwenDemandAnalyzer:
         try:
             student = Student.objects.get(pk=student_id)
 
+            to_save = {k: v for k, v in preferences.items() if k != 'dropped'}
             profile, created = StudentProfile.objects.get_or_create(
                 student=student,
                 defaults={
                     'raw_demand': text,
-                    'preferences': preferences
+                    'preferences': to_save
                 }
             )
 
             if not created:
                 profile.raw_demand = text
-                profile.preferences = preferences
+                profile.preferences = to_save
                 profile.save()
                 logger.info("学生档案更新成功", extra={'student_id': student_id, 'operation': 'update'})
             else:

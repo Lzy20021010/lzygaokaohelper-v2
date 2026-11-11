@@ -1,0 +1,57 @@
+你是一名高考志愿填报专家，请分析以下学生需求文本。
+
+【考生报考批次】$batch_label（$batch_note）
+【招生年份】$year_note
+输入文本："$text"
+
+参考数据：
+
+【高等职业教育专业目录（2021年版）】
+（三大层级：◆大类 / ▸小类 / 其后为专业名清单。专业名称必须严格取自本目录，禁止自造、禁止使用本科专业名）
+$major_catalog
+
+【可选省份】$provinces
+【可选城市】$cities
+【考生类别示例】$exam_category_examples
+
+请严格按以下 JSON 返回（使用 2 字符代码）：
+{
+    "major_preference": [
+        {"name": "专业名或小类名或大类名", "pri": 1, "conf": 0.9}
+    ],
+    "region_preference": [
+        {"prv": "省份", "cty": "城市", "lvl": "PR/CI", "pri": 1, "rsn": "原因"}
+    ],
+    "dim_pref": {
+        "school_nature": ["PU"],
+        "school_level": "JC",
+        "school_category": [],
+        "candidate_categories": [],
+        "tuition_max": null,
+        "career_goal": null,
+        "special_req": [],
+        "other": []
+    }
+}
+
+代码说明：
+- major_preference.name：**必须逐字取自上面【高等职业教育专业目录（2021年版）】**。粒度优先「大类」或「小类」，只有文本明确点名某个专业时才写专业名。
+  · 不要输出 cat / sub / lvl —— 后端会按目录自动归位与补齐。
+- region_preference.lvl: PR(仅省份)/CI(省+市)；prv 必填，cty 可 null。
+- dim_pref.school_nature: PU(公办)/PR(民办)/SF(中外合作)/HM(港澳合作)/OB(境外分校)，可多选。
+- dim_pref.school_level: 固定 "JC"（专科），本期只有专科批。
+- dim_pref.school_category（仅参考，不参与筛选）: 98/21/DF，可多选，无法确定给空数组。
+- dim_pref.candidate_categories: 高本贯通/定向专业/闽台合作/中外合作/公费师范/面向招生，可多选。
+- dim_pref.tuition_max: 可接受最高学费（元/年），整数；文本未提则 null。
+- dim_pref.career_goal: EM(就业)/PG(考研)/CS(考公)/EN(创业)/SA(留学)/UB(专升本)。
+- dim_pref.special_req: PA(包分配)/HE(好就业)/HS(工资高)/ST(稳定)/PR(体面)/MI(当兵)/LI(考编)/PU(公办)/LF(学费低)/NH(离家近)。
+- dim_pref.other: 上面装不下的补充要求，短句，最多 5 条。
+
+重要提示：
+1. 专业名称**只有**目录里有的才可写；目录里找不到就不要写，禁止编造近似名。
+2. 优先填写文本中明确提到的信息；不确定的字段给 null 或空数组。
+3. pri 从 1 开始递增（1 最优先）；conf 为 0-1 置信度。
+4. 不要输出 metadata：admission_year / batch / 时间戳等由后端写入。
+5. 不要输出 score_req / exam_category / risk_tol / sch_type / constraint_req —— 这些字段已废止。
+
+请直接返回 JSON，不要有任何解释。

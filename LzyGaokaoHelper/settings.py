@@ -220,7 +220,13 @@ ALIYUN_BAILIAN_CONFIG = {
 # M4-4：Prompt 注册表生效版本（环境变量可注入；不改业务代码即可切版）
 # M4-B5：默认版本切到 v2（v2 = v1 + 报告「亮点」结构化输出要求）。
 # 回滚方式：把这里的 'v2' 改回 'v1' 即可，不需要动任何 .py 业务代码。
-PROMPT_VERSION = os.environ.get('PROMPT_VERSION', 'v2')
+# BE-W16-1：v3 = v2 + 需求分析契约 v3（dim_pref / 专业闭集 / 批次）。回滚改回 'v2' 即可。
+PROMPT_VERSION = os.environ.get('PROMPT_VERSION', 'v3')
+
+# BE-W16-1：报考批次开关。False ⇒ 只放行专科批（本科批接口保留但不开放，见方案 §4.6）。
+# 🔴 只能在「本科专业目录 + 本科批招生计划」导入后，由 PRE-5 同批置 True；
+#    单独提前打开 ⇒ 能选本科批但候选池为空、专业偏好全被 dropped，看起来像故障。
+BATCH_UG_ENABLED = False
 
 # AI 分析配置
 AI_ANALYSIS_CONFIG = {

@@ -72,6 +72,7 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
         student_id = serializer.validated_data['student_id']
         text = serializer.validated_data['text']
         admission_year = serializer.validated_data.get('admission_year')
+        batch = serializer.validated_data.get('batch') or 'JC'
         
         logger.debug("开始处理需求分析", extra={
             'student_id': student_id,
@@ -102,7 +103,7 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
 
             # 使用混合策略调度器进行分析
             dispatcher = DemandAnalysisDispatcher()
-            result = dispatcher.analyze(student_id, text, admission_year)
+            result = dispatcher.analyze(student_id, text, admission_year, batch)
             
             logger.info("需求分析完成", extra={
                 'student_id': student_id,
@@ -118,6 +119,8 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
                 'success': True,
                 'message': '需求分析完成',
                 'data': response_serializer.data,
+                'dropped': result.get('dropped') or [],
+                'catalog_unverified': bool(result.get('catalog_unverified')),
                 'strategy': result['metadata']['src'],
                 'duration': getattr(dispatcher, '_last_duration', None)
             }, status=status.HTTP_200_OK)
@@ -212,7 +215,8 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
                         'time': prefs['metadata'].get('time'),
                         'strategy': prefs['metadata'].get('src'),
                         'model': prefs['metadata'].get('model'),
-                        'admission_year': prefs['metadata'].get('admission_year')
+                        'admission_year': prefs['metadata'].get('admission_year'),
+                        'batch': prefs['metadata'].get('batch')
                     }
             
             logger.info("成功返回需求分析结果", extra={

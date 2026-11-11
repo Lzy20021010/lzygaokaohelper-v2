@@ -130,12 +130,13 @@ class AnalysisRecordView(BaseAIAnalysisView, APIView):
                 item['model'] = meta.get('model')
 
                 # 摘要信息
+                _dim = profile.preferences.get('dim_pref') or {}
                 item['summary'] = {
                     'major_count': len(profile.preferences.get('major_preference', [])),
                     'region_count': len(profile.preferences.get('region_preference', [])),
-                    'sch_type': profile.preferences.get('sch_type'),
-                    'career_goal': profile.preferences.get('career_goal'),
-                    'exam_category': profile.preferences.get('exam_category')
+                    'school_nature': _dim.get('school_nature'),
+                    'school_level': _dim.get('school_level'),
+                    'career_goal': _dim.get('career_goal'),
                 }
 
             data.append(item)

@@ -41,3 +41,9 @@
 - 动机：D5 —— 旧解析器（`ReportGenerator._parse_response` L456-463）用关键词从正文切句
   充作亮点，而正文同时就是 `content`，结构上必然重复。
 - 其余 7 个模板与 v1 **逐字节相同**；回滚只需把 `settings.PROMPT_VERSION` 改回 `'v1'`。
+
+## v3（2026-11-11）
+
+- `demand.analysis.user`：删 `score_req` / `exam_category` / `risk_tol` / `sch_type` / `constraint_req`；改为输出 `dim_pref`（`school_nature` / `school_level` / `school_category` / `candidate_categories` / `tuition_max` / `career_goal` / `special_req` / `other`）。
+- 新增考生报考批次入参（`$batch_label` / `$batch_note`）与《职业教育专业目录（2021年版）》三级闭集清单（19 大类 / 97 小类 / 802 专业），禁模型自造专业名。
+- `major_preference` 只出 `name`；`cat` / `sub` / `lvl` 由后端按目录归位（`CA`/`SC`/`EX`，`KY` 取消）。

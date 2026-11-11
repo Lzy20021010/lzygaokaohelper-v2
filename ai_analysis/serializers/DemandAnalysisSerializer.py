@@ -17,6 +17,12 @@ class DemandAnalysisRequestSerializer(serializers.Serializer):
         max_value=2035,
         help_text="招生年份（可选，不填则自动识别）"
     )
+    batch = serializers.CharField(required=False, default='JC', help_text="报考批次：JC（本科批暂未开放）")
+
+    def validate_batch(self, value):
+        if value != 'JC':
+            raise serializers.ValidationError('本科批暂未开放，当前仅支持专科批')
+        return value
 
     def validate_text(self, value):
         # 验证文本内容
@@ -35,8 +41,9 @@ class DemandAnalysisRequestSerializer(serializers.Serializer):
 
 class MajorPreferenceSerializer(serializers.Serializer):
     name = serializers.CharField(help_text="专业名称")
-    cat = serializers.CharField(help_text="专业大类代码")
-    lvl = serializers.CharField(help_text="匹配级别：EX/CA/KY")
+    cat = serializers.CharField(help_text="专业大类名称")
+    sub = serializers.CharField(help_text="专业小类名称", allow_blank=True)
+    lvl = serializers.CharField(help_text="匹配级别：EX/SC/CA")
     pri = serializers.IntegerField(help_text="优先级")
     conf = serializers.FloatField(help_text="置信度 (0-1)")
 
@@ -49,29 +56,15 @@ class RegionPreferenceSerializer(serializers.Serializer):
     rsn = serializers.CharField(help_text="原因")
 
 
-class ExamCategorySerializer(serializers.Serializer):
-    type = serializers.CharField(help_text="考试类型：GK/VE")
-    category = serializers.CharField(help_text="考生类别代码")
-    lvl = serializers.CharField(help_text="匹配级别：EX/KY")
-    conf = serializers.FloatField(help_text="置信度")
-    admission_year = serializers.IntegerField(help_text="招生年份")
-    map_version = serializers.CharField(help_text="映射版本：before_2027/after_2027")
-
-
-class ScoreRequirementSerializer(serializers.Serializer):
-    exp_score = serializers.IntegerField(help_text="期望分数", allow_null=True)
-    exp_rank = serializers.IntegerField(help_text="期望位次", allow_null=True)
-    score_range = serializers.DictField(
-        help_text="分数范围",
-        allow_null=True,
-        child=serializers.IntegerField()
-    )
-
-
-class ConstraintRequirementSerializer(serializers.Serializer):
-    tuition_pref = serializers.CharField(help_text="学费偏好：NA/LF/HT")
-    tuition_max = serializers.IntegerField(help_text="最高学费", allow_null=True)
-    target_region_only = serializers.BooleanField(help_text="是否只考虑定向地区")
+class DimPrefSerializer(serializers.Serializer):
+    school_nature = serializers.ListField(child=serializers.CharField(), help_text="办学性质 PU/PR/SF/HM/OB")
+    school_level = serializers.CharField(help_text="办学层次 UG/JC（当前恒 JC）")
+    school_category = serializers.ListField(child=serializers.CharField(), help_text="院校类别 98/21/DF，仅参考")
+    candidate_categories = serializers.ListField(child=serializers.CharField(), help_text="招生类别")
+    tuition_max = serializers.IntegerField(allow_null=True, help_text="收费标准上限（元/年）")
+    career_goal = serializers.CharField(allow_null=True, help_text="职业目标")
+    special_req = serializers.ListField(child=serializers.CharField(), help_text="特殊要求，仅参考")
+    other = serializers.ListField(child=serializers.CharField(), help_text="其他，仅参考")
 
 
 class MetadataSerializer(serializers.Serializer):
@@ -80,44 +73,14 @@ class MetadataSerializer(serializers.Serializer):
     len = serializers.IntegerField(help_text="文本长度")
     src = serializers.CharField(help_text="数据来源：QW/BT/RULE")
     admission_year = serializers.IntegerField(help_text="招生年份")
-    map_version = serializers.CharField(help_text="映射版本")
+    map_version = serializers.CharField(required=False, allow_blank=True, help_text="映射版本")
+    batch = serializers.CharField(required=False, allow_blank=True)
 
 
 class DemandAnalysisResponseSerializer(serializers.Serializer):
-    # 基础偏好
-    major_preference = serializers.ListField(
-        child=MajorPreferenceSerializer(),
-        help_text="专业偏好列表"
-    )
-    region_preference = serializers.ListField(
-        child=RegionPreferenceSerializer(),
-        help_text="地域偏好列表"
-    )
-    sch_type = serializers.CharField(
-        help_text="学校类型",
-        allow_null=True
-    )
-    career_goal = serializers.CharField(
-        help_text="职业目标",
-        allow_null=True
-    )
-
-    # 详细要求
-    score_req = ScoreRequirementSerializer(
-        help_text="分数要求",
-        allow_null=True
-    )
-    special_req = serializers.ListField(
-        child=serializers.CharField(),
-        help_text="特殊要求列表"
-    )
-
-    # 考试类别和约束
-    exam_category = ExamCategorySerializer(
-        help_text="考试类别",
-        allow_null=True
-    )
-    constraint_req = ConstraintRequirementSerializer(help_text="约束条件")
-
-    # 元数据
+    major_preference = serializers.ListField(child=MajorPreferenceSerializer(), help_text="专业偏好")
+    region_preference = serializers.ListField(child=RegionPreferenceSerializer(), help_text="地域偏好")
+    dim_pref = DimPrefSerializer(help_text="候选维度偏好")
     metadata = MetadataSerializer(help_text="分析元数据")
+    dropped = serializers.ListField(child=serializers.DictField(), required=False, help_text="未入目录被剔除的条目")
+    catalog_unverified = serializers.BooleanField(required=False, help_text="专业名未经目录校验（仅本科批）")

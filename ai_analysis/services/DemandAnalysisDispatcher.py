@@ -69,7 +69,7 @@ class DemandAnalysisDispatcher:
             stats['avg_duration'] = 0.0
         return stats
     
-    def analyze(self, student_id: int, text: str, admission_year: int = None) -> Dict:
+    def analyze(self, student_id: int, text: str, admission_year: int = None, batch: str = 'JC') -> Dict:
         """
         智能分析入口方法
         
@@ -102,7 +102,7 @@ class DemandAnalysisDispatcher:
             raise ValueError("需求文本太长，请控制在 2000 字符以内")
         
         # 先检查缓存（统一缓存键）
-        cache_key = self._generate_unified_cache_key(text, admission_year, None)
+        cache_key = self._generate_unified_cache_key(text, admission_year, None, batch)
         cached_result = CacheManager.get(cache_key)
         
         if cached_result:
@@ -127,7 +127,7 @@ class DemandAnalysisDispatcher:
         # 检查是否启用 AI 分析
         if not self.config.get('enabled', True):
             logger.info("⚠ AI 分析功能已禁用，使用规则引擎")
-            result = self._analyze_with_rule(text, student_id, admission_year)
+            result = self._analyze_with_rule(text, student_id, admission_year, batch)
             used_strategy = 'rule'
         else:
             # 按优先级尝试各策略
@@ -136,11 +136,11 @@ class DemandAnalysisDispatcher:
                     logger.info(f"尝试策略：{strategy.upper()}")
                     
                     if strategy == 'qwen':
-                        result = self._try_qwen_analysis(student_id, text, admission_year)
+                        result = self._try_qwen_analysis(student_id, text, admission_year, batch)
                         if result:
                             self._perf_stats['qwen_calls'] += 1
                     elif strategy == 'rule':
-                        result = self._analyze_with_rule(text, student_id, admission_year)
+                        result = self._analyze_with_rule(text, student_id, admission_year, batch)
                         if result:
                             self._perf_stats['rule_calls'] += 1
                     
@@ -220,7 +220,7 @@ class DemandAnalysisDispatcher:
         
         return results
     
-    def _try_qwen_analysis(self, student_id: int, text: str, admission_year: int) -> Optional[Dict]:
+    def _try_qwen_analysis(self, student_id: int, text: str, admission_year: int, batch: str = 'JC') -> Optional[Dict]:
         # 尝试使用 Qwen API 分析
         if not self.qwen_analyzer:
             raise Exception("Qwen分析器不可用")
@@ -229,9 +229,9 @@ class DemandAnalysisDispatcher:
         if not settings.ALIYUN_BAILIAN_CONFIG.get('API_KEY'):
             raise Exception("未配置阿里云 API Key")
         
-        return self.qwen_analyzer.analyze_and_save(student_id, text, admission_year)
+        return self.qwen_analyzer.analyze_and_save(student_id, text, admission_year, batch)
     
-    def _analyze_with_rule(self, text: str, student_id: int, admission_year: int) -> Dict:
+    def _analyze_with_rule(self, text: str, student_id: int, admission_year: int, batch: str = 'JC') -> Dict:
         """
         使用纯规则引擎分析（保底策略）
         
@@ -242,20 +242,25 @@ class DemandAnalysisDispatcher:
         preferences = {
             'major_preference': self._extract_major_by_rule(text),
             'region_preference': self._extract_region_by_rule(text),
-            'sch_type': self._extract_school_type_by_rule(text),
-            'career_goal': self._extract_career_by_rule(text),
-            'score_req': self._extract_score_by_rule(text),
-            'special_req': self._extract_special_by_rule(text),
-            'exam_category': self._extract_exam_by_rule(text, admission_year),
-            'constraint_req': self._extract_constraint_by_rule(text),
+            'dim_pref': {
+                'school_nature': [],
+                'school_level': 'JC',
+                'school_category': [],
+                'candidate_categories': self._extract_candidate_categories_by_rule(text),
+                'tuition_max': self._extract_tuition_max_by_rule(text),
+                'career_goal': self._extract_career_by_rule(text),
+                'special_req': self._extract_special_by_rule(text),
+                'other': [],
+            },
             'metadata': {
                 'time': datetime.now().isoformat(),
                 'model': 'rule-engine',
                 'len': len(text),
                 'src': 'RULE',
                 'admission_year': admission_year or datetime.now().year,
-                'map_version': 'unknown'
-            }
+                'map_version': 'unknown',
+                'batch': batch,
+            },
         }
         
         # 保存到数据库
@@ -265,43 +270,19 @@ class DemandAnalysisDispatcher:
 
     # 规则引擎：提取专业偏好
     def _extract_major_by_rule(self, text: str) -> list:
-
-        major_keywords = {
-            '计算机': 'CP',
-            '软件': 'CP',
-            '医卫': 'YW',
-            '医学': 'YW',
-            '护理': 'YW',
-            '经管': 'JG',
-            '财经': 'JG',
-            '会计': 'JG',
-            '教育': 'JY',
-            '师范': 'JY',
-            '土建': 'TJ',
-            '土木': 'TJ',
-            '机械': 'JX',
-            '电工': 'DG',
-            '电子': 'DZ',
-            '美术': 'MS',
-            '设计': 'MS',
-            '旅游': 'LY',
-            '酒店': 'LY',
-        }
-        
-        majors = []
-        priority = 1
-        for keyword, category in major_keywords.items():
-            if keyword in text:
-                majors.append({
-                    'name': f'{keyword}相关专业',
-                    'cat': category,
-                    'lvl': 'KY',
-                    'pri': priority,
-                    'conf': 0.5
-                })
-                priority += 1
-        
-        return majors[:5]
+        from .MajorCatalogIndex import get_major_index
+        idx = get_major_index()
+        out = []
+        for kw in ('计算机', '软件', '护理', '临床', '机械', '数控',
+                   '电子商务', '学前教育', '会计', '铁道'):
+            if kw not in text:
+                continue
+            for name, (cat, sub) in idx['names'].items():
+                if kw in name:
+                    out.append({'name': name, 'cat': cat, 'sub': sub,
+                                'lvl': 'EX', 'pri': len(out) + 1, 'conf': 0.5})
+                    break
+        return out
 
     # 规则引擎：提取地域偏好
     def _extract_region_by_rule(self, text: str) -> list:
@@ -325,24 +306,6 @@ class DemandAnalysisDispatcher:
         
         return regions[:5]
 
-    # 规则引擎：提取学校类型
-    def _extract_school_type_by_rule(self, text: str) -> Optional[str]:
-        type_map = {
-            '本科': 'UG',
-            '专科': 'JC',
-            '高职': 'JC',
-            '985': '98',
-            '211': '21',
-            '公办': 'GA',
-            '民办': 'PR',
-        }
-        
-        for keyword, code in type_map.items():
-            if keyword in text:
-                return code
-        
-        return None
-
     # 规则引擎：提取职业目标
     def _extract_career_by_rule(self, text: str) -> Optional[str]:
         goal_map = {
@@ -359,24 +322,6 @@ class DemandAnalysisDispatcher:
                 return code
         
         return None
-
-    # 规则引擎：提取分数要求
-    def _extract_score_by_rule(self, text: str) -> Optional[Dict]:
-        score_info = {}
-        
-        # 匹配分数
-        score_pattern = r'(\d{2,3})\s*分'
-        score_matches = re.findall(score_pattern, text)
-        if score_matches:
-            score_info['exp_score'] = int(score_matches[0])
-        
-        # 匹配位次
-        rank_pattern = r'(\d{4,6})\s*名'
-        rank_matches = re.findall(rank_pattern, text)
-        if rank_matches:
-            score_info['exp_rank'] = int(rank_matches[0])
-        
-        return score_info if score_info else None
 
     # 规则引擎：提取特殊要求
     def _extract_special_by_rule(self, text: str) -> list:
@@ -398,53 +343,24 @@ class DemandAnalysisDispatcher:
         
         return requirements
 
-    # 规则引擎：提取考试类别
-    def _extract_exam_by_rule(self, text: str, admission_year: int) -> Optional[Dict]:
-        exam_type = 'GK'
-        if any(kw in text for kw in ['高职分类', '分类考试', '单招']):
-            exam_type = 'VE'
-        
-        category = None
-        if '物理' in text and ('组' in text or '类' in text):
-            category = 'WL'
-        elif '历史' in text and ('组' in text or '类' in text):
-            category = 'LS'
-        
-        if category:
-            return {
-                'type': exam_type,
-                'category': category,
-                'lvl': 'EX',
-                'conf': 0.9,
-                'admission_year': admission_year or datetime.now().year,
-                'map_version': 'before_2027' if (admission_year or datetime.now().year) <= 2026 else 'after_2027'
-            }
-        
-        return None
+    def _extract_candidate_categories_by_rule(self, text: str) -> list:
+        cats = []
+        for kw, name in (('定向', '定向专业'), ('面向', '定向专业'), ('闽台', '闽台合作'),
+                         ('中外合作', '中外合作'), ('公费师范', '公费师范'), ('高本贯通', '高本贯通')):
+            if kw in text and name not in cats:
+                cats.append(name)
+        return cats
 
-    # 规则引擎：提取约束条件
-    def _extract_constraint_by_rule(self, text: str) -> Dict:
-        constraint = {
-            'tuition_pref': 'NA',
-            'tuition_max': None,
-            'target_region_only': False
-        }
-        
-        if any(kw in text for kw in ['学费低', '便宜']):
-            constraint['tuition_pref'] = 'LF'
-        elif any(kw in text for kw in ['不在乎学费', '无所谓']):
-            constraint['tuition_pref'] = 'HT'
-        
-        if any(kw in text for kw in ['定向', '面向']):
-            constraint['target_region_only'] = True
-        
-        return constraint
+    def _extract_tuition_max_by_rule(self, text: str):
+        import re
+        m = re.search(r'学费[^\d]{0,6}(\d{3,6})', text)
+        return int(m.group(1)) if m else None
 
     # 生成统一的缓存键
-    def _generate_unified_cache_key(self, text: str, admission_year: int, strategy: str) -> str:
+    def _generate_unified_cache_key(self, text: str, admission_year: int, strategy: str, batch: str = 'JC') -> str:
         text_hash = hashlib.md5(text.encode('utf-8')).hexdigest()
         year_suffix = f':{admission_year}' if admission_year else ''
-        return CacheManager.get_key('ai_analysis', 'demand', f'{strategy}:{text_hash}{year_suffix}')
+        return CacheManager.get_key('ai_analysis', 'demand', f'{strategy}:{text_hash}{year_suffix}:%s' % batch)
 
     # 记录性能日志
     def _log_performance(self, strategy: str, duration: float, text_length: int, cache_hit: bool = False):
@@ -466,13 +382,13 @@ class DemandAnalysisDispatcher:
                 student=student,
                 defaults={
                     'raw_demand': text,
-                    'preferences': preferences
+                    'preferences': {k: v for k, v in preferences.items() if k != 'dropped'}
                 }
             )
             
             if not created:
                 profile.raw_demand = text
-                profile.preferences = preferences
+                profile.preferences = {k: v for k, v in preferences.items() if k != 'dropped'}
                 profile.save()
             
             logger.info(f"✓ 已保存到 StudentProfile (ID: {profile.id})")

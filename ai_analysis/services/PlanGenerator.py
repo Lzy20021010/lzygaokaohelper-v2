@@ -1009,18 +1009,9 @@ class HungarianPlanGenerator:
                     delta_safe_min=dsm, d_safe=d_safe
                 )
 
-                # 地域匹配度
-                region_fit = self._calculate_region_fit(major, preferences)
-
-                # 专业匹配度
-                major_fit = self._calculate_major_fit(major, preferences)
-
-                # 综合得分（加权求和）
-                total_score = (
-                    gradient_fit * 0.6 +
-                    region_fit * 0.2 +
-                    major_fit * 0.2
-                )
+                # 🔴 BE-W16-1：地域/专业匹配度两方法已删（恒 0.5 且全仓无写入方，读 preferred_regions/preferred_categories）。
+                # 保持打分等价：0.6*gradient + 0.2*0.5 + 0.2*0.5 ≡ 0.6*gradient + 0.2，禁改权重。
+                total_score = gradient_fit * 0.6 + 0.2
 
                 # 代价 = 1 - 得分
                 cost_matrix[i, j] = 1.0 - total_score
@@ -1135,39 +1126,6 @@ class HungarianPlanGenerator:
             'distance': dist, 'fit_score': fit
         })
         return fit
-
-    # 计算地域匹配度
-    def _calculate_region_fit(self, major, preferences):
-        if not preferences.get('preferred_regions'):
-            logger.debug("无地域偏好，使用默认匹配度", extra={'default_score': 0.5})
-            return 0.5  # 无偏好则给中等分数
-
-        preferred_provinces = preferences['preferred_regions'].get('provinces', [])
-        if not preferred_provinces:
-            logger.debug("无具体省份偏好，使用默认匹配度", extra={'default_score': 0.5})
-            return 0.5
-
-        university_province = getattr(major.admission_code.university, 'region', None)
-        match = university_province in preferred_provinces
-        score = 1.0 if match else 0.0
-
-        logger.debug("地域匹配度计算", extra={
-            'university_province': university_province,
-            'preferred_provinces': preferred_provinces,
-            'match': match,
-            'score': score
-        })
-        return score
-
-    # 计算专业匹配度
-    def _calculate_major_fit(self, major, preferences):
-        if not preferences.get('preferred_categories'):
-            logger.debug("无专业类别偏好，使用默认匹配度", extra={'default_score': 0.5})
-            return 0.5
-
-        # TODO: 实现更精细的专业匹配逻辑
-        logger.debug("专业匹配度计算（基础）", extra={'default_score': 0.5})
-        return 0.5
 
     def _solve_hungarian(self, cost_matrix):
         """

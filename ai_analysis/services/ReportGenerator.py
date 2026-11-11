@@ -212,6 +212,16 @@ class AIGCReportGenerator:
         optimal_plan = plan_content.get('optimal_plan', [])
         gradient_distribution = plan_content.get('gradient_distribution', {})
 
+        # BE-W16-1：v3 契约——学校类型/职业目标改从 dim_pref 取，拼成中文短语
+        dim = preferences.get('dim_pref') or {}
+        NATURE_CN = {'PU': '公办', 'PR': '民办', 'SF': '中外合作', 'HM': '港澳合作', 'OB': '境外分校'}
+        LEVEL_CN = {'UG': '本科', 'JC': '专科'}
+        CAREER_CN = {'EM': '就业', 'PG': '考研', 'CS': '考公', 'EN': '创业', 'SA': '留学', 'UB': '专升本'}
+        _natures = [NATURE_CN.get(x, x) for x in (dim.get('school_nature') or [])]
+        _level = LEVEL_CN.get(dim.get('school_level'))
+        prefs_sch_type = '、'.join([x for x in _natures + ([_level] if _level else []) if x]) or '无明确要求'
+        prefs_career_goal = CAREER_CN.get(dim.get('career_goal')) or '无明确要求'
+
         # 构建完整提示词
         prompt = render("report.generation.user", {
             'plan_type_label': plan_type_label,
@@ -224,8 +234,8 @@ class AIGCReportGenerator:
             'raw_demand_text': raw_demand or '未提供详细需求描述',
             'prefs_major': self._format_preferences(preferences.get('major_preference', [])),
             'prefs_region': self._format_preferences(preferences.get('region_preference', [])),
-            'prefs_sch_type': preferences.get('sch_type', '无明确要求'),
-            'prefs_career_goal': preferences.get('career_goal', '无明确要求'),
+            'prefs_sch_type': prefs_sch_type,
+            'prefs_career_goal': prefs_career_goal,
             'risk_preference': plan_content.get('risk_preference', 'balanced'),
             'total_volunteers': len(optimal_plan),
             'rush_count': gradient_distribution.get('rush', {}).get('count', 0),

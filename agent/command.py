@@ -114,7 +114,7 @@ def parse_command(text, student_id, current_count=0):
         from workflow.models import StudentProfile
         prefs = (StudentProfile.objects.filter(student_id=student_id)
                  .values_list('preferences', flat=True).first() or {})
-        limit = (prefs.get('constraint_req') or {}).get('tuition_max')
+        limit = (prefs.get('dim_pref') or {}).get('tuition_max')
         try:
             limit = int(limit)
         except (TypeError, ValueError):
