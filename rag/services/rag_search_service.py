@@ -99,13 +99,16 @@ class RAGSearchService:
         `ref_score = calc_ref_score(ref_rank, exam_type, candidate_type, data_year)`。
         🔴 参考年 = data_year − 1；data_year 取考生届次年，库内无该年则退库内最新年。
         🔴 算不出（VE / 无分段表 / 参考年无该专业组 / 类别与考生不一致）⇒ 两键均 None，不编造。
+        🔴 同时补 `suggest_band`（四档），口径与候选池 `core_data/views/rankapi.py` 完全一致：
+           有考生位次且该行有投档位次 ⇒ 用位次比；否则用「考生分 − 行最低分」。算不出 ⇒ None。
         """
         from core_data.models import AdmissionCode, AdmissionMajorCode
         from core_data.services.ref_data import calc_ref_rank, calc_ref_score, load_year_data
+        from core_data.services.band import DEFAULT_RANK_WINDOW, DEFAULT_SCORE_WINDOW, band_of
         from workflow.models import Student
 
         student = (Student.objects.filter(pk=student_id)
-                   .only('id', 'exam_type', 'candidate_type', 'rank', 'admission_year')
+                   .only('id', 'exam_type', 'candidate_type', 'rank', 'score', 'admission_year')
                    .first())
         if student is None:
             raise RAGSearchError(f'student_id={student_id} 不存在')
@@ -115,6 +118,10 @@ class RAGSearchService:
             student_rank = None
         exam_type = (student.exam_type or '').strip()
         cand_type = (student.candidate_type or '').strip()
+        try:
+            student_score = float(str(student.score).strip())
+        except (TypeError, ValueError):
+            student_score = None
         years = set(AdmissionCode.objects.values_list('admission_year', flat=True).distinct())
         data_year = None
         if years:
@@ -126,7 +133,7 @@ class RAGSearchService:
                .select_related('admission_code').filter(id__in=am_ids)}
 
         for r in results:
-            ref_rank = ref_score = None
+            ref_rank = ref_score = suggest_band = None
             am = ams.get((r.get('source') or {}).get('admission_major_id'))
             if (am is not None and data_year is not None
                     and (am.candidate_type or '').strip() == cand_type):
@@ -135,8 +142,22 @@ class RAGSearchService:
                     ref_rank = calc_ref_rank(prev['admission_rank'], student_rank,
                                              exam_type, cand_type, data_year)
                     ref_score = calc_ref_score(ref_rank, exam_type, cand_type, data_year)
+                # 档位：与候选池 rankapi 同一口径（先位次后分数，半开区间判定）
+                cur = load_year_data(am, data_year)
+                if cur is not None:
+                    if student_rank:
+                        row_rank = cur.get('admission_rank')
+                        if row_rank:
+                            ratio = round(float(row_rank) / float(student_rank), 6)
+                            suggest_band = band_of(ratio, DEFAULT_RANK_WINDOW)
+                    if suggest_band is None and student_score is not None:
+                        low = cur.get('lowest_score')
+                        if low is not None:
+                            gap = round(float(student_score) - float(low), 6)
+                            suggest_band = band_of(gap, DEFAULT_SCORE_WINDOW)
             r['ref_rank'] = ref_rank
             r['ref_score'] = ref_score
+            r['suggest_band'] = suggest_band
 
     def close(self):
         for attr in ('_hybrid', '_text'):

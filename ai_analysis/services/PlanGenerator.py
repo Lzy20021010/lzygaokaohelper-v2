@@ -794,8 +794,9 @@ class HungarianPlanGenerator:
             candidate_type=student.candidate_type
         )
 
-        # ② 地域偏好过滤：已移除（BE-W16-2）——`preferred_regions` 全仓无写入方，恒为 None；
-        #    真实地域偏好在 v3 走 `region_preference[]`，由前端候选池预填承载，不进本过滤链。
+        # ② 需求硬过滤（BE-W17-1，v3）：专业 → 地域 → 学费 → 办学性质 → 招生类别，
+        #    强弱顺序施加；候选不足 MIN_CANDIDATES 时按逆序逐级放宽（详见 _apply_demand_filters）。
+        #    🔴 school_category / special_req / other 为「仅参考」，禁进过滤链。
 
         # ③④ 分数带预筛 + |Δ| 排序 + 截断（M4-3-OC-1）
         cfg = settings.AI_ANALYSIS_CONFIG.get('candidate_window') or {}
@@ -816,6 +817,15 @@ class HungarianPlanGenerator:
             return result
 
         pool_ids = list(queryset.values_list('id', flat=True))   # GK≈3400 / VE≈1200，量可控
+
+        # BE-W17-1：需求硬过滤（在分数带预筛之前缩池，放宽层级随日志留痕）
+        pool_ids, relax_level = self._apply_demand_filters(student, pool_ids, preferences)
+        logger.info("需求硬过滤完成", extra={
+            'student_id': student.id,
+            'pool_after_filter': len(pool_ids),
+            'relax_level': relax_level,
+        })
+
         student_score = float(student.score)
 
         # 第 2 步（M4-GAP-1）：一次查出最低分＋该记录自身录取年，Python 侧算带符号 Δ
@@ -894,6 +904,186 @@ class HungarianPlanGenerator:
         })
         logger.info("候选专业筛选完成", extra={'result_count': len(result), 'max_limit': max_limit})
         return result
+
+    # ---------- BE-W17-1：v3 需求硬过滤 ----------
+
+    DEMAND_MIN_CANDIDATES = 30
+
+    @staticmethod
+    def _demand_conditions(preferences):
+        """把 v3 preferences 拆成 5 级硬条件（强 → 弱）。
+
+        每级为 (名称, 判定函数(row)->bool)；row 为 dict，键见 _demand_rows。
+        偏好为空 ⇒ 对应级不产出（不施加）。
+        """
+        prefs = preferences or {}
+        dim = prefs.get('dim_pref') or {}
+        conds = []
+
+        # 1 专业偏好：CA 大类 / SC 小类 / EX 专业名，任一粒度命中即可
+        majors = prefs.get('major_preference') or []
+        cats = [m.get('cat') for m in majors if m.get('lvl') == 'CA' and m.get('name')]
+        subs = [m.get('sub') or m.get('name') for m in majors if m.get('lvl') == 'SC' and (m.get('sub') or m.get('name'))]
+        names = [m.get('name') for m in majors if m.get('lvl') == 'EX' and m.get('name')]
+        if cats or subs or names:
+            def _major_ok(row, cats=cats, subs=subs, names=names):
+                if cats and row['major_category'] in cats:
+                    return True
+                if subs and row['sub_category'] in subs:
+                    return True
+                if names and row['major_name'] in names:
+                    return True
+                return False
+            conds.append(('major', _major_ok))
+
+        # 2 地域偏好：命中省 或 命中城市
+        regions = prefs.get('region_preference') or []
+        prvs = {r.get('prv') for r in regions if r.get('prv')}
+        ctys = {r.get('cty') for r in regions if r.get('cty')}
+        if prvs or ctys:
+            def _region_ok(row, prvs=prvs, ctys=ctys):
+                return row['region'] in prvs or row['city'] in ctys
+            conds.append(('region', _region_ok))
+
+        # 3 学费上限：未知（None/待定/免费）不算超标，保留
+        tuition_max = dim.get('tuition_max')
+        if isinstance(tuition_max, (int, float)) and tuition_max > 0:
+            def _tuition_ok(row, cap=float(tuition_max)):
+                fee = row['tuition_fee']
+                if fee is None:
+                    return True
+                return fee <= cap
+            conds.append(('tuition', _tuition_ok))
+
+        # 4 办学性质
+        natures = [n for n in (dim.get('school_nature') or []) if n]
+        if natures:
+            conds.append(('nature', lambda row, ns=set(natures): row['school_nature'] in ns))
+
+        # 5 招生类别：与候选池同口径，用 project_name 关键词派生 6 类
+        cands = [c for c in (dim.get('candidate_categories') or []) if c]
+        if cands:
+            from core_data.views.rankapi import CANDIDATE_CATEGORY_KEYWORDS
+            kws = []
+            for c in cands:
+                kws.extend(CANDIDATE_CATEGORY_KEYWORDS.get(c) or [])
+            kws = [k for k in kws if k]
+            if kws:
+                conds.append(('candidate_category',
+                              lambda row, ks=tuple(kws): any(k in (row['project_name'] or '') for k in ks)))
+
+        return conds
+
+    @staticmethod
+    def _demand_rows(pool_ids):
+        """一次取齐硬过滤所需字段，返回 {id: row}。🔴 只读、不写库。"""
+        rows = {}
+        for (mid, cat, sub, name, region, city, nature, pname) in (
+            AdmissionMajorCode.objects
+            .filter(id__in=pool_ids)
+            .values_list('id',
+                         'major__major_category', 'major__sub_category', 'major__major_name',
+                         'admission_code__university__region',
+                         'admission_code__university__city',
+                         'admission_code__university__school_nature',
+                         'admission_code__project_name')
+        ):
+            rows[mid] = {
+                'major_category': cat, 'sub_category': sub, 'major_name': name,
+                'region': region, 'city': city, 'school_nature': nature,
+                'project_name': pname, 'tuition_fee': None,
+            }
+        return rows
+
+    def _apply_demand_filters(self, student, pool_ids, preferences):
+        """按 v3 需求逐级硬过滤；不足 DEMAND_MIN_CANDIDATES 时按逆序放宽。
+
+        Returns: (ids, relax_level) — relax_level = 被放宽掉的级数（0 表示全部生效）。
+        🔴 偏好为空 ⇒ 原样返回，relax_level=0（与基线逐位等价）。
+        """
+        conds = self._demand_conditions(preferences)
+        if not conds or not pool_ids:
+            return list(pool_ids), 0
+
+        rows = self._demand_rows(pool_ids)
+        # 学费只有走 AdmissionData 才能取到，单独补齐（CharField，走既有解析口径）
+        fee_map = {}
+        for mid, raw in (AdmissionData.objects
+                         .filter(admission_major_id__in=pool_ids)
+                         .values_list('admission_major_id', 'tuition_fee')):
+            if mid not in fee_map:
+                fee_map[mid] = self._parse_tuition_fee(raw)
+        for mid, row in rows.items():
+            row['tuition_fee'] = fee_map.get(mid)
+
+        def _keep(all_applied):
+            """按给定条件集过滤；条件集为空 ⇒ 全量（放宽到底）。"""
+            if not all_applied:
+                return list(pool_ids)
+            return [mid for mid in pool_ids
+                    if all(fn(rows[mid]) for _n, fn in all_applied)]
+
+        applied = list(conds)          # 强 → 弱；放宽从尾部开始
+        keep = _keep(applied)
+        relax_level = 0
+        while len(keep) < self.DEMAND_MIN_CANDIDATES and applied:
+            applied.pop()              # 去掉最弱一级
+            relax_level += 1
+            keep = _keep(applied)
+
+        if not keep:
+            logger.info("需求硬过滤后为空，回落全量候选", extra={'student_id': student.id})
+            return list(pool_ids), len(conds)
+        return keep, relax_level
+
+    # ---------- BE-W17-1：v3 软打分 ----------
+
+    @staticmethod
+    def _calc_major_match(major, preferences):
+        """专业匹配度（0.2 权重）：命中 1.0；同大类 0.6；未命中或偏好为空 0.5。"""
+        majors = (preferences or {}).get('major_preference') or []
+        if not majors:
+            return 0.5
+        cat = getattr(getattr(major, 'major', None), 'major_category', None)
+        sub = getattr(getattr(major, 'major', None), 'sub_category', None)
+        name = getattr(getattr(major, 'major', None), 'major_name', None)
+        for m in majors:
+            lvl = m.get('lvl')
+            if lvl == 'CA' and m.get('name') and m.get('name') == cat:
+                return 1.0
+            if lvl == 'SC' and sub and (m.get('sub') or m.get('name')) == sub:
+                return 1.0
+            if lvl == 'EX' and name and m.get('name') == name:
+                return 1.0
+        for m in majors:
+            if cat and m.get('cat') and m.get('cat') == cat:
+                return 0.6
+        return 0.5
+
+    @staticmethod
+    def _calc_region_match(major, preferences):
+        """地域匹配度（0.2 权重）。
+
+        命中精确目标 1.0（条目指定城市 ⇒ 比城市；条目只到省 ⇒ 比省份）；
+        同省但不同市 0.6；未命中或偏好为空 0.5。
+        """
+        regions = (preferences or {}).get('region_preference') or []
+        if not regions:
+            return 0.5
+        uni = getattr(getattr(major, 'admission_code', None), 'university', None)
+        region = getattr(uni, 'region', None)
+        city = getattr(uni, 'city', None)
+        for r in regions:
+            if r.get('cty'):
+                if city and r['cty'] == city:
+                    return 1.0
+            elif r.get('prv'):
+                if region and r['prv'] == region:
+                    return 1.0
+        for r in regions:
+            if r.get('prv') and region and r['prv'] == region:
+                return 0.6
+        return 0.5
 
     def _predict_all_gradients(self, student, candidate_majors, gradient_params=None,
                                tier_anchor=None):
@@ -1003,9 +1193,11 @@ class HungarianPlanGenerator:
                     delta_safe_min=dsm, d_safe=d_safe
                 )
 
-                # 🔴 BE-W16-1：地域/专业匹配度两方法已删（恒 0.5 且全仓无写入方，读 preferred_regions/preferred_categories）。
-                # 保持打分等价：0.6*gradient + 0.2*0.5 + 0.2*0.5 ≡ 0.6*gradient + 0.2，禁改权重。
-                total_score = gradient_fit * 0.6 + 0.2
+                # 🔴 BE-W17-1：恢复地域/专业匹配打分（v3 口径：region_preference / major_preference）。
+                # 权重恒为 0.6/0.2/0.2，禁改；偏好为空时两项均返 0.5 ⇒ 与 BE-W16-1 的 0.6g+0.2 完全等价。
+                region_fit = self._calc_region_match(major, preferences)
+                major_fit = self._calc_major_match(major, preferences)
+                total_score = gradient_fit * 0.6 + region_fit * 0.2 + major_fit * 0.2
 
                 # 代价 = 1 - 得分
                 cost_matrix[i, j] = 1.0 - total_score

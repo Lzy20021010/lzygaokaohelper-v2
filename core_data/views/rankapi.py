@@ -9,27 +9,13 @@ from rest_framework.response import Response
 
 from core_data.models import (AdmissionCode, AdmissionData, ScoreRankTable)
 from core_data.services.ref_data import calc_ref_rank, calc_ref_score
+from core_data.services.band import DEFAULT_RANK_WINDOW, DEFAULT_SCORE_WINDOW, band_of
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 300
 DEFAULT_YEAR_COUNT = 3
-
-# 缺省分档窗口：(档位, 下限, 上限)，半开区间 [lo, hi)；hi 为 None 表示不封顶。
-# rank 模式量＝行位次/考生位次；score 模式量＝考生分数-行最低分。
-DEFAULT_RANK_WINDOW = (
-    ('rush', 0.60, 0.90),
-    ('stable', 0.90, 1.10),
-    ('safe', 1.10, 1.40),
-    ('pillow', 1.40, None),
-)
-DEFAULT_SCORE_WINDOW = (
-    ('rush', -20.0, -5.0),
-    ('stable', -5.0, 5.0),
-    ('safe', 5.0, 20.0),
-    ('pillow', 20.0, None),
-)
 
 # 档位配额权重（API-R1-FIX）：按档位分配 limit，而不是全局按接近度取前 limit 条。
 # 依据：典型 40 个志愿的梯度配比约「冲 10 / 稳 12 / 保 14 / 垫 4」，四档取整后为 25/30/35/10。
@@ -81,14 +67,6 @@ def _load_student(sid):
 
 def _fail(message, status_code=400):
     return Response({'success': False, 'message': message}, status=status_code)
-
-
-def _band_of(value, window):
-    """半开区间 [lo, hi)；hi is None 表示不封顶。落不进任何窗口返回 None。"""
-    for name, lo, hi in window:
-        if value >= lo and (hi is None or value < hi):
-            return name
-    return None
 
 
 def _normalize_window(raw, default):
@@ -423,7 +401,7 @@ def rank_recommend(request):
                 excluded['no_metric'] += 1
                 continue
             ratio = round(row_rank / float(student_rank), 6)
-            band = _band_of(ratio, window)
+            band = band_of(ratio, window)
             rank_ratio, score_gap = ratio, None
             sort_metric = abs(math.log(ratio))
         else:
@@ -432,7 +410,7 @@ def rank_recommend(request):
                 excluded['no_metric'] += 1
                 continue
             gap = round(float(student_score) - low, 6)
-            band = _band_of(gap, window)
+            band = band_of(gap, window)
             rank_ratio, score_gap = None, gap
             sort_metric = abs(gap)
 
