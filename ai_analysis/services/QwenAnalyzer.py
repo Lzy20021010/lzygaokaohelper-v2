@@ -560,11 +560,32 @@ class QwenDemandAnalyzer:
         NATURE = {'PU', 'PR', 'SF', 'HM', 'OB'}
         CAT6 = {'高本贯通', '定向专业', '闽台合作', '中外合作', '公费师范', '面向招生'}
         CAREER = {'EM', 'PG', 'CS', 'EN', 'SA', 'UB'}
-        SPECIAL = {'PA', 'HE', 'HS', 'ST', 'PR', 'MI', 'LI', 'PU', 'LF', 'NH'}
+        SPECIAL = {'PA', 'HE', 'HS', 'ST', 'PR', 'MI', 'LI', 'PU'}
         src = preferences.get('dim_pref') or {}
         level = src.get('school_level')
         if level not in {'UG', 'JC'} or batch == 'JC':
             level = 'JC'                       # 当前只做专科批（§4.6）
+        # 🔴 BE-W17-4（一）：LF/NH 已从码表裁掉（语义由 tuition_max / region_preference 承载）。
+        #    兜底：旧提示词（v1/v2 回滚）或模型幻觉仍可能吐这两码 ⇒ 降级为 other 短句，禁静默丢弃。
+        LEGACY_SP_OTHER = {'LF': '学费低', 'NH': '离家近'}
+        _raw_sp = [x for x in (src.get('special_req') or []) if isinstance(x, str)]
+        _sp = [x for x in _raw_sp if x in SPECIAL]
+        _other = [str(x).strip() for x in (src.get('other') or []) if str(x).strip()]
+        for _c in _raw_sp:
+            _txt = LEGACY_SP_OTHER.get(_c)
+            if _txt and _txt not in _other:
+                _other.append(_txt)
+        _other = _other[:5]
+
+        # 🔴 BE-W17-4（二）：career_goal 单值 → 数组。读兼容：字符串包一层；写恒为数组。
+        _raw_cg = src.get('career_goal')
+        if isinstance(_raw_cg, (list, tuple)):
+            _cg = [x for x in _raw_cg if isinstance(x, str) and x in CAREER]
+        elif isinstance(_raw_cg, str):
+            _cg = [_raw_cg] if _raw_cg in CAREER else []
+        else:
+            _cg = []
+
         tuition = src.get('tuition_max')
         try:
             tuition = int(tuition) if tuition is not None else None
@@ -578,9 +599,9 @@ class QwenDemandAnalyzer:
             'school_category': [x for x in (src.get('school_category') or []) if x in {'98', '21', 'DF'}],
             'candidate_categories': [x for x in (src.get('candidate_categories') or []) if x in CAT6],
             'tuition_max': tuition,
-            'career_goal': src.get('career_goal') if src.get('career_goal') in CAREER else None,
-            'special_req': [x for x in (src.get('special_req') or []) if x in SPECIAL],
-            'other': [str(x).strip() for x in (src.get('other') or []) if str(x).strip()][:5],
+            'career_goal': _cg,
+            'special_req': _sp,
+            'other': _other,
         }
 
         # 🔴 模型多吐的已废止键一律清掉（提示词删了，这里再兜一层）

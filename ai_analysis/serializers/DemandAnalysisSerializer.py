@@ -62,7 +62,7 @@ class DimPrefSerializer(serializers.Serializer):
     school_category = serializers.ListField(child=serializers.CharField(), help_text="院校类别 98/21/DF，仅参考")
     candidate_categories = serializers.ListField(child=serializers.CharField(), help_text="招生类别")
     tuition_max = serializers.IntegerField(allow_null=True, help_text="收费标准上限（元/年）")
-    career_goal = serializers.CharField(allow_null=True, help_text="职业目标")
+    career_goal = serializers.ListField(child=serializers.CharField(), help_text="职业目标，可多选 EM/PG/CS/EN/SA/UB")
     special_req = serializers.ListField(child=serializers.CharField(), help_text="特殊要求，仅参考")
     other = serializers.ListField(child=serializers.CharField(), help_text="其他，仅参考")
 

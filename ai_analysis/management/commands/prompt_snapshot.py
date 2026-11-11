@@ -56,7 +56,7 @@ PREFERENCES = {
         'school_category': [],
         'candidate_categories': [],
         'tuition_max': None,
-        'career_goal': 'EM',
+        'career_goal': ['EM'],
         'special_req': [],
         'other': [],
     },

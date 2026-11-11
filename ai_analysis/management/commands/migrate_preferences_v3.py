@@ -24,7 +24,7 @@ NATURE_SET = {'PU', 'PR', 'SF', 'HM', 'OB'}
 LEVEL_SET = {'UG', 'JC'}
 CAT_SET = {'98', '21', 'DF'}
 CAREER_SET = {'EM', 'PG', 'CS', 'EN', 'SA', 'UB'}
-SPECIAL_SET = {'PA', 'HE', 'HS', 'ST', 'PR', 'MI', 'LI', 'PU', 'LF', 'NH'}
+SPECIAL_SET = {'PA', 'HE', 'HS', 'ST', 'PR', 'MI', 'LI', 'PU'}
 CAT6_SET = {'高本贯通', '定向专业', '闽台合作', '中外合作', '公费师范', '面向招生'}
 
 LEGACY_KEYS = ('sch_type', 'score_req', 'exam_category', 'constraint_req',
@@ -119,9 +119,12 @@ def migrate_one(pref, idx):
     if tuition is not None and tuition <= 0:
         tuition = None
 
-    career = old_dim.get('career_goal')
-    if career not in CAREER_SET:
-        career = pref.get('career_goal') if pref.get('career_goal') in CAREER_SET else None
+    _cg = old_dim.get('career_goal')
+    career = [x for x in (_cg if isinstance(_cg, (list, tuple)) else ([_cg] if _cg else []))
+              if x in CAREER_SET]
+    if not career:
+        _legacy = pref.get('career_goal')
+        career = [_legacy] if _legacy in CAREER_SET else []
 
     majors, drop_majors = _place_majors(pref.get('major_preference'), idx)
     dropped.extend(drop_majors)

@@ -220,7 +220,10 @@ class AIGCReportGenerator:
         _natures = [NATURE_CN.get(x, x) for x in (dim.get('school_nature') or [])]
         _level = LEVEL_CN.get(dim.get('school_level'))
         prefs_sch_type = '、'.join([x for x in _natures + ([_level] if _level else []) if x]) or '无明确要求'
-        prefs_career_goal = CAREER_CN.get(dim.get('career_goal')) or '无明确要求'
+        # BE-W17-4：career_goal 改数组；读兼容旧字符串（历史档案 / 旧分析记录）
+        _cg_raw = dim.get('career_goal')
+        _cg_codes = _cg_raw if isinstance(_cg_raw, (list, tuple)) else ([_cg_raw] if _cg_raw else [])
+        prefs_career_goal = '、'.join([CAREER_CN.get(x, x) for x in _cg_codes]) or '无明确要求'
 
         # 构建完整提示词
         prompt = render("report.generation.user", {

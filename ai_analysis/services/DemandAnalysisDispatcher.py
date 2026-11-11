@@ -250,7 +250,7 @@ class DemandAnalysisDispatcher:
                 'tuition_max': self._extract_tuition_max_by_rule(text),
                 'career_goal': self._extract_career_by_rule(text),
                 'special_req': self._extract_special_by_rule(text),
-                'other': [],
+                'other': self._extract_other_by_rule(text),
             },
             'metadata': {
                 'time': datetime.now().isoformat(),
@@ -307,7 +307,10 @@ class DemandAnalysisDispatcher:
         return regions[:5]
 
     # 规则引擎：提取职业目标
-    def _extract_career_by_rule(self, text: str) -> Optional[str]:
+    def _extract_career_by_rule(self, text: str) -> list:
+        """BE-W17-4：职业目标改多值（Lzy 2026-11-11 21:48 裁定）。
+        原实现遇首个命中即 return，单选口径下靠 goal_map 顺序决定胜者；
+        改多值后必须收集**全部**命中，否则『考公+考研』只剩一个。"""
         goal_map = {
             '就业': 'EM',
             '考研': 'PG',
@@ -316,12 +319,11 @@ class DemandAnalysisDispatcher:
             '留学': 'SA',
             '专升本': 'UB',
         }
-        
+        out = []
         for keyword, code in goal_map.items():
-            if keyword in text:
-                return code
-        
-        return None
+            if keyword in text and code not in out:
+                out.append(code)
+        return out
 
     # 规则引擎：提取特殊要求
     def _extract_special_by_rule(self, text: str) -> list:
@@ -332,8 +334,6 @@ class DemandAnalysisDispatcher:
             '稳定': 'ST',
             '当兵': 'MI',
             '考编': 'LI',
-            '学费低': 'LF',
-            '离家近': 'NH',
         }
         
         requirements = []
@@ -342,6 +342,14 @@ class DemandAnalysisDispatcher:
                 requirements.append(code)
         
         return requirements
+
+    def _extract_other_by_rule(self, text: str) -> list:
+        """BE-W17-4：LF/NH 已裁码 ⇒ 定性要求降级为 other 短句（无具体金额/省份时的兜底）"""
+        out = []
+        for kw in ('学费低', '离家近'):
+            if kw in text and kw not in out:
+                out.append(kw)
+        return out[:5]
 
     def _extract_candidate_categories_by_rule(self, text: str) -> list:
         cats = []
