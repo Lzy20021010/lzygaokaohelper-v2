@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from workflow.models import Student
 
-from .command import parse_command
+from .command import parse_command_auto
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +46,18 @@ class CommandView(APIView):
         except (TypeError, ValueError):
             current_count = 0
 
-        result = parse_command(text, student_id, current_count)
+        rows = request.data.get('rows')
+        if rows is not None and not isinstance(rows, list):
+            return Response({'success': False, 'message': 'rows 必须为数组'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(rows, list) and len(rows) > 40:
+            rows = rows[:40]
+
+        result = parse_command_auto(text, student_id, current_count, rows)
         logger.info('agent.command', extra={
             'student_id': student_id,
             'ops': [a['op'] for a in result['actions']],
+            'source': result.get('source'),
             'user': getattr(request.user, 'username', None),
         })
         return Response({'success': True, **result}, status=status.HTTP_200_OK)
