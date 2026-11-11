@@ -170,7 +170,7 @@ def get_window_and_pool(generator, student):
     """CLI 专用（触库，只读）：调用生成时的**同一**私有窗口逻辑（词 §4.5 刻意为之）。
 
     返回 (window_size, pool_size, Window_c ids set, prefs)。pool_size＝镜像过滤链的
-    未截断 count()（exam/year/ct ＋ 可选 region__in，与 _get_candidate_majors 一致）。
+    未截断 count()（exam/year/ct，与 _get_candidate_majors 一致）。
     """
     prefs = generator._get_student_preferences(student)
     window = generator._get_candidate_majors(student, prefs)
@@ -181,10 +181,7 @@ def get_window_and_pool(generator, student):
         admission_code__exam_type=student.exam_type,
         admission_code__admission_year=student.admission_year,
         candidate_type=student.candidate_type)
-    if prefs.get('preferred_regions'):
-        provinces = prefs['preferred_regions'].get('provinces', [])
-        if provinces:
-            qs = qs.filter(admission_code__university__region__in=provinces)
+    # 地域过滤已移除（BE-W16-2）：preferred_regions 无写入方，恒不生效；镜像 _get_candidate_majors。
     return len(window), qs.count(), Window_c, prefs
 
 

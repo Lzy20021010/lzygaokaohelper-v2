@@ -794,14 +794,8 @@ class HungarianPlanGenerator:
             candidate_type=student.candidate_type
         )
 
-        # ② 地域偏好过滤
-        if preferences.get('preferred_regions'):
-            preferred_provinces = preferences['preferred_regions'].get('provinces', [])
-            if preferred_provinces:
-                logger.debug("应用地域偏好过滤", extra={'provinces': preferred_provinces})
-                queryset = queryset.filter(
-                    admission_code__university__region__in=preferred_provinces
-                )
+        # ② 地域偏好过滤：已移除（BE-W16-2）——`preferred_regions` 全仓无写入方，恒为 None；
+        #    真实地域偏好在 v3 走 `region_preference[]`，由前端候选池预填承载，不进本过滤链。
 
         # ③④ 分数带预筛 + |Δ| 排序 + 截断（M4-3-OC-1）
         cfg = settings.AI_ANALYSIS_CONFIG.get('candidate_window') or {}

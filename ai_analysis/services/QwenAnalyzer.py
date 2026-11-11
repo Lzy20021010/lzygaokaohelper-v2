@@ -8,7 +8,7 @@ setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from datetime import datetime
 from django.conf import settings
 from typing import Dict, Optional
-from core_data.models import MajorCatalog, University
+from core_data.models import University
 from workflow.models import Student, StudentProfile
 import numpy as np
 import json
@@ -51,25 +51,7 @@ class QwenDemandAnalyzer:
     def _load_real_data(self):
         logger.info("开始加载真实数据到分析器")
 
-        cache_key = CacheManager.get_key('core_data', 'major', 'category_map')
-        self.major_category_map = CacheManager.get(cache_key)
-
-        if not self.major_category_map:
-            logger.debug("专业分类映射未命中缓存，正在从数据库加载")
-            self.major_category_map = {}
-            categories = MajorCatalog.objects.values(
-                'major_category', 'sub_category', 'major_name'
-            ).distinct()
-
-            for item in categories:
-                category = item['major_category']
-                self.major_category_map.setdefault(category, []).append({
-                    'name': item['major_name'],
-                    'sub_category': item['sub_category']
-                })
-
-            CacheManager.set(cache_key, self.major_category_map, timeout=86400)
-            logger.info("专业分类映射已重新加载并缓存", extra={'category_count': len(self.major_category_map)})
+        # 专业分类映射已移除（BE-W16-2）：由 `MajorCatalogIndex.get_major_index()` 统一提供，见 __init__。
 
         cache_key = CacheManager.get_key('core_data', 'university', 'region_map')
         self.region_map = CacheManager.get(cache_key)
@@ -105,7 +87,6 @@ class QwenDemandAnalyzer:
         # 加载考生类别示例（分 2027 年前后两个版本）
         self._load_candidate_type_examples()
         logger.info("真实数据加载完成", extra={
-            'major_categories_loaded': len(self.major_category_map),
             'provinces_loaded': len(self.region_map['provinces'])
         })
 

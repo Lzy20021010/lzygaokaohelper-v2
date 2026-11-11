@@ -42,14 +42,24 @@ PLAN_CONTENT = {
 
 PREFERENCES = {
     'major_preference': [
-        {'name': '计算机类', 'cat': '计算机', 'lvl': 'CA', 'pri': 1, 'conf': 0.9},
-        {'name': '软件工程', 'lvl': 'KY', 'pri': 2, 'conf': 0.7},
+        {'name': '计算机类', 'cat': '电子与信息大类', 'sub': '计算机类', 'lvl': 'SC',
+         'pri': 1, 'conf': 0.9},
+        {'name': '计算机应用技术', 'cat': '电子与信息大类', 'sub': '计算机类', 'lvl': 'EX',
+         'pri': 2, 'conf': 0.7},
     ],
     'region_preference': [
-        {'prv': '福建', 'cty': '福州', 'lvl': 'PR', 'pri': 1, 'rsn': '家在本地'},
+        {'prv': '福建', 'cty': '福州', 'lvl': 'CI', 'pri': 1, 'rsn': '家在本地'},
     ],
-    'sch_type': '公办',
-    'career_goal': 'EM',
+    'dim_pref': {
+        'school_nature': ['PU'],
+        'school_level': 'JC',
+        'school_category': [],
+        'candidate_categories': [],
+        'tuition_max': None,
+        'career_goal': 'EM',
+        'special_req': [],
+        'other': [],
+    },
 }
 
 SNAPSHOT_PLAN_ID = 3
