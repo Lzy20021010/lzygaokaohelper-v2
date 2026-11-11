@@ -24,7 +24,7 @@ $major_catalog
     ],
     "dim_pref": {
         "school_nature": ["PU"],
-        "school_level": "JC",
+        "school_level": [],
         "school_category": [],
         "candidate_categories": [],
         "tuition_max": null,
@@ -39,7 +39,7 @@ $major_catalog
   · 不要输出 cat / sub / lvl —— 后端会按目录自动归位与补齐。
 - region_preference.lvl: PR(仅省份)/CI(省+市)；prv 必填，cty 可 null。
 - dim_pref.school_nature: PU(公办)/PR(民办)/SF(中外合作)/HM(港澳合作)/OB(境外分校)，可多选。
-- dim_pref.school_level: 固定 "JC"（专科），本期只有专科批。
+- dim_pref.school_level: **字符串数组**，可多选，取值 UG(本科)/JC(专科)；未提及时给 []（不要给 null）。**办学层次指「院校本身是本科还是专科」，是院校属性，不是招生批次**（本科院校普遍开设专科专业，同样在专科批投放计划）。考生选的是「期望报考哪种办学层次的院校」。**禁止**根据分数、报考批次或本专科资格去推断、裁剪或补全该字段；用户说「本科」就记 ["UG"]，不得改写成 "JC"。
 - dim_pref.school_category（仅参考，不参与筛选）: 98/21/DF，可多选，无法确定给空数组。
 - dim_pref.candidate_categories: 高本贯通/定向专业/闽台合作/中外合作/公费师范/面向招生，可多选。
 - dim_pref.tuition_max: 可接受最高学费（元/年），整数；文本未提则 null。

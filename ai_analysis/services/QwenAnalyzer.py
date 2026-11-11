@@ -562,9 +562,16 @@ class QwenDemandAnalyzer:
         CAREER = {'EM', 'PG', 'CS', 'EN', 'SA', 'UB'}
         SPECIAL = {'PA', 'HE', 'HS', 'ST', 'PR', 'MI', 'LI', 'PU'}
         src = preferences.get('dim_pref') or {}
-        level = src.get('school_level')
-        if level not in {'UG', 'JC'} or batch == 'JC':
-            level = 'JC'                       # 当前只做专科批（§4.6）
+        # 🔴 BE-W17-5：办学层次与报考批次脱钩（Lzy 11-11 裁定）。
+        #    school_level 是考生意愿（可多选），batch 是系统派生的报考资格，两者不再互相覆盖。
+        #    读兼容：旧档案 / 旧分析记录里是字符串 'JC'，新契约为数组。
+        _raw_sl = src.get('school_level')
+        if isinstance(_raw_sl, (list, tuple)):
+            _sl = [x for x in _raw_sl if isinstance(x, str) and x in {'UG', 'JC'}]
+        elif isinstance(_raw_sl, str):
+            _sl = [_raw_sl] if _raw_sl in {'UG', 'JC'} else []
+        else:
+            _sl = []
         # 🔴 BE-W17-4（一）：LF/NH 已从码表裁掉（语义由 tuition_max / region_preference 承载）。
         #    兜底：旧提示词（v1/v2 回滚）或模型幻觉仍可能吐这两码 ⇒ 降级为 other 短句，禁静默丢弃。
         LEGACY_SP_OTHER = {'LF': '学费低', 'NH': '离家近'}
@@ -595,7 +602,7 @@ class QwenDemandAnalyzer:
             tuition = None
         preferences['dim_pref'] = {
             'school_nature': sorted({x for x in (src.get('school_nature') or []) if x in NATURE}),
-            'school_level': level,
+            'school_level': _sl,
             'school_category': [x for x in (src.get('school_category') or []) if x in {'98', '21', 'DF'}],
             'candidate_categories': [x for x in (src.get('candidate_categories') or []) if x in CAT6],
             'tuition_max': tuition,

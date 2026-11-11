@@ -244,7 +244,7 @@ class DemandAnalysisDispatcher:
             'region_preference': self._extract_region_by_rule(text),
             'dim_pref': {
                 'school_nature': [],
-                'school_level': 'JC',
+                'school_level': self._extract_school_level_by_rule(text),
                 'school_category': [],
                 'candidate_categories': self._extract_candidate_categories_by_rule(text),
                 'tuition_max': self._extract_tuition_max_by_rule(text),
@@ -324,6 +324,23 @@ class DemandAnalysisDispatcher:
             if keyword in text and code not in out:
                 out.append(code)
         return out
+
+    def _extract_school_level_by_rule(self, text: str) -> list:
+        """办学层次（可多选）：文本明示才取，未提及给空数组。
+
+        🔴 BE-W17-5：禁按批次/分数推断——规则引擎只读文本字面。
+        ⚠️ 朴素关键词匹配的两类已知误命中，用剔除短语 + 注释兜住，不追求完备
+           （本通道只是兜底，主路径走 LLM）：
+           1. 「本科线 / 专科线」是分数线概念，不是院校层次 ⇒ 先剔除再匹配；
+           2. 「不想读专科」这类否定句仍会命中 JC —— 与 _extract_special_by_rule 同局限。
+        """
+        probe = text.replace('本科线', '').replace('专科线', '')
+        levels = []
+        if '本科' in probe:
+            levels.append('UG')
+        if '专科' in probe:
+            levels.append('JC')
+        return levels
 
     # 规则引擎：提取特殊要求
     def _extract_special_by_rule(self, text: str) -> list:

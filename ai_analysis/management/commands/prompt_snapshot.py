@@ -52,7 +52,7 @@ PREFERENCES = {
     ],
     'dim_pref': {
         'school_nature': ['PU'],
-        'school_level': 'JC',
+        'school_level': [],
         'school_category': [],
         'candidate_categories': [],
         'tuition_max': None,

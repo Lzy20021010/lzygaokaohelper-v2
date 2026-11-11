@@ -218,8 +218,11 @@ class AIGCReportGenerator:
         LEVEL_CN = {'UG': '本科', 'JC': '专科'}
         CAREER_CN = {'EM': '就业', 'PG': '考研', 'CS': '考公', 'EN': '创业', 'SA': '留学', 'UB': '专升本'}
         _natures = [NATURE_CN.get(x, x) for x in (dim.get('school_nature') or [])]
-        _level = LEVEL_CN.get(dim.get('school_level'))
-        prefs_sch_type = '、'.join([x for x in _natures + ([_level] if _level else []) if x]) or '无明确要求'
+        # BE-W17-5：school_level 改数组；读兼容旧字符串（历史档案 / 旧分析记录）
+        _sl_raw = dim.get('school_level')
+        _sl_codes = _sl_raw if isinstance(_sl_raw, (list, tuple)) else ([_sl_raw] if _sl_raw else [])
+        _levels = [LEVEL_CN.get(x, x) for x in _sl_codes]
+        prefs_sch_type = '、'.join([x for x in _natures + _levels if x]) or '无明确要求'
         # BE-W17-4：career_goal 改数组；读兼容旧字符串（历史档案 / 旧分析记录）
         _cg_raw = dim.get('career_goal')
         _cg_codes = _cg_raw if isinstance(_cg_raw, (list, tuple)) else ([_cg_raw] if _cg_raw else [])

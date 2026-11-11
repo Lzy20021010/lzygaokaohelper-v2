@@ -277,9 +277,12 @@ def rank_recommend(request):
             regions = [regions]
         qs = qs.filter(admission_major__admission_code__university__region__in=regions)
 
-    edu_level = filters.get('education_level')
-    if edu_level:
-        qs = qs.filter(admission_major__admission_code__university__education_level=edu_level)
+    # BE-W17-5：education_level 单选 → 多选（与 school_nature 同形；字符串兜底包一层）
+    edu_levels = filters.get('education_level')
+    if edu_levels:
+        if isinstance(edu_levels, str):
+            edu_levels = [edu_levels]
+        qs = qs.filter(admission_major__admission_code__university__education_level__in=edu_levels)
 
     natures = filters.get('school_nature')
     if natures:

@@ -472,6 +472,11 @@ def filter_options_api(request):
                     for value, label in University.REGION_TYPE_CHOICES]
     city_types = [{'label': label, 'value': value}
                   for value, label in University.CITY_TYPE_CHOICES]
+    # BE-W17-5：办学性质 / 办学层次码表（前端两个页面原为硬编码，改为一律取此后端值域）
+    school_natures = [{'label': label, 'value': value}
+                      for value, label in University.SCHOOL_NATURE_CHOICES]
+    levels = [{'label': label, 'value': value}
+              for value, label in University.EDUCATION_LEVEL_CHOICES]
 
     rt_by_prv = {}
     for prv, rt in (University.objects.exclude(region='')
@@ -492,7 +497,9 @@ def filter_options_api(request):
             'candidate_categories': list(CANDIDATE_CATEGORY_KEYWORDS.keys()),
             'city_type_by_city': ct_by_city,
             'city_types': city_types,
+            'levels': levels,
             'region_type_by_province': rt_by_prv,
             'region_types': region_types,
+            'school_natures': school_natures,
         },
     })

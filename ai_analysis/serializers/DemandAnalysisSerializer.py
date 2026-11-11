@@ -58,7 +58,7 @@ class RegionPreferenceSerializer(serializers.Serializer):
 
 class DimPrefSerializer(serializers.Serializer):
     school_nature = serializers.ListField(child=serializers.CharField(), help_text="办学性质 PU/PR/SF/HM/OB")
-    school_level = serializers.CharField(help_text="办学层次 UG/JC（当前恒 JC）")
+    school_level = serializers.ListField(child=serializers.CharField(), help_text="办学层次，可多选 UG/JC")
     school_category = serializers.ListField(child=serializers.CharField(), help_text="院校类别 98/21/DF，仅参考")
     candidate_categories = serializers.ListField(child=serializers.CharField(), help_text="招生类别")
     tuition_max = serializers.IntegerField(allow_null=True, help_text="收费标准上限（元/年）")
