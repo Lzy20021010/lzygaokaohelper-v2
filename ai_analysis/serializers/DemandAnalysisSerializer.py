@@ -51,7 +51,7 @@ class MajorPreferenceSerializer(serializers.Serializer):
 class RegionPreferenceSerializer(serializers.Serializer):
     prv = serializers.CharField(help_text="省份", allow_null=True)
     cty = serializers.CharField(help_text="城市", allow_null=True)
-    lvl = serializers.CharField(help_text="匹配级别：PR/CI")
+    lvl = serializers.CharField(help_text="匹配级别：PV/CI")
     pri = serializers.IntegerField(help_text="优先级")
     rsn = serializers.CharField(help_text="原因")
 

@@ -20,7 +20,7 @@ $major_catalog
         {"name": "专业名或小类名或大类名", "pri": 1, "conf": 0.9}
     ],
     "region_preference": [
-        {"prv": "省份", "cty": "城市", "lvl": "PR/CI", "pri": 1, "rsn": "原因"}
+        {"prv": "省份", "cty": "城市", "lvl": "PV/CI", "pri": 1, "rsn": "原因"}
     ],
     "dim_pref": {
         "school_nature": ["PU"],
@@ -37,14 +37,14 @@ $major_catalog
 代码说明：
 - major_preference.name：**必须逐字取自上面【高等职业教育专业目录（2021年版）】**。粒度优先「大类」或「小类」，只有文本明确点名某个专业时才写专业名。
   · 不要输出 cat / sub / lvl —— 后端会按目录自动归位与补齐。
-- region_preference.lvl: PR(仅省份)/CI(省+市)；prv 必填，cty 可 null。
+- region_preference.lvl: PV(仅省份)/CI(省+市)；prv 必填，cty 可 null。
 - dim_pref.school_nature: PU(公办)/PR(民办)/SF(中外合作)/HM(港澳合作)/OB(境外分校)，可多选。
 - dim_pref.school_level: **字符串数组**，可多选，取值 UG(本科)/JC(专科)；未提及时给 []（不要给 null）。**办学层次指「院校本身是本科还是专科」，是院校属性，不是招生批次**（本科院校普遍开设专科专业，同样在专科批投放计划）。考生选的是「期望报考哪种办学层次的院校」。**禁止**根据分数、报考批次或本专科资格去推断、裁剪或补全该字段；用户说「本科」就记 ["UG"]，不得改写成 "JC"。
 - dim_pref.school_category（仅参考，不参与筛选）: 98/21/DF，可多选，无法确定给空数组。
 - dim_pref.candidate_categories: 高本贯通/定向专业/闽台合作/中外合作/公费师范/面向招生，可多选。
 - dim_pref.tuition_max: 可接受最高学费（元/年），整数；文本未提则 null。
 - dim_pref.career_goal: **字符串数组**，可多选，取值 EM(就业)/PG(考研)/CS(考公)/EN(创业)/SA(留学)/UB(专升本)；未提及时给 []（不要给 null）。
-- dim_pref.special_req: PA(包分配)/HE(好就业)/HS(工资高)/ST(稳定)/PR(体面)/MI(当兵)/LI(考编)/PU(公办)。
+- dim_pref.special_req: PA(包分配)/HE(好就业)/HS(工资高)/ST(稳定)/DC(体面)/MI(当兵)/LI(考编)。注意「公办/民办」属办学性质，只能写 dim_pref.school_nature，禁止写进本字段；DC 是「体面」，与 school_nature 的 PR(民办) 无关。
 - 「学费低 / 学费别太高 / 家里负担不起」这类**没有具体金额**的定性要求，不再有码，写进 dim_pref.other 短句；「离家近 / 别离家太远」写进 region_preference（能定位到省份就填 prv，定位不到落 dim_pref.other 短句）。
 - dim_pref.other: 上面装不下的补充要求，短句，最多 5 条。
 

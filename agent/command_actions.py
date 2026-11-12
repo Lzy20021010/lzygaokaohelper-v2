@@ -25,6 +25,22 @@ AGENT_OPS = (
 
 NO_ARG_OPS = ('clear_all', 'sort_by_band', 'dedupe')
 
+# 🔴 动作中文名：notes 会被 agent/command.py 拼进用户可见回复
+#    （「识别到 N 个动作：…」），禁直接回英文 op 名。
+OP_LABEL = {
+    'import_plan': '导入方案',
+    'clear_all': '清空志愿表',
+    'remove_rows': '删除指定行',
+    'keep_rows': '保留指定行',
+    'move_top': '置顶',
+    'move_to': '移动到指定位置',
+    'keep_band': '按梯度保留',
+    'filter_tuition': '按学费筛选',
+    'sort_by_band': '按梯度档排序',
+    'truncate': '只保留前若干行',
+    'dedupe': '去除重复行',
+}
+
 WHERE_KEYS = (
     'major_keywords', 'university_keywords', 'project_keywords', 'bands',
     'tuition_gte', 'tuition_lte', 'rank_gte', 'rank_lte', 'ids',
@@ -162,13 +178,13 @@ def normalize_actions(raw_actions, student_id):
         elif op in ('remove_rows', 'keep_rows', 'move_top', 'move_to'):
             where = normalize_where(raw.get('where'))
             if op in ('keep_rows', 'move_top', 'move_to') and not where:
-                notes.append('动作 %s 缺少筛选条件，已忽略' % op)
+                notes.append('动作「%s」缺少筛选条件，已忽略' % OP_LABEL.get(op, op))
                 continue
             action['where'] = where
             if op == 'move_to':
                 pos = _as_int(raw.get('position'), 1, MAX_ROWS)
                 if pos is None:
-                    notes.append('move_to 缺少有效位置，已忽略')
+                    notes.append('移动到指定位置时缺少有效位置，已忽略')
                     continue
                 action['position'] = pos
             else:
@@ -178,16 +194,16 @@ def normalize_actions(raw_actions, student_id):
                 order = str(raw.get('order_by') or '').strip()
                 if order in ORDER_BY:
                     action['order_by'] = order
-            notes.append('%s（条件 %d 项）' % (op, len(where)))
+            notes.append('%s（条件 %d 项）' % (OP_LABEL.get(op, op), len(where)))
 
         elif op == 'keep_band':
             band = _as_band(raw.get('band'))
             if band is None:
-                notes.append('keep_band 的 band 非法，已忽略')
+                notes.append('按梯度保留时档位非法，已忽略')
                 continue
             count = _as_int(raw.get('count'), 0, MAX_ROWS)
             if count is None:
-                notes.append('keep_band 缺少有效数量，已忽略')
+                notes.append('按梯度保留时缺少有效数量，已忽略')
                 continue
             action.update({'band': band, 'count': count})
             notes.append('保留 %s 档 %d 条' % (band, count))
@@ -195,7 +211,7 @@ def normalize_actions(raw_actions, student_id):
         elif op == 'filter_tuition':
             mx = _as_int(raw.get('max'), 0, MAX_MONEY)
             if mx is None:
-                notes.append('filter_tuition 缺少有效上限，已忽略')
+                notes.append('按学费筛选时缺少有效上限，已忽略')
                 continue
             action['max'] = mx
             notes.append('剔除学费超过 %d 的行' % mx)
@@ -203,13 +219,13 @@ def normalize_actions(raw_actions, student_id):
         elif op == 'truncate':
             count = _as_int(raw.get('count'), 0, MAX_ROWS)
             if count is None:
-                notes.append('truncate 缺少有效数量，已忽略')
+                notes.append('只保留前若干行时缺少有效数量，已忽略')
                 continue
             action['count'] = count
             notes.append('只保留前 %d 行' % count)
 
         elif op in NO_ARG_OPS:
-            notes.append(op)
+            notes.append(OP_LABEL.get(op, op))
 
         actions.append(action)
     return actions, notes

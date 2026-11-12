@@ -550,7 +550,9 @@ class QwenDemandAnalyzer:
                 if prv or cty:
                     region_item['prv'] = prv          # 🔴 回写规范值（None 即脏值清除）
                     region_item['cty'] = cty
-                    region_item['lvl'] = 'CI' if (prv and cty) else 'PR'
+                    # 🔴 BE-W18：地域粒度 PR→PV（PR 同时是 special_req「体面」与
+                    #    school_nature「民办」，多义易串味）。CI=省+市，PV=仅省份。
+                    region_item['lvl'] = 'CI' if (prv and cty) else 'PV'
                     validated_regions.append(region_item)
 
             preferences['region_preference'] = validated_regions
@@ -560,7 +562,7 @@ class QwenDemandAnalyzer:
         NATURE = {'PU', 'PR', 'SF', 'HM', 'OB'}
         CAT6 = {'高本贯通', '定向专业', '闽台合作', '中外合作', '公费师范', '面向招生'}
         CAREER = {'EM', 'PG', 'CS', 'EN', 'SA', 'UB'}
-        SPECIAL = {'PA', 'HE', 'HS', 'ST', 'PR', 'MI', 'LI', 'PU'}
+        SPECIAL = {'PA', 'HE', 'HS', 'ST', 'DC', 'MI', 'LI'}
         src = preferences.get('dim_pref') or {}
         # 🔴 BE-W17-5：办学层次与报考批次脱钩（Lzy 11-11 裁定）。
         #    school_level 是考生意愿（可多选），batch 是系统派生的报考资格，两者不再互相覆盖。
@@ -576,13 +578,24 @@ class QwenDemandAnalyzer:
         #    兜底：旧提示词（v1/v2 回滚）或模型幻觉仍可能吐这两码 ⇒ 降级为 other 短句，禁静默丢弃。
         LEGACY_SP_OTHER = {'LF': '学费低', 'NH': '离家近'}
         _raw_sp = [x for x in (src.get('special_req') or []) if isinstance(x, str)]
-        _sp = [x for x in _raw_sp if x in SPECIAL]
+        # 🔴 BE-W18：PR(体面) 已换码为 DC。PR 在 school_nature 里是「民办」、在
+        #    region_preference.lvl 里是「仅省份」—— 多字段重码极易串味。旧提示词(v1/v2)
+        #    与模型幻觉仍会吐 PR ⇒ 读兼容重命名为 DC，禁静默丢弃。
+        _LEGACY_SP_RENAME = {'PR': 'DC'}
+        _sp = []
+        for _x in _raw_sp:
+            _y = _LEGACY_SP_RENAME.get(_x, _x)
+            if _y in SPECIAL and _y not in _sp:
+                _sp.append(_y)
         _other = [str(x).strip() for x in (src.get('other') or []) if str(x).strip()]
         for _c in _raw_sp:
             _txt = LEGACY_SP_OTHER.get(_c)
             if _txt and _txt not in _other:
                 _other.append(_txt)
         _other = _other[:5]
+        # 🔴 PU 归 school_nature（Lzy 11-12 裁定）：模型仍可能把「公办」吐进 special_req
+        #    ⇒ 剔除后转投 school_nature，禁静默丢弃（与 LF/NH 降级 other 同原则）。
+        _sp_to_nature = {x for x in _raw_sp if x == 'PU'}
 
         # 🔴 BE-W17-4（二）：career_goal 单值 → 数组。读兼容：字符串包一层；写恒为数组。
         _raw_cg = src.get('career_goal')
@@ -601,7 +614,7 @@ class QwenDemandAnalyzer:
         except (TypeError, ValueError):
             tuition = None
         preferences['dim_pref'] = {
-            'school_nature': sorted({x for x in (src.get('school_nature') or []) if x in NATURE}),
+            'school_nature': sorted({x for x in (src.get('school_nature') or []) if x in NATURE} | _sp_to_nature),
             'school_level': _sl,
             'school_category': [x for x in (src.get('school_category') or []) if x in {'98', '21', 'DF'}],
             'candidate_categories': [x for x in (src.get('candidate_categories') or []) if x in CAT6],

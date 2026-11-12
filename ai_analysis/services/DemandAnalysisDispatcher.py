@@ -243,7 +243,7 @@ class DemandAnalysisDispatcher:
             'major_preference': self._extract_major_by_rule(text),
             'region_preference': self._extract_region_by_rule(text),
             'dim_pref': {
-                'school_nature': [],
+                'school_nature': self._extract_school_nature_by_rule(text),
                 'school_level': self._extract_school_level_by_rule(text),
                 'school_category': [],
                 'candidate_categories': self._extract_candidate_categories_by_rule(text),
@@ -298,7 +298,7 @@ class DemandAnalysisDispatcher:
                 regions.append({
                     'prv': province,
                     'cty': None,
-                    'lvl': 'PR',
+                    'lvl': 'PV',
                     'pri': priority,
                     'rsn': '用户明确要求'
                 })
@@ -342,6 +342,20 @@ class DemandAnalysisDispatcher:
             levels.append('JC')
         return levels
 
+    def _extract_school_nature_by_rule(self, text: str) -> list:
+        """办学性质（可多选）：文本明示才取，未提及给空数组。
+
+        🔴 PU 归 school_nature（Lzy 11-12 裁定）：「公办/民办」是院校属性，不属 special_req。
+        ⚠️ 禁加「高职/本科/专科」——那是 school_level，两者不得互相推导。
+        已知局限：「不想去民办」这类否定句仍会命中 PR（与同文件其他规则同局限）。
+        """
+        natures = []
+        if '公办' in text:
+            natures.append('PU')
+        if '民办' in text:
+            natures.append('PR')
+        return natures
+
     # 规则引擎：提取特殊要求
     def _extract_special_by_rule(self, text: str) -> list:
         req_map = {
@@ -351,6 +365,7 @@ class DemandAnalysisDispatcher:
             '稳定': 'ST',
             '当兵': 'MI',
             '考编': 'LI',
+            '体面': 'DC',
         }
         
         requirements = []

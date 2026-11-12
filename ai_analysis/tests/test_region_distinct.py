@@ -149,12 +149,12 @@ class RegionNormalizeWritebackTest(RegionNormalizeHelperMixin, SimpleTestCase):
         out = self._validate_regions([{'prv': '福建省', 'pri': 1}])
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]['prv'], '福建')                    # 严格等值
-        self.assertEqual(out[0]['lvl'], 'PR')
+        self.assertEqual(out[0]['lvl'], 'PV')
 
     def test_N2_cty_suffix_strip(self):
         out = self._validate_regions([{'cty': '福州市', 'pri': 1}])
         self.assertEqual(out[0]['cty'], '福州')
-        self.assertEqual(out[0]['lvl'], 'PR')
+        self.assertEqual(out[0]['lvl'], 'PV')
 
     def test_N3_both_ci(self):
         out = self._validate_regions([{'prv': '福建省', 'cty': '厦门市', 'pri': 1}])
@@ -193,12 +193,12 @@ class RegionNormalizeWritebackTest(RegionNormalizeHelperMixin, SimpleTestCase):
         self.assertNotIn('省', json.dumps(out, ensure_ascii=False))   # 无「省」字残留
 
     def test_behavior_change_prv_dirty_cleared_when_cty_valid(self):
-        # 改前：prv 脏值原样保留；改后：prv 置 None（脏值清除），lvl 仍 PR
+        # 改前：prv 脏值原样保留；改后：prv 置 None（脏值清除），lvl 仍为 PV
         out = self._validate_regions([{'prv': '外省', 'cty': '福州'}])
         self.assertEqual(len(out), 1)
         self.assertIsNone(out[0]['prv'])
         self.assertEqual(out[0]['cty'], '福州')
-        self.assertEqual(out[0]['lvl'], 'PR')
+        self.assertEqual(out[0]['lvl'], 'PV')
         self.assertNotIn('外省', json.dumps(out, ensure_ascii=False))
 
 
