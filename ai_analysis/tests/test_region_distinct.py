@@ -27,9 +27,16 @@ FAKE_PROVINCES = ['S%02d' % i for i in range(1, 16)] + ['福建', '浙江', '广
 # 30 个 C 开头填充项 + 福州压在第 31 位：旧 [:30] 必丢福州/厦门/泉州/漳州
 FAKE_CITIES = ['C%03d' % i for i in range(1, 31)] + ['福州', '厦门', '泉州', '漳州', '本溪', '黔东南苗族侗族自治州']
 
+# 专业目录索引的假值：_make_analyzer 用它短路 get_major_index()，
+# 避免其走 django.core.cache 未命中后查 MajorCatalog（SimpleTestCase 禁库）
+FAKE_MAJOR_INDEX = {
+    'names': {}, 'subs': {}, 'cats': set(),
+    'sub_majors': {}, 'cat_order': [], 'sub_order': {},
+}
+
 
 def _make_analyzer():
-    """缓存命中态构造分析器：get 走假 store、set 打桩——零 DB、零 Redis。"""
+    """零 DB、零 Redis 构造分析器：CacheManager 走假 store，专业目录索引直接打桩。"""
     store = {
         CacheManager.get_key('core_data', 'major', 'category_map'): {
             '计算机类': [{'name': '软件工程', 'sub_category': '软件工程'}],
@@ -42,7 +49,9 @@ def _make_analyzer():
         },
     }
     with patch.object(CacheManager, 'get', side_effect=lambda k, *a, **kw: store.get(k)), \
-         patch.object(CacheManager, 'set', return_value=True):
+         patch.object(CacheManager, 'set', return_value=True), \
+         patch('ai_analysis.services.QwenAnalyzer.get_major_index',
+               return_value=FAKE_MAJOR_INDEX):
         return QwenDemandAnalyzer()
 
 
