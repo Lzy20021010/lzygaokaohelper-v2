@@ -10,9 +10,9 @@
 （三大层级：◆大类 / ▸小类 / 其后为专业名清单。专业名称必须严格取自本目录，禁止自造、禁止使用本科专业名）
 $major_catalog
 
-【可选省份】$provinces
-【可选城市】$cities
-【考生类别示例】$exam_category_examples
+【可选省份】：$provinces
+【可选城市】：$cities
+【考生类别示例】$version_desc：$exam_category_examples
 
 请严格按以下 JSON 返回（使用 2 字符代码）：
 {
