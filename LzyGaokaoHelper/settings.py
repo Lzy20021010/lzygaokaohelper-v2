@@ -237,6 +237,13 @@ AI_ANALYSIS_CONFIG = {
 
     
     
+    # 志愿填报数量上限（按考试类型）：
+    # 🔴 调整方法＝只改这里，重启后端即生效；前端「已填 N/上限」由
+    #    GET /ai_analysis/api/plan-config/ 读取，不需改前端代码。
+    'plan': {
+        'volunteer_slots': {'GK': 40, 'VE': 30},   # GK 普通高考专科批 / VE 高职分类考试
+    },
+
     # 冲稳保定档内核配置（M3-8 / BC-2 / BC-3）：
     # 注意：区间仅为「默认值 + 合法域」，生效值优先级 = 入参 > 已保存配置(本期缺省) > 此处默认；
     # 前端界面注入通道见 GradientCalculator.resolve_params / predict(gradient_params=...)，不得写死。

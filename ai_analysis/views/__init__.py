@@ -12,6 +12,9 @@ from .BatchPredictionView import BatchPredictionView
 from .PlanGenerationView import PlanGenerationView
 from .PlanReferenceView import PlanReferenceView
 
+# 志愿填报配置API（只读）
+from .PlanConfigView import PlanConfigView
+
 # AIGC志愿方案报告生成API
 from .ReportGenerationView import ReportGenerationView
 

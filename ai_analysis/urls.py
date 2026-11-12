@@ -14,6 +14,9 @@ urlpatterns = [
     path('api/plan-generation/', PlanGenerationView.as_view(), name='plan-generation'),
     path('api/plan-generation/<int:student_id>/reference/', PlanReferenceView.as_view(), name='plan-reference'),
 
+    # 志愿填报配置 API（只读：志愿上限，按考试类型）
+    path('api/plan-config/', PlanConfigView.as_view(), name='plan-config'),
+
     # AIGC 报告生成 API
     path('api/report-generation/<int:plan_id>/', ReportGenerationView.as_view(), name='report-generation'),
 

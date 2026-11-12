@@ -42,11 +42,11 @@ class HungarianPlanGenerator:
     2. 使用匈牙利算法求解最优分配
     3. 生成冲稳保梯度方案
     
-    志愿数量配置：
-    - 福建普通高考专科批：40 个志愿
-    - 福建高职分类考试：30 个志愿
+    志愿数量配置（生效值见 settings.AI_ANALYSIS_CONFIG['plan']['volunteer_slots']）：
+    - 福建普通高考专科批：40 个志愿（默认）
+    - 福建高职分类考试：30 个志愿（默认）
     """
-    # 志愿数量配置
+    # 志愿数量默认值（类属性兜底，实际生效值由 settings 覆盖）
     VOLUNTEER_SLOTS = {
         'GK': 40,  # 普通高考
         'VE': 30,  # 高职分类考试
@@ -74,8 +74,12 @@ class HungarianPlanGenerator:
             }
         }
         
+        # 🔴 志愿上限以 settings 为准（改配置即生效，不需改代码）；类属性仅作兜底
+        _slots = ((settings.AI_ANALYSIS_CONFIG or {}).get('plan') or {}).get('volunteer_slots') or {}
+        self.volunteer_slots = {**self.VOLUNTEER_SLOTS, **_slots}
+
         logger.info("HungarianPlanGenerator 初始化完成", extra={
-            'volunteer_slots': self.VOLUNTEER_SLOTS,
+            'volunteer_slots': self.volunteer_slots,
             'risk_profiles': list(self.risk_weights.keys())
         })
 
@@ -1167,7 +1171,7 @@ class HungarianPlanGenerator:
         })
 
         num_candidates = len(candidate_majors)
-        num_slots = self.VOLUNTEER_SLOTS.get(student.exam_type, 30)
+        num_slots = self.volunteer_slots.get(student.exam_type, 30)
 
         # 成本矩阵维度：volunteers × candidates
         cost_matrix = np.zeros((num_slots, num_candidates))
