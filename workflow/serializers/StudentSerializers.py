@@ -8,11 +8,16 @@ class StudentSerializer(serializers.ModelSerializer):
     consultant_display = serializers.SerializerMethodField()
     exam_type_display = serializers.CharField(source='get_exam_type_display', read_only=True)
     candidate_type_display = serializers.SerializerMethodField()
+    # W20-1：order_date 必须是可写字段。此前它被列入 read_only_fields，DRF 在
+    # to_internal_value 阶段会把该键整条剔除 ⇒ validate() 里「未提供则取今天」的兜底
+    # 对创建永远命中（落库恒为当天）、对更新则静默丢弃用户填的值。
+    # required=False：PUT 全量更新未带该字段时不报 400，保持库中原值。
+    order_date = serializers.DateField(required=False)
     
     class Meta:
         model = Student
         fields = '__all__'
-        read_only_fields = ['id', 'order_date', 'consultant_name', 'consultant_role', 
+        read_only_fields = ['id', 'consultant_name', 'consultant_role',
                            'consultant_display', 'exam_type_display', 'candidate_type_display']
     
     def get_candidate_type_display(self, obj):
@@ -48,7 +53,7 @@ class StudentSerializer(serializers.ModelSerializer):
         candidate_type = attrs.get('candidate_type')
         optional_subjects = attrs.get('optional_subjects')
 
-        # 如果是创建操作且没有提供order_date，则设置为今天
+        # W20-1：创建且未提供 order_date 时兜底为今天（模型该字段必填，不兜底会 400）；更新未提供则保持原值
         if not self.instance and 'order_date' not in attrs:
             attrs['order_date'] = date.today()
         
