@@ -370,6 +370,9 @@ class Student(models.Model):
                 'consultant_name': student.consultant.username if student.consultant else None,
                 'consultant_display': consultant_display,
                 'order_date': str(student.order_date) if student.order_date else None,
+                # Q-03：详情接口优先返回本缓存，缺这两个键 ⇒ 前端永远读不到人工等位分
+                'manual_eq_score': student.manual_eq_score,
+                'manual_eq_source': student.manual_eq_source,
             }
 
             # 使用模块默认超时时间
