@@ -31,6 +31,47 @@ def _strip_admin_suffix(name: str) -> str:
     return n
 
 
+# Q-11：相对地域词——必须由后端解析，提示词写不出来（'prv' 要求具体省份，模型只能猜或照抄原文）
+# 🔴 只做「整串精确匹配」，禁开放模糊匹配；更禁改 _normalize_region_name 的前缀逻辑（P6 守着）
+_REL_IN = {'省内', '本省', '本地'}
+_REL_OUT = {'省外', '外省', '外地'}
+_REL_ANY = {'省内外', '省内省外', '哪都行', '全国', '不限地域'}
+_REGION_NOISE_SUFFIXES = ('院校', '的', '地区', '学校')
+
+
+def _strip_region_noise(n: str) -> set:
+    """生成候选集：原串 ＋ 去掉修饰后缀的串（'省内院校'→'省内'、'省外的'→'省外'）"""
+    cands = {n}
+    for suf in _REGION_NOISE_SUFFIXES:
+        if n.endswith(suf) and len(n) > len(suf):
+            cands.add(n[: -len(suf)])
+    return cands
+
+
+def _resolve_relative_region(raw, exam_province, provinces):
+    """相对语义解析。返回 (kind, payload)；非相对词/缺本省时返回 (None, None)。
+
+    kind: 'IN'  -> payload = exam_province
+          'OUT' -> payload = [除 exam_province 外的全部省份]
+          'ANY' -> payload = 全部省份
+    🔴 取不到 exam_province 时返回 (None, None)，由调用方按「未解析」处理并留痕（Lzy 已否决默认值）。
+    """
+    if not raw or not raw.strip():
+        return None, None
+    n = raw.strip()
+    cands = _strip_region_noise(n)
+    # 'ANY' 必须先判：'省内省外都可以' 同时含'省内'与'省外'
+    if any(x in n for x in _REL_ANY) or ('省内' in n and '省外' in n):
+        return 'ANY', list(provinces)
+    if cands & _REL_IN:
+        return ('IN', exam_province) if exam_province else (None, None)
+    if cands & _REL_OUT:
+        if not exam_province:
+            return None, None
+        return 'OUT', [p for p in provinces if p != exam_province]
+    return None, None
+
+
 class QwenDemandAnalyzer:
     def __init__(self):
         self.api_key = settings.ALIYUN_BAILIAN_CONFIG.get('API_KEY')
@@ -210,7 +251,7 @@ class QwenDemandAnalyzer:
         else:
             logger.info("使用调用方指定的招生年份", extra={'admission_year': admission_year})
 
-        cache_key = self._generate_cache_key(text, admission_year, batch)
+        cache_key = self._generate_cache_key(text, admission_year, batch, student_id)
         logger.debug("生成缓存键", extra={'cache_key': cache_key})
 
         cached_result = CacheManager.get(cache_key)
@@ -224,7 +265,7 @@ class QwenDemandAnalyzer:
             })
 
             try:
-                preferences = self._call_qwen_api(text, admission_year, batch)
+                preferences = self._call_qwen_api(text, admission_year, batch, student_id)
                 prob_mean = np.mean([p['conf'] for p in preferences.get('major_preference', [])]) if preferences.get('major_preference') else 0.0
                 logger.info("Qwen API 调用成功", extra={
                     'confidence_mean': prob_mean,
@@ -254,7 +295,7 @@ class QwenDemandAnalyzer:
         })
         return preferences
 
-    def _generate_cache_key(self, text: str, admission_year: int = None, batch: str = 'JC') -> str:
+    def _generate_cache_key(self, text: str, admission_year: int = None, batch: str = 'JC', student_id: int = None) -> str:
         """
         生成分析结果的缓存键
         
@@ -267,12 +308,15 @@ class QwenDemandAnalyzer:
         """
         year_suffix = f':{admission_year}' if admission_year else ''
         text_hash = hashlib.md5(text.encode('utf-8')).hexdigest()
-        cache_key = CacheManager.get_key('ai_analysis', 'demand', f'qw:{text_hash}{year_suffix}:{batch}')
+        # 🔴 Q-14：分析结果依赖考生个体（exam_province / 分数 / exam_type / conflicts），
+        #    缓存键必须含 student_id，否则同一句「省内」会跨考生串味。
+        scope = f'stu{student_id}' if student_id is not None else 'stu_anon'
+        cache_key = CacheManager.get_key('ai_analysis', 'demand', f'qw:{scope}:{text_hash}{year_suffix}:{batch}')
         logger.debug("生成缓存键", extra={'cache_key': cache_key})
         return cache_key
 
     # 调用阿里云百炼 API
-    def _call_qwen_api(self, text: str, admission_year: int, batch: str = 'JC') -> Dict:
+    def _call_qwen_api(self, text: str, admission_year: int, batch: str = 'JC', student_id: int = None) -> Dict:
         """
         调用通义千问 API 进行需求分析
         
@@ -330,7 +374,7 @@ class QwenDemandAnalyzer:
                     record(source="ai_analysis.QwenAnalyzer", model=model_name,
                            usage=extract_usage(response),
                            latency_ms=int(duration * 1000), attempt=attempt + 1)
-                    return self._parse_response(result_text, text, admission_year, batch)
+                    return self._parse_response(result_text, text, admission_year, batch, student_id)
                 else:
                     error_msg = f"API 调用失败 (状态码 {response.status_code}): {response.message}"
                     duration = (datetime.now() - start_time).total_seconds()
@@ -436,7 +480,7 @@ class QwenDemandAnalyzer:
 
     # 解析 API 响应
     def _parse_response(self, response_text: str, original_text: str, admission_year: int,
-                        batch: str = 'JC') -> Dict:
+                        batch: str = 'JC', student_id: int = None) -> Dict:
         """
         解析通义千问 API 返回的响应文本
         
@@ -467,7 +511,7 @@ class QwenDemandAnalyzer:
             })
             raise ValueError(f"JSON 解析失败：{e}")
 
-        preferences = self._validate_and_enhance_data(preferences, original_text, admission_year, batch)
+        preferences = self._validate_and_enhance_data(preferences, original_text, admission_year, batch, student_id)
         logger.info("API 响应已成功解析并增强", extra={
             'preference_keys': list(preferences.keys()),
             'has_metadata': 'metadata' in preferences
@@ -493,7 +537,7 @@ class QwenDemandAnalyzer:
 
     # 验证数据并增强
     def _validate_and_enhance_data(self, preferences: Dict, original_text: str, admission_year: int,
-                                   batch: str = 'JC') -> Dict:
+                                   batch: str = 'JC', student_id: int = None) -> Dict:
         """
         对 AI 解析结果进行验证和增强处理
         
@@ -539,9 +583,38 @@ class QwenDemandAnalyzer:
         preferences['dropped'] = dropped           # 只回响应，落库前剔除（见 _save_to_profile）
 
         # 验证地区偏好（DATA-9 L2'：闭集归一 + 回写规范值；🔴 前缀单向，禁双向匹配）
+        # 🔴 Q-11：相对词（省内/省外/省内省外都可以）先走 _resolve_relative_region，
+        #    失败后才落回原归一逻辑；相对词解析失败必须留痕，禁静默丢弃。
         if 'region_preference' in preferences and preferences['region_preference']:
-            validated_regions = []
+            exam_province = ''
+            if student_id:
+                exam_province = (
+                    Student.objects.filter(pk=student_id)
+                    .values_list('exam_province', flat=True).first() or ''
+                ).strip()
+            validated_regions, unresolved = [], []
+            _rel_rsn = {
+                'IN': '省内（按考生高考省份）',
+                'OUT': '省外（除本省外全部省份）',
+                'ANY': '省内省外均可（全国）',
+            }
             for region_item in preferences['region_preference']:
+                kind, payload = _resolve_relative_region(
+                    region_item.get('prv'), exam_province, self.region_map['provinces'])
+                if kind:
+                    base_pri = region_item.get('pri', 1)
+                    for step, p in enumerate(payload if isinstance(payload, list) else [payload]):
+                        validated_regions.append({
+                            'prv': p,
+                            'cty': None,
+                            'lvl': 'PV',
+                            # 🔴 展开行 pri 逐条递增，避免前端排序抖动
+                            'pri': base_pri + step,
+                            'rsn': region_item.get('rsn') or _rel_rsn[kind],
+                            'scope': kind,
+                        })
+                    continue
+
                 prv = self._normalize_region_name(
                     region_item.get('prv'), self.region_map['provinces'], self._prov_norm)
                 cty = self._normalize_region_name(
@@ -554,9 +627,20 @@ class QwenDemandAnalyzer:
                     #    school_nature「民办」，多义易串味）。CI=省+市，PV=仅省份。
                     region_item['lvl'] = 'CI' if (prv and cty) else 'PV'
                     validated_regions.append(region_item)
+                else:
+                    unresolved.append(region_item.get('prv'))
 
             preferences['region_preference'] = validated_regions
-            logger.debug("地区偏好验证完成", extra={'validated_count': len(validated_regions)})
+            if unresolved:
+                # 🔴 禁静默丢弃：多为 exam_province 缺失所致，留痕便于排查
+                preferences.setdefault('dropped', []).extend(
+                    {'name': str(x), 'reason': 'unresolved_region'} for x in unresolved
+                )
+            logger.debug("地区偏好验证完成", extra={
+                'validated_count': len(validated_regions),
+                'unresolved_count': len(unresolved),
+                'exam_province': exam_province,
+            })
 
         # —— 候选维度偏好（v3）——
         NATURE = {'PU', 'PR', 'SF', 'HM', 'OB'}
@@ -637,6 +721,15 @@ class QwenDemandAnalyzer:
             'map_version': 'before_2027' if admission_year <= 2026 else 'after_2027',
             'batch': batch
         }
+
+        # Q-12：语义矛盾提示（旁路，只提示不阻断；失败即静默）
+        try:
+            from .DemandConflictDetector import detect as _detect_conflicts
+            _st = Student.objects.filter(pk=student_id).first() if student_id else None
+            preferences['conflicts'] = _detect_conflicts(_st, preferences, original_text)
+        except Exception:        # noqa: BLE001 — 提示是旁路，绝不连累分析结果
+            logger.exception('接入矛盾检测失败（已降级为空提示）')
+            preferences['conflicts'] = []
 
         logger.info("AI 解析数据验证与增强完成", extra={
             'final_keys': list(preferences.keys()),

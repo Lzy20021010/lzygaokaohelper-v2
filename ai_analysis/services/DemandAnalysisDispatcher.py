@@ -102,7 +102,7 @@ class DemandAnalysisDispatcher:
             raise ValueError("需求文本太长，请控制在 2000 字符以内")
         
         # 先检查缓存（统一缓存键）
-        cache_key = self._generate_unified_cache_key(text, admission_year, None, batch)
+        cache_key = self._generate_unified_cache_key(text, admission_year, None, batch, student_id)
         cached_result = CacheManager.get(cache_key)
         
         if cached_result:
@@ -397,10 +397,13 @@ class DemandAnalysisDispatcher:
         return int(m.group(1)) if m else None
 
     # 生成统一的缓存键
-    def _generate_unified_cache_key(self, text: str, admission_year: int, strategy: str, batch: str = 'JC') -> str:
+    def _generate_unified_cache_key(self, text: str, admission_year: int, strategy: str, batch: str = 'JC', student_id: int = None) -> str:
         text_hash = hashlib.md5(text.encode('utf-8')).hexdigest()
         year_suffix = f':{admission_year}' if admission_year else ''
-        return CacheManager.get_key('ai_analysis', 'demand', f'{strategy}:{text_hash}{year_suffix}:%s' % batch)
+        # 🔴 Q-14：analyze() 命中缓存会直接 return cached_result['result']，
+        #    而结果含按考生展开的地域与 conflicts ⇒ 键必须含 student_id，否则跨考生串味。
+        scope = f'stu{student_id}' if student_id is not None else 'stu_anon'
+        return CacheManager.get_key('ai_analysis', 'demand', f'{strategy}:{scope}:{text_hash}{year_suffix}:%s' % batch)
 
     # 记录性能日志
     def _log_performance(self, strategy: str, duration: float, text_length: int, cache_hit: bool = False):

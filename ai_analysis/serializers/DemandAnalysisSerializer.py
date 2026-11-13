@@ -54,6 +54,8 @@ class RegionPreferenceSerializer(serializers.Serializer):
     lvl = serializers.CharField(help_text="匹配级别：PV/CI")
     pri = serializers.IntegerField(help_text="优先级")
     rsn = serializers.CharField(help_text="原因")
+    scope = serializers.CharField(required=False, allow_null=True, allow_blank=True,
+                                  help_text="相对语义：IN 省内 / OUT 省外 / ANY 均可；具体地名为 null")
 
 
 class DimPrefSerializer(serializers.Serializer):
@@ -84,3 +86,5 @@ class DemandAnalysisResponseSerializer(serializers.Serializer):
     metadata = MetadataSerializer(help_text="分析元数据")
     dropped = serializers.ListField(child=serializers.DictField(), required=False, help_text="未入目录被剔除的条目")
     catalog_unverified = serializers.BooleanField(required=False, help_text="专业名未经目录校验（仅本科批）")
+    conflicts = serializers.ListField(child=serializers.DictField(), required=False,
+                                      help_text="语义矛盾提示（只提示不阻断，可为空数组）")
