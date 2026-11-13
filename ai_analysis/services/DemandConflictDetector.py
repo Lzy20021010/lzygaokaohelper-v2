@@ -2,8 +2,8 @@
 
 🔴 设计约束（Lzy 2026-11-13 裁定）：
   1. **只提示不阻断** —— 只返回提示列表，绝不 raise、绝不改 status、绝不阻断分析结果
-  2. 覆盖所有**可判定**的同类矛盾（M2/M3/M4/M7/M10），不可判定的（M1）给 info，禁静默
-  3. 明确**不报警**的类型（M9 多值并存）必须保留说明，防误报
+  2. 覆盖所有**可判定**的同类矛盾（M2/M3/M4/M7），不可判定的（M1）给 info，禁静默
+  3. 明确**不报警**的类型（M9 多值并存、M10 办学性质多选）必须保留说明，防误报
 """
 import logging
 import re
@@ -94,11 +94,9 @@ def _detect(student, preferences, original_text=''):
         out.append({'code': 'M7', 'level': LEVEL_WARN,
                     'message': '需求同时要求「省内」与「省外」，二者互斥，请确认是否两者都要'})
 
-    # —— M10 办学性质互斥 ——
-    nat = set(dim.get('school_nature') or [])
-    if 'PU' in nat and 'PR' in nat:
-        out.append({'code': 'M10', 'level': LEVEL_WARN,
-                    'message': '需求同时包含「公办」与「民办」，二者互斥，请确认'})
+    # 🔴 M10 办学性质：school_nature 是**多选筛选（并集）**，「公办＋民办」＝ 两类院校都接受
+    #    （公办优先但民办也考虑／分数不够就走民办），业务上完全成立，不是矛盾 ——
+    #    Lzy 2026-11-13 20:34 裁定移除提示，刻意不做。
 
     # 🔴 M9 防误报：career_goal 多值（EM＋PG 等）**不是矛盾**，此处刻意不做任何判断
     # 🔴 M6 学费：tuition_fee 是字符串且含「待定」，数据不可靠，刻意不做
