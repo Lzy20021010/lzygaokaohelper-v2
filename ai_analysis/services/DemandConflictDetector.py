@@ -6,6 +6,7 @@
   3. 明确**不报警**的类型（M9 多值并存）必须保留说明，防误报
 """
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -17,8 +18,12 @@ _MSG_M1 = '院校类别偏好（985／211／双一流）当前无院校标记数
 _MSG_M3 = '高职分类考试统一按专科批报考，本科类需求无法满足'
 # 🔴 BE-W20-6（Lzy 17:0x）：只认「本科批／本科层次教育」的明确意图，
 #    不认「本科院校／本科层次的学校」等院校属性表述。
-_BATCH_UG_HINTS = ('本科批', '上本科', '读本科', '考本科', '报本科',
-                   '本科专业', '本科学历', '学士')
+# 🔴 BE-W20-7（Lzy 19:5x）：白名单改为正则＋负向断言 —— 裸「本科」（「只要本科」
+#    「本科就行」「非本科不上」）属就读层次意图，必须命中；「本科院校／本科学校／
+#    本科线／本科批次线／录取线／本科层次的学校」属院校属性或分数线概念，排除。
+_BATCH_UG_RE = re.compile(
+    r'学士|本科(?!院校|学校|线|批次线|录取线|层次(?:的)?(?:院校|学校))'
+)
 
 
 def _wants_benke_batch(original_text=''):
@@ -32,7 +37,7 @@ def _wants_benke_batch(original_text=''):
     ⚠️ 已知局限：「不想读本科」这类否定句仍会命中（与规则引擎同类局限），
        本笔不做否定语义识别。
     """
-    return any(h in str(original_text or '') for h in _BATCH_UG_HINTS)
+    return bool(_BATCH_UG_RE.search(str(original_text or '')))
 
 
 def detect(student, preferences, original_text=''):
