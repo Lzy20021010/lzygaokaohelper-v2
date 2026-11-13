@@ -43,7 +43,7 @@ OP_LABEL = {
 
 WHERE_KEYS = (
     'major_keywords', 'university_keywords', 'project_keywords', 'bands',
-    'tuition_gte', 'tuition_lte', 'rank_gte', 'rank_lte', 'ids',
+    'tuition_gte', 'tuition_lte', 'rank_gte', 'rank_lte', 'ids', 'prev_data',
 )
 
 KEYWORD_WHERE = ('major_keywords', 'university_keywords', 'project_keywords')
@@ -51,6 +51,7 @@ MONEY_WHERE = ('tuition_gte', 'tuition_lte')
 RANK_WHERE = ('rank_gte', 'rank_lte')
 
 BANDS = ('rush', 'stable', 'safe', 'pillow')
+PREV_DATA = ('missing', 'present')
 # LLM 偶尔仍会吐中文档位：宽容转换一次，转换后仍不在 BANDS 才丢弃（不拒绝常见写法，也不放行乱写）
 BAND_CN = {'冲': 'rush', '稳': 'stable', '保': 'safe', '保底': 'safe',
            '垫': 'pillow', '垫底': 'pillow'}
@@ -110,6 +111,9 @@ def normalize_where(raw):
         n = _as_int(raw.get(key), 0, 10 ** 9)
         if n is not None:
             where[key] = n
+    prev_data = str(raw.get('prev_data') or '').strip()
+    if prev_data in PREV_DATA:
+        where['prev_data'] = prev_data
     ids = []
     for item in (raw.get('ids') or []):
         n = _as_int(item, 1, 10 ** 12)
@@ -177,7 +181,9 @@ def normalize_actions(raw_actions, student_id):
 
         elif op in ('remove_rows', 'keep_rows', 'move_top', 'move_to'):
             where = normalize_where(raw.get('where'))
-            if op in ('keep_rows', 'move_top', 'move_to') and not where:
+            # 🔴 安全兜底：remove_rows 空条件 ≡ 全表删除（前端 matchWhere 无条件恒真），
+            #    与 keep_rows 同桌必填，否则「条件表达不出来」会静默退化成清空。
+            if op in ('remove_rows', 'keep_rows', 'move_top', 'move_to') and not where:
                 notes.append('动作「%s」缺少筛选条件，已忽略' % OP_LABEL.get(op, op))
                 continue
             action['where'] = where

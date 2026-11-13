@@ -39,6 +39,17 @@ RE_TRUNCATE = re.compile(r'(?:只|仅)?保留前\s*(\d+)\s*[行条个]')
 RE_DEDUPE = re.compile(r'去重|重复的?(?:志愿|行|院校)')
 RE_REMOVE_MAJOR = re.compile(r'(?:删除|删掉|去掉|移除)[^，。;；]{0,10}?(计算机|电子|信息|通信|自动化|集成电路|机械|土木|财经|医药|护理|教育|艺术|旅游|交通)[^，。;；]{0,6}(?:类|专业)?')
 RE_MAJOR_CATS = ('计算机', '电子', '信息', '通信', '自动化', '集成电路', '机械', '土木', '财经', '医药', '护理', '教育', '艺术', '旅游', '交通')
+# 「没有/为空 + 录取数据」两种语序都要认：无数据的志愿 / 录取数据为空的志愿
+RE_NO_PREV = re.compile(
+    r'(?:删除|删掉|去掉|移除|清掉|清除|清空)[^，。;；]{0,14}?'
+    r'(?:录取数据|录取分|投档数据|历史数据|数据)'
+    r'[^，。;；]{0,4}?(?:为空|是空|缺失|没有|无)'
+    r'|(?:删除|删掉|去掉|移除|清掉|清除|清空)[^，。;；]{0,14}?(?:没有|无|缺少)'
+    r'[^，。;；]{0,8}?(?:录取数据|录取分|投档数据|历史数据|数据)')
+RE_KEEP_PREV = re.compile(
+    r'(?:只)?保留[^，。;；]{0,14}?(?:有|含)[^，。;；]{0,8}?'
+    r'(?:录取数据|录取分|投档数据|历史数据|数据)')
+RE_YEAR = re.compile(r'(20\d{2})\s*年')
 
 
 def _resolve_plan(text, student_id):
@@ -57,15 +68,36 @@ def _resolve_plan(text, student_id):
     return None, None
 
 
+def _apply_year_guard(actions, notes, text, data_year):
+    """指令写明年份且与表中录取数据年份不符 ⇒ 丢弃所有带 prev_data 的动作。
+
+    表中「{Y-1} 年录取数据」的 Y 由前端上送 data_year 指定；data_year 缺失不校验（不误伤）。
+    """
+    m = RE_YEAR.search(text)
+    if not m or not data_year:
+        return actions, notes
+    ref_year = int(data_year) - 1
+    want_year = int(m.group(1))
+    if want_year == ref_year:
+        return actions, notes
+    kept = [a for a in actions if 'prev_data' not in (a.get('where') or {})]
+    if len(kept) == len(actions):
+        return actions, notes
+    return kept, list(notes) + [
+        '表中录取数据为 %d 年，与指令中的 %d 年不符，未执行' % (ref_year, want_year)]
+
+
 def _match_keywords(text):
     hit = [k for k in RE_MAJOR_CATS if k in text]
     return hit[:3]
 
 
-def parse_command(text, student_id, current_count=0):
+def parse_command(text, student_id, current_count=0, data_year=None):
     """返回 {source, reply, need_confirm, confirm_text, actions}。"""
     actions = []
     notes = []
+    # 按「上一年录取数据有无」筛选：同时抑制 RE_CLEAR 误判（「清掉没有数据的志愿」）
+    no_prev_hit = bool(RE_NO_PREV.search(text) or RE_KEEP_PREV.search(text))
 
     # 1. 导入方案
     if RE_IMPORT.search(text) or RE_PLAN_NAME.search(text) or RE_PLAN_LATEST.search(text) or RE_PLAN_FINAL.search(text):
@@ -141,9 +173,19 @@ def parse_command(text, student_id, current_count=0):
         notes.append('按梯度重排')
 
     # 6. 清空志愿表（W17-3：用户明确提出的高频缺口，规则降级路径必须能接）
-    if RE_CLEAR.search(text):
+    # 🔴 命中「按录取数据有无筛选」时不走 clear_all：否则「清掉没有数据的志愿」会被当整表清空
+    if RE_CLEAR.search(text) and not no_prev_hit:
         actions.append({'op': 'clear_all'})
         notes.append('清空志愿表')
+
+    # 6b. 删除「上一年录取数据为空」的行 / 只保留「有上一年录取数据」的行
+    if no_prev_hit:
+        if RE_NO_PREV.search(text):
+            actions.append({'op': 'remove_rows', 'where': {'prev_data': 'missing'}})
+            notes.append('删除录取数据为空的行')
+        elif RE_KEEP_PREV.search(text):
+            actions.append({'op': 'keep_rows', 'where': {'prev_data': 'present'}})
+            notes.append('只保留有录取数据的行')
 
     # 7. 只保留前 N 行
     for num in RE_TRUNCATE.findall(text):
@@ -164,6 +206,8 @@ def parse_command(text, student_id, current_count=0):
                         'where': {'major_keywords': rm_kws[:5]}})
         notes.append('删除 %s 相关行' % '/'.join(rm_kws[:5]))
 
+    actions, notes = _apply_year_guard(actions, notes, text, data_year)
+
     has_import = any(a['op'] == 'import_plan' for a in actions)
     has_clear = any(a['op'] == 'clear_all' for a in actions)
     need_confirm = bool((has_import or has_clear) and int(current_count or 0) > 0)
@@ -177,9 +221,11 @@ def parse_command(text, student_id, current_count=0):
                             '继续请确认「覆盖」，取消则不动。' % int(current_count))
 
     if not actions:
-        reply = ('未识别到可执行动作。可试试：清空志愿表 / 只保留前 30 行 / 按院校+专业去重 / '
-                 '删除计算机类 / 把计算机类上移到前 6 / 保底保留 2 个 / '
-                 '剔除学费超过 8000 / 按梯度重排 / 导入最近一次方案。')
+        reply = ('未执行：%s' % '；'.join(notes)) if notes else (
+            '未识别到可执行动作。可试试：清空志愿表 / 只保留前 30 行 / 按院校+专业去重 / '
+            '删除计算机类 / 把计算机类上移到前 6 / 保底保留 2 个 / '
+            '剔除学费超过 8000 / 按梯度重排 / 导入最近一次方案 / '
+            '删除没有上一年录取数据的志愿。')
     else:
         reply = '识别到 %d 个动作：%s' % (len(actions), ' → '.join(notes))
 
@@ -210,14 +256,18 @@ _COMMAND_SYSTEM_PROMPT = """你是高考志愿表编辑指令解析器。把用�
 
 where 可含：major_keywords[]（专业名包含）、university_keywords[]（院校名包含）、
 project_keywords[]（项目名包含）、bands[]（梯度档，取值 rush/stable/safe/pillow）、
-tuition_gte、tuition_lte、rank_gte、rank_lte、ids[]（行 id）。
+tuition_gte、tuition_lte、rank_gte、rank_lte、ids[]（行 id，取摘要 id= 的值）、
+prev_data（取值 missing＝该行没有上一年录取数据；present＝有）。
 order_by 取值：tuition_desc / tuition_asc / rank_desc / rank_asc / band。
 
 规则：
 1. 用户指令含糊时按最常见理解执行，不要反问。
 2. 一句话含多个意图时输出多个工具调用，按执行先后排序。
 3. 无需改动志愿表时不要调用任何工具。
-4. 梯度档必须用英文码，不要输出「冲/稳/保/垫」。"""
+4. 梯度档必须用英文码，不要输出「冲/稳/保/垫」。
+5. ids 只能取摘要里 id= 后面的值，禁止拿行号（1、2、3…）当 id；不确定就不要传 ids。
+6. clear_all 只用于「清空整张表」。带筛选条件的删除一律用 remove_rows + where；
+   筛选条件无法用 where 表达时，不要调用任何工具，更不许用 clear_all 代替。"""
 
 
 def _row_summary(rows, limit=40):
@@ -238,6 +288,7 @@ def _row_summary(rows, limit=40):
                 str(row.get('band') or ''), ''),
             'rank': row.get('admission_rank'),
             'fee': row.get('tuition_fee'),
+            'has_prev': row.get('has_prev'),
         })
     return out
 
@@ -259,6 +310,7 @@ def _build_tool_specs():
                 'rank_gte': {'type': 'integer'},
                 'rank_lte': {'type': 'integer'},
                 'ids': {'type': 'array', 'items': {'type': 'integer'}},
+                'prev_data': {'type': 'string', 'enum': ['missing', 'present']},
             },
             'additionalProperties': False,
         }
@@ -300,10 +352,12 @@ def _parse_by_llm(text, student_id, current_count=0, rows=None):
     context = []
     summary = _row_summary(rows)
     if summary:
-        lines = ['%d. [%s] %s / %s / %s 位次=%s 学费=%s'
-                 % (r['i'], r['band'] or '-', r['university'], r['project'], r['major'],
+        lines = ['%d. id=%s [%s] %s / %s / %s 位次=%s 学费=%s 上年录取数据=%s'
+                 % (r['i'], r['id'], r['band'] or '-', r['university'], r['project'],
+                    r['major'],
                     r['rank'] if r['rank'] is not None else '-',
-                    r['fee'] if r['fee'] not in (None, '') else '-')
+                    r['fee'] if r['fee'] not in (None, '') else '-',
+                    {True: '有', False: '无'}.get(r['has_prev'], '未知'))
                  for r in summary]
         context.append('当前志愿表共 %d 行：\n%s' % (len(summary), '\n'.join(lines)))
     else:
@@ -339,12 +393,14 @@ def _parse_by_llm(text, student_id, current_count=0, rows=None):
     return normalize_actions(raw, student_id)
 
 
-def parse_command_auto(text, student_id, current_count=0, rows=None):
+def parse_command_auto(text, student_id, current_count=0, rows=None, data_year=None):
     """W17-3 总入口：LLM 主路径 → 规则降级。返回结构同 parse_command。"""
     actions, notes = _parse_by_llm(text, student_id, current_count, rows)
     source = 'llm'
+    if actions:
+        actions, notes = _apply_year_guard(actions, notes, text, data_year)
     if not actions:
-        result = parse_command(text, student_id, current_count)
+        result = parse_command(text, student_id, current_count, data_year)
         result['source'] = 'rule'
         return result
 

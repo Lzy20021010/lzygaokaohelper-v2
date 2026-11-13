@@ -53,7 +53,14 @@ class CommandView(APIView):
         if isinstance(rows, list) and len(rows) > 40:
             rows = rows[:40]
 
-        result = parse_command_auto(text, student_id, current_count, rows)
+        try:
+            data_year = int(request.data.get('data_year') or 0) or None
+        except (TypeError, ValueError):
+            data_year = None
+        if data_year is not None and not (2000 <= data_year <= 2100):
+            data_year = None
+
+        result = parse_command_auto(text, student_id, current_count, rows, data_year)
         logger.info('agent.command', extra={
             'student_id': student_id,
             'ops': [a['op'] for a in result['actions']],
