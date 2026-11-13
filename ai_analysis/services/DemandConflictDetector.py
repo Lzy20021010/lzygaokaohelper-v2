@@ -2,8 +2,8 @@
 
 🔴 设计约束（Lzy 2026-11-13 裁定）：
   1. **只提示不阻断** —— 只返回提示列表，绝不 raise、绝不改 status、绝不阻断分析结果
-  2. 覆盖所有**可判定**的同类矛盾（M2/M3/M4/M7），不可判定的（M1）给 info，禁静默
-  3. 明确**不报警**的类型（M9 多值并存、M10 办学性质多选）必须保留说明，防误报
+  2. 覆盖所有**可判定**的同类矛盾（M2/M3/M4），不可判定的（M1）给 info，禁静默
+  3. 明确**不报警**的类型（M7 地域省内外并存、M9 多值并存、M10 办学性质多选）必须保留说明，防误报
 """
 import logging
 import re
@@ -87,12 +87,10 @@ def _detect(student, preferences, original_text=''):
                        % br.get('benke_line'),
         })
 
-    # —— M7 地域互斥（依赖 Q-11 写入的 scope）——
-    scopes = {r.get('scope') for r in (preferences.get('region_preference') or [])
-              if isinstance(r, dict) and r.get('scope')}
-    if 'IN' in scopes and 'OUT' in scopes:
-        out.append({'code': 'M7', 'level': LEVEL_WARN,
-                    'message': '需求同时要求「省内」与「省外」，二者互斥，请确认是否两者都要'})
+    # 🔴 M7 地域：region_preference 的 scope 由 QwenAnalyzer 相对词解析写入 ——
+    #    「省内」＝1 行 IN、「省外」＝除本省外全部省份的 OUT 行；两者并存＝全国范围
+    #    且带优先级（省内在前），是合法需求，不是矛盾 ——
+    #    Lzy 2026-11-13 21:18 裁定移除提示，刻意不做。
 
     # 🔴 M10 办学性质：school_nature 是**多选筛选（并集）**，「公办＋民办」＝ 两类院校都接受
     #    （公办优先但民办也考虑／分数不够就走民办），业务上完全成立，不是矛盾 ——
