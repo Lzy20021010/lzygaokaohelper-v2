@@ -397,6 +397,13 @@ def parse_command_auto(text, student_id, current_count=0, rows=None, data_year=N
     """W17-3 总入口：LLM 主路径 → 规则降级。返回结构同 parse_command。"""
     actions, notes = _parse_by_llm(text, student_id, current_count, rows)
     source = 'llm'
+    # 🔴 安全兜底：「按上一年录取数据有无筛选」的指令若被模型兜成整表清空，一律丢弃该动作。
+    #    规则层的 RE_CLEAR 抑制只在降级路径生效，不拦这里 ⇒ clear_all 会带确认弹窗直达前端。
+    if actions and (RE_NO_PREV.search(text) or RE_KEEP_PREV.search(text)):
+        kept = [a for a in actions if a.get('op') != 'clear_all']
+        if len(kept) != len(actions):
+            actions = kept
+            notes = list(notes) + ['已忽略与筛选条件不符的整表清空']
     if actions:
         actions, notes = _apply_year_guard(actions, notes, text, data_year)
     if not actions:
