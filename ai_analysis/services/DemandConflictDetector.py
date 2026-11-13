@@ -49,9 +49,10 @@ def _detect(student, preferences, original_text=''):
     dim = preferences.get('dim_pref') or {}
     br = resolve_allowed_batches(student) if student is not None else None
 
-    # —— M2 分数 vs 报考批次（GK 且低于本科线−20）——
+    # —— M2 分数 vs 报考批次（GK 且低于本科线−20，且需求确实涉及本科）——
     if br and getattr(student, 'exam_type', None) == 'GK' \
-            and br.get('benke_line') is not None and 'UG' not in br.get('computed', []):
+            and br.get('benke_line') is not None and 'UG' not in br.get('computed', []) \
+            and _text_mentions_benke(preferences, original_text):
         out.append({
             'code': 'M2', 'level': LEVEL_WARN,
             'message': '考生分数 %s 低于本科线 %s（减 20 分后仍不够），不具备本科批资格；'
