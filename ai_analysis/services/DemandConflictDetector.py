@@ -15,19 +15,24 @@ LEVEL_INFO = 'info'
 # M1：无院校标记数据（Lzy 11:50 已确认「985/211 是参考项」）⇒ 只说事实，不做判定
 _MSG_M1 = '院校类别偏好（985／211／双一流）当前无院校标记数据，无法据此筛选或校验，仅作参考记录'
 _MSG_M3 = '高职分类考试统一按专科批报考，本科类需求无法满足'
-_BENKE_HINTS = ('本科', '学士', '大学本科')
+# 🔴 BE-W20-6（Lzy 17:0x）：只认「本科批／本科层次教育」的明确意图，
+#    不认「本科院校／本科层次的学校」等院校属性表述。
+_BATCH_UG_HINTS = ('本科批', '上本科', '读本科', '考本科', '报本科',
+                   '本科专业', '本科学历', '学士')
 
 
-def _text_mentions_benke(preferences, original_text=''):
-    """需求里是否提到本科类要求（用于 M3 只在必要时提示，避免 VE 考生每次都被刷一条）。
+def _wants_benke_batch(original_text=''):
+    """需求是否明确要求本科批／本科层次教育（只读原文）。
 
+    🔴 school_level 是**院校属性**（院校本身是本科还是专科），不是招生批次；
+       本科院校普遍开设专科专业、同样在专科批投放计划（Lzy 11-11 裁定、
+       demand_analysis.user.txt L42）。⇒ 绝不用 dim_pref.school_level 判批次意图。
     🔴 original_text 由调用方传入（_validate_and_enhance_data 的原文），禁依赖
        _raw_text_hint —— 该键全仓无人写入，曾导致 M3 恒不触发。
+    ⚠️ 已知局限：「不想读本科」这类否定句仍会命中（与规则引擎同类局限），
+       本笔不做否定语义识别。
     """
-    src = preferences.get('dim_pref') or {}
-    if 'UG' in (src.get('school_level') or []):
-        return True
-    return any(h in str(original_text or '') for h in _BENKE_HINTS)
+    return any(h in str(original_text or '') for h in _BATCH_UG_HINTS)
 
 
 def detect(student, preferences, original_text=''):
@@ -49,10 +54,10 @@ def _detect(student, preferences, original_text=''):
     dim = preferences.get('dim_pref') or {}
     br = resolve_allowed_batches(student) if student is not None else None
 
-    # —— M2 分数 vs 报考批次（GK 且低于本科线−20，且需求确实涉及本科）——
+    # —— M2 分数 vs 报考批次（GK 且低于本科线−20，且需求明确要求本科批）——
     if br and getattr(student, 'exam_type', None) == 'GK' \
             and br.get('benke_line') is not None and 'UG' not in br.get('computed', []) \
-            and _text_mentions_benke(preferences, original_text):
+            and _wants_benke_batch(original_text):
         out.append({
             'code': 'M2', 'level': LEVEL_WARN,
             'message': '考生分数 %s 低于本科线 %s（减 20 分后仍不够），不具备本科批资格；'
@@ -61,19 +66,19 @@ def _detect(student, preferences, original_text=''):
         })
 
     # —— M3 考试类型 vs 批次 ——
-    if getattr(student, 'exam_type', None) == 'VE' and _text_mentions_benke(preferences, original_text):
+    if getattr(student, 'exam_type', None) == 'VE' and _wants_benke_batch(original_text):
         out.append({'code': 'M3', 'level': LEVEL_WARN, 'message': _MSG_M3})
 
     # —— M1 院校类别：无数据 ⇒ info（不判定）——
     if dim.get('school_category'):
         out.append({'code': 'M1', 'level': LEVEL_INFO, 'message': _MSG_M1})
 
-    # —— M4 办学层次 vs 批次资格 ——
-    if br and 'UG' in (dim.get('school_level') or []) \
+    # —— M4 本科批意图 vs 批次资格（school_level 是院校属性，不作判据）——
+    if br and _wants_benke_batch(original_text) \
             and br.get('benke_line') is not None and 'UG' not in br.get('computed', []):
         out.append({
             'code': 'M4', 'level': LEVEL_WARN,
-            'message': '需求要求本科层次院校，但考生分数不具备本科批资格（本科线 %s）'
+            'message': '需求要求本科批，但考生分数不具备本科批资格（本科线 %s）'
                        % br.get('benke_line'),
         })
 
