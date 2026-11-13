@@ -319,13 +319,16 @@ def rank_recommend(request):
         qs = qs.filter(
             admission_major__admission_code__university__city__in=cities)
 
-    major_category = str(filters.get('major_category') or '').strip()
-    if major_category:
-        qs = qs.filter(admission_major__major__major_category=major_category)
+    # BE-W20-9：专业大类/小类 单选 → 多选（与同函数内 region_type/city_type/city 同口径）
+    major_categories = _as_list(filters.get('major_category'))
+    if major_categories:
+        qs = qs.filter(
+            admission_major__major__major_category__in=major_categories)
 
-    sub_category = str(filters.get('sub_category') or '').strip()
-    if sub_category:
-        qs = qs.filter(admission_major__major__sub_category=sub_category)
+    sub_categories = _as_list(filters.get('sub_category'))
+    if sub_categories:
+        qs = qs.filter(
+            admission_major__major__sub_category__in=sub_categories)
 
     # 招生类别：project_name 后缀派生 ⇒ 只能 SQL 侧 OR 关键字（禁 Python 侧全表遍历）
     cat_values = _as_list(filters.get('candidate_category'))
