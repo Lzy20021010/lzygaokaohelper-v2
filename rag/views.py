@@ -69,5 +69,8 @@ class RAGSearchView(APIView):
                             status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
             logger.exception('RAG 检索未预期异常')
-            return Response({'error': 'InternalError', 'detail': '检索失败，请稍后重试', 'query': q},
+            # BE-W20-10：异常类名随 detail 透出，现场截图即可定位（不带堆栈、不带内网地址）
+            return Response({'error': 'InternalError',
+                             'detail': f'检索服务内部错误（{type(e).__name__}），请稍后重试',
+                             'query': q},
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
