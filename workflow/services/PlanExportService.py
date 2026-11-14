@@ -468,12 +468,13 @@ def render_excel(plan) -> tuple:
         ('招生项目名称', 28),
         ('专业代码', 12),
         ('专业名称', 26),
-        ('招生计划', [f'{data_year} 年', f'{prev_year} 年']),
+        ('招生计划', [str(data_year), str(prev_year)]),
         (f'{prev_year} 年录取数据', ['最高分', '最低分', '平均分', '投档位次']),
         ('学费', 10),
     ]
     if not is_ve:   # VE 无一分一段表，「{Y} 年参考数据」两列不渲染（与 UI 同口径）
-        columns.append((f'{data_year} 年参考数据', ['最低分', '参考位次']))
+        # 位置与 UI 一致：插在「学费」之前（volunteer-table.vue buildColumns 的 splice 落点）
+        columns.insert(len(columns) - 1, (f'{data_year} 年参考数据', ['最低分', '参考位次']))
 
     total_cols = 0
     for _, sub in columns:
