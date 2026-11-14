@@ -187,7 +187,7 @@ class HungarianPlanGenerator:
         })
 
         # 缓存结果
-        timeout = settings.CACHE_TIMEOUT.get('ai_analysis', 7200)
+        timeout = settings.CACHE_TIMEOUT.get('ai_analysis', 720)
         CacheManager.set(cache_key, result, timeout=timeout)
         logger.debug("志愿方案已写入缓存", extra={'cache_key': cache_key, 'timeout': timeout})
 
@@ -339,7 +339,7 @@ class HungarianPlanGenerator:
             item['index'] = i
 
         # 缓存结果
-        timeout = settings.CACHE_TIMEOUT.get('ai_analysis', 7200)
+        timeout = settings.CACHE_TIMEOUT.get('ai_analysis', 720)
         CacheManager.set(cache_key, reference_data, timeout=timeout)
         logger.debug("参考数据已写入缓存", extra={'cache_key': cache_key, 'data_count': len(reference_data), 'timeout': timeout})
 
@@ -598,7 +598,7 @@ class HungarianPlanGenerator:
                  'p50': (scores[min(n - 1, int(n * 0.50))] if n else None),
                  'p_max': (scores[-1] if n else None), 'from_cache': False}
         CacheManager.set(key, {k: stats[k] for k in ('n', 'scores', 'p40', 'p50', 'p_max')},
-                         timeout=settings.CACHE_TIMEOUT.get('ai_analysis', 7200))
+                         timeout=settings.CACHE_TIMEOUT.get('ai_analysis', 720))
         logger.info("档位锚点池缓存未命中，已重算", extra={
             'tier': ident, 'n': n, 'p40': stats['p40'], 'p50': stats['p50'], 'p_max': stats['p_max']})
         return stats

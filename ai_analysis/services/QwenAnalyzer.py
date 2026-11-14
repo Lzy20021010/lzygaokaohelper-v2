@@ -117,7 +117,7 @@ class QwenDemandAnalyzer:
             # 🔴 DATA-10 B：空结果不入缓存——即使隔离被绕过（如脚本误连业务库），下一次请求即重建，
             # 不再把空值固化 24h；空域必须显式报错（禁降级为 WARNING，禁加候选为空跳过校验）
             if self.region_map.get('provinces') and self.region_map.get('cities'):
-                CacheManager.set(cache_key, self.region_map, timeout=86400)
+                CacheManager.set(cache_key, self.region_map, timeout=7200)
                 logger.info("地域信息映射已重新加载并缓存", extra={'province_count': len(self.region_map['provinces'])})
             else:
                 logger.error("地域映射为空，拒绝写入缓存", extra={
@@ -280,7 +280,7 @@ class QwenDemandAnalyzer:
                 raise
 
             # 使用配置文件中的缓存时间
-            cache_timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 7200)
+            cache_timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 720)
             CacheManager.set(cache_key, preferences, timeout=cache_timeout)
             logger.debug("分析结果已写入缓存", extra={
                 'cache_key': cache_key,

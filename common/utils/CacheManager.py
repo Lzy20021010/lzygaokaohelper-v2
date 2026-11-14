@@ -181,6 +181,30 @@ class CacheManager:
         cls.delete_pattern(f"{module}:*")
         logger.info(f"✓ 已清空模块 {module} 的缓存")
 
+
+    # AI 结果类缓存按变化来源分别失效；按保存动作触发，不做内容 diff。
+    # 目录索引 / 地域映射属 core_data 键空间，按 7200s 自然过期，不随单考生需求变化重建。
+    PLAN_RESULT_PATTERN = 'cache:ai_analysis:plan:gen:*'
+    DEMAND_RESULT_PATTERN = 'cache:ai_analysis:demand:*'
+    REPORT_RESULT_PATTERN = 'cache:ai_analysis:report:gen:*'
+
+    @classmethod
+    def invalidate_plan_cache(cls, reason: str = ''):
+        """需求内容变化（重新分析 / 手动保存）后，AI 一键填报结果立即失效。"""
+        cls.delete_pattern(cls.PLAN_RESULT_PATTERN)
+        logger.info("✓ 一键填报结果缓存已失效：reason=%s" % reason)
+
+    @classmethod
+    def invalidate_demand_cache(cls, reason: str = ''):
+        """原始需求文本保存后，需求分析结果立即失效（含同值重存）。"""
+        cls.delete_pattern(cls.DEMAND_RESULT_PATTERN)
+        logger.info("✓ 需求分析结果缓存已失效：reason=%s" % reason)
+
+    @classmethod
+    def invalidate_report_cache(cls, reason: str = ''):
+        """志愿表内容变化后，报告结果立即失效（含同值重存）。"""
+        cls.delete_pattern(cls.REPORT_RESULT_PATTERN)
+        logger.info("✓ 报告结果缓存已失效：reason=%s" % reason)
     # 根据键名推断默认的过期时间（使用 settings 配置）
     @classmethod
     def _get_default_timeout(cls, key: str) -> int:
@@ -188,7 +212,7 @@ class CacheManager:
         # 归一后判全名（短别名经 _normalize_pattern 兼容旧形态，既有行为不变）。
         k = cls._normalize_pattern(key)
         if 'cache:ai_analysis:' in k:
-            return settings.CACHE_TIMEOUT.get('ai_analysis', 7200)
+            return settings.CACHE_TIMEOUT.get('ai_analysis', 720)
         elif 'cache:core_data:' in k:
             return settings.CACHE_TIMEOUT.get('core_data', 3600)
         elif 'cache:workflow:' in k:
@@ -212,7 +236,7 @@ class CacheManager:
         timeout_map = {
             'core_data': settings.CACHE_TIMEOUT.get('core_data', 3600),
             'workflow': settings.CACHE_TIMEOUT.get('workflow', 600),
-            'ai_analysis': settings.CACHE_TIMEOUT.get('ai_analysis', 7200),
+            'ai_analysis': settings.CACHE_TIMEOUT.get('ai_analysis', 720),
             'user_role': settings.CACHE_TIMEOUT.get('user_role', 1800),
         }
         return timeout_map.get(module, settings.CACHE_TIMEOUT.get('default', 300))

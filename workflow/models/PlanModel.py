@@ -1,5 +1,6 @@
 from django.db import models, transaction
 from workflow.models import Student
+from common.utils.CacheManager import CacheManager
 
 class Plan(models.Model):
     # 考生绑定
@@ -59,6 +60,9 @@ class Plan(models.Model):
         🔴 坑位：必须判断 update_fields——若调用方只更新 name 之类的字段，
         不能因为内存里 is_final 恰为 True 就误清别的行。
         """
+
+        # 志愿表内容变化（新增 / 修改 / 回滚 / 重存）后，报告结果缓存立即失效
+        CacheManager.invalidate_report_cache('plan_save')
         update_fields = kwargs.get('update_fields')
         enforce = (
             self.is_final

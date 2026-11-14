@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """BE-W16-1：专科专业目录索引——闭集归位的唯一数据源。
 
-🔴 只读 MajorCatalog（19 大类 / 97 小类 / 802 专业），结果进 Django cache 24h，不写库、不改表。
+🔴 只读 MajorCatalog（19 大类 / 97 小类 / 802 专业），结果进 Django cache 2h，不写库、不改表。
 """
 from common.utils.CacheManager import CacheManager
 from django.core.cache import cache
 
-CACHE_TTL = 86400
+CACHE_TTL = 7200
 
 
 def get_major_index():

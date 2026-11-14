@@ -8,6 +8,7 @@ from ..serializers.DemandAnalysisSerializer import DemandAnalysisRequestSerializ
 from ..services.DemandAnalysisDispatcher import DemandAnalysisDispatcher
 from ..permissions import AIAnalysisAccessPermission, IsConsultantOrAdmin
 import logging
+from common.utils.CacheManager import CacheManager
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,9 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
                 'user_id': request.user.id
             })
 
+
+            # 重新执行分析属于需求变化场景，先让一键填报结果缓存失效
+            CacheManager.invalidate_plan_cache('demand_analysis_rerun')
             # 使用混合策略调度器进行分析
             dispatcher = DemandAnalysisDispatcher()
             result = dispatcher.analyze(student_id, text, admission_year, batch)

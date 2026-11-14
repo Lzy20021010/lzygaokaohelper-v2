@@ -101,7 +101,7 @@ class AIGCReportGenerator:
             report_data = existing_request.result_data.copy()
 
             # 添加到 Redis 缓存
-            timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 7200)
+            timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 720)
             CacheManager.set(cache_key, report_data, timeout=timeout)
             logger.debug("已有结果已写入缓存", extra={'cache_key': cache_key, 'timeout': timeout})
 
@@ -163,7 +163,7 @@ class AIGCReportGenerator:
         })
 
         # 缓存结果
-        timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 7200)
+        timeout = settings.AI_ANALYSIS_CONFIG.get('cache', {}).get('expire_seconds', 720)
         CacheManager.set(cache_key, report_data, timeout=timeout)
         logger.debug("报告结果已写入缓存", extra={'cache_key': cache_key, 'timeout': timeout})
 

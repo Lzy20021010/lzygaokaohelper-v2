@@ -189,7 +189,7 @@ CACHE_TIMEOUT = {# 各模块缓存配置（可自定义过期时间）
     'default': 300,  # 默认 5 分钟
     'core_data': 3600,  # 核心数据 1 小时
     'workflow': 600,  # 工作流数据 10 分钟
-    'ai_analysis': 7200,  # AI 分析结果 2 小时
+    'ai_analysis': 720,  # AI 分析结果 20 分钟
     'user_role': 1800,  # 用户角色 30 分钟
     'session': 86400 * 7,  # 会话 7 天
 }
@@ -352,7 +352,7 @@ AI_ANALYSIS_CONFIG = {
     # 缓存配置
     'cache': {
         'enabled': True,
-        'expire_seconds': 7200,  # 2 小时
+        'expire_seconds': 720,  # 20 分钟
         'prefix': 'ai_analysis:demand:',
     },
     

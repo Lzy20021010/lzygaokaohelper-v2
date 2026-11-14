@@ -170,7 +170,7 @@ class DemandAnalysisDispatcher:
         self._log_performance(used_strategy, duration, len(text), cache_hit=False)
         
         # 添加到缓存（统一缓存键）
-        cache_timeout = self.config.get('cache', {}).get('expire_seconds', 7200)
+        cache_timeout = self.config.get('cache', {}).get('expire_seconds', 720)
         CacheManager.set(cache_key, {
             'result': result,
             'strategy': used_strategy,
