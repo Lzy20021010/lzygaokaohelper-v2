@@ -350,6 +350,78 @@ def render_word(plan, report_content) -> tuple:
     return buffer.getvalue(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 
+_BAND_CN = {'pillow': '垫', 'rush': '冲', 'safe': '保', 'stable': '稳'}
+
+
+def _col_letter(idx: int) -> str:
+    """列序号（1-based）→ Excel 列字母（1→A，26→Z，27→AA）。"""
+    letters = ''
+    while idx > 0:
+        idx, rem = divmod(idx - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def _excel_row_values(vol, seq_fallback, is_ve):
+    """把方案行归一化为 Excel 一行的单元格值。
+
+    兼容两套行结构：AI 生成（volunteer_index / gradient / gradient_label）
+    与编辑器直落（seq / band）。空值统一落「—」，与 UI 的 dashFormatter 一致。
+    专业代码口径与 plan.vue 的 pickMajorCode 相同（去掉与之重复的招生代码前缀）。
+    """
+    def pick(*keys):
+        for k in keys:
+            v = vol.get(k)
+            if v is not None and str(v).strip() != '':
+                return v
+        return None
+
+    def show(v):
+        return '—' if v is None else str(v).strip()
+
+    band_code = str(pick('band', 'gradient') or '').strip()
+    band_cn = _BAND_CN.get(band_code) or str(pick('gradient_label') or '—')
+
+    seq = pick('seq', 'volunteer_index')
+    project_code = pick('project_code', 'admission_code')
+    major_code = pick('major_code')
+    if major_code is not None and project_code is not None:
+        mc, pc = str(major_code).strip(), str(project_code).strip()
+        if pc and len(mc) > len(pc) and mc.startswith(pc):
+            major_code = mc[len(pc):]
+
+    values = [
+        band_cn,
+        show(seq if seq is not None else seq_fallback),
+        show(project_code),
+        show(pick('project_name')),
+        show(major_code),
+        show(pick('major_name')),
+        show(pick('plan_y')),
+        show(pick('plan_prev')),
+        show(pick('prev_highest')),
+        show(pick('prev_lowest')),
+        show(pick('prev_average')),
+        show(pick('prev_rank')),
+        show(pick('tuition')),
+    ]
+    if not is_ve:
+        values.extend([show(pick('ref_score')), show(pick('ref_rank'))])
+    return values
+
+
+def _set_widths(ws, columns):
+    """为「母头合并」覆盖的列设置统一宽度（单列宽已在表头阶段按定义设置）。"""
+    col = 1
+    for _name, sub in columns:
+        if isinstance(sub, list):
+            for k in range(len(sub)):
+                ws.column_dimensions[_col_letter(col + k)].width = 14
+            col += len(sub)
+        else:
+            col += 1
+
+
 def render_excel(plan) -> tuple:
     """渲染 Excel（数据部分：模拟志愿表）。返回 (bytes, content_type)。"""
     from openpyxl import Workbook
@@ -375,13 +447,45 @@ def render_excel(plan) -> tuple:
         bottom=Side(style='thin')
     )
 
-    ws.merge_cells('A1:F1')
+    student = plan.student
+    is_ve = (student.exam_type or '').strip() == 'VE'
+
+    # T45d（2026-11-14 Lzy 裁定）：Excel 表头必须与工作台志愿表一致。
+    # 年份口径与候选池 / 报告同源：考生届次年在库内则用它，否则用库内最新年（见 rag_search_service._attach_ref）。
+    from core_data.models import AdmissionCode
+    _years = set(AdmissionCode.objects.values_list('admission_year', flat=True).distinct())
+    data_year = None
+    if _years:
+        data_year = (student.admission_year if student.admission_year in _years else max(_years))
+    prev_year = (data_year - 1) if data_year else None
+
+    # 列定义：(组名 或 单列名, 子列名列表 或 列宽)。与 volunteer-table.vue 的 buildColumns 一一对应，
+    # 「操作」列不导出（纯 UI 动作）。
+    columns = [
+        ('档位', 8),
+        ('志愿号', 8),
+        ('招生代码', 12),
+        ('招生项目名称', 28),
+        ('专业代码', 12),
+        ('专业名称', 26),
+        ('招生计划', [f'{data_year} 年', f'{prev_year} 年']),
+        (f'{prev_year} 年录取数据', ['最高分', '最低分', '平均分', '投档位次']),
+        ('学费', 10),
+    ]
+    if not is_ve:   # VE 无一分一段表，「{Y} 年参考数据」两列不渲染（与 UI 同口径）
+        columns.append((f'{data_year} 年参考数据', ['最低分', '参考位次']))
+
+    total_cols = 0
+    for _, sub in columns:
+        total_cols += len(sub) if isinstance(sub, list) else 1
+
+    last_col_letter = _col_letter(total_cols)
+    ws.merge_cells(f'A1:{last_col_letter}1')
     title_cell = ws['A1']
     title_cell.value = f"志愿方案模拟填报表 - {display_name(plan)}"
     title_cell.font = title_font
     title_cell.alignment = center_alignment
 
-    student = plan.student
     basic_info = [
         ['考生姓名:', display_name(plan), '考试类型:', '普通高考' if student.exam_type == 'GK' else '高职分类考试'],
         ['考生类别:', student.get_candidate_type_display(), '成绩:', student.score or '未填写'],
@@ -399,34 +503,50 @@ def render_excel(plan) -> tuple:
 
     ws.row_dimensions[7].height = 10
 
-    headers = ['志愿序号', '院校代码', '院校名称', '专业代码', '专业名称']
-    for col, header in enumerate(headers, start=1):
-        cell = ws.cell(row=8, column=col, value=header)
-        cell.font = header_font
-        cell.alignment = center_alignment
-        cell.fill = gray_fill
-        cell.border = thin_border
+    # ---- 两行表头：第 8 行大表头、第 9 行子表头 ----
+    col_idx = 1
+    for name, sub in columns:
+        if isinstance(sub, list):
+            start, end = col_idx, col_idx + len(sub) - 1
+            ws.merge_cells(start_row=8, start_column=start, end_row=8, end_column=end)
+            cell = ws.cell(row=8, column=start, value=name)
+            cell.font = header_font
+            cell.alignment = center_alignment
+            cell.fill = gray_fill
+            cell.border = thin_border
+            for k, sub_name in enumerate(sub):
+                c = ws.cell(row=9, column=start + k, value=sub_name)
+                c.font = header_font
+                c.alignment = center_alignment
+                c.fill = gray_fill
+                c.border = thin_border
+            for c in range(start, end + 1):
+                ws.cell(row=8, column=c).border = thin_border
+            col_idx = end + 1
+        else:
+            ws.merge_cells(start_row=8, start_column=col_idx, end_row=9, end_column=col_idx)
+            cell = ws.cell(row=8, column=col_idx, value=name)
+            cell.font = header_font
+            cell.alignment = center_alignment
+            cell.fill = gray_fill
+            cell.border = thin_border
+            ws.cell(row=9, column=col_idx).border = thin_border
+            ws.column_dimensions[_col_letter(col_idx)].width = sub
+            col_idx += 1
 
     content = plan.content if isinstance(plan.content, dict) else {}
     optimal_plan = content.get('optimal_plan', [])
 
-    for row_idx, vol in enumerate(optimal_plan, start=9):
-        ws.cell(row=row_idx, column=1, value=vol.get('volunteer_index', row_idx-8)).alignment = center_alignment
-        ws.cell(row=row_idx, column=2,
-                value=vol.get('project_code') or vol.get('admission_code') or '',
-                ).alignment = center_alignment
-        ws.cell(row=row_idx, column=3, value=vol.get('university_name', '')).alignment = left_alignment
-        ws.cell(row=row_idx, column=4, value=vol.get('major_code', '')).alignment = center_alignment
-        ws.cell(row=row_idx, column=5, value=vol.get('major_name', '')).alignment = left_alignment
+    for row_idx, vol in enumerate(optimal_plan, start=10):
+        values = _excel_row_values(vol, row_idx - 9, is_ve)
+        for col, value in enumerate(values, start=1):
+            cell = ws.cell(row=row_idx, column=col, value=value)
+            cell.font = normal_font
+            cell.alignment = center_alignment
+            cell.border = thin_border
 
-        for col in range(1, 6):
-            ws.cell(row=row_idx, column=col).border = thin_border
-
-    ws.column_dimensions['A'].width = 12
-    ws.column_dimensions['B'].width = 15
-    ws.column_dimensions['C'].width = 25
-    ws.column_dimensions['D'].width = 15
-    ws.column_dimensions['E'].width = 25
+    # 未在表头阶段设置宽度的列（合并母头覆盖的列）按子列数平均分配
+    _set_widths(ws, columns)
 
     buffer = BytesIO()
     wb.save(buffer)

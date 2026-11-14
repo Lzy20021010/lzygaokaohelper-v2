@@ -27,7 +27,7 @@
           · 稳妥院校：$stable_count个 ($stable_percentage%)
           · 保底院校：$safe_count个 ($safe_percentage%)
         
-        【前 10 个推荐志愿详情】
+        【全部 $total_volunteers 个志愿明细】
         $top_volunteers
         
         【生成要求】

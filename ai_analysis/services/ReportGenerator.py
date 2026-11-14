@@ -250,7 +250,9 @@ class AIGCReportGenerator:
             'stable_percentage': gradient_distribution.get('stable', {}).get('percentage', 0),
             'safe_count': gradient_distribution.get('safe', {}).get('count', 0),
             'safe_percentage': gradient_distribution.get('safe', {}).get('percentage', 0),
-            'top_volunteers': self._format_top_volunteers(optimal_plan[:10]),
+            # T45c（2026-11-14 Lzy 裁定）：原为 optimal_plan[:10] 只喂前 10 条，导致报告正文
+            # 只覆盖前 10 个志愿、无法做全局点评。改为全量喂给模型（方法名保留，避免扩散改名）。
+            'top_volunteers': self._format_top_volunteers(optimal_plan),
             'instruction': instruction,
         })
 
