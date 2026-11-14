@@ -2,7 +2,7 @@ from common.utils.CacheManager import CacheManager
 from dashscope import MultiModalConversation
 from .dashscope_setup import setup_dashscope
 from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
-from .MajorCatalogIndex import get_major_index
+from .MajorCatalogIndex import absorb_child_majors, get_major_index
 from ..prompts import render   # M4-4：prompt 注册表唯一读取口
 setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from datetime import datetime
@@ -286,6 +286,12 @@ class QwenDemandAnalyzer:
                 'cache_key': cache_key,
                 'timeout': cache_timeout
             })
+
+        # 缓存命中时可能仍是父子并存的旧结构：落库与返回前统一归一（幂等、不写回缓存）
+        preferences = {
+            **preferences,
+            'major_preference': absorb_child_majors(preferences.get('major_preference') or []),
+        }
 
         self._save_to_profile(student_id, text, preferences, admission_year)
         logger.info("Qwen 需求分析流程完成", extra={
@@ -579,7 +585,7 @@ class QwenDemandAnalyzer:
                                          'lvl': 'CA', 'pri': pri, 'conf': conf})
                 continue
             dropped.append({'name': raw, 'reason': 'not_in_catalog'})
-        preferences['major_preference'] = validated_majors
+        preferences['major_preference'] = absorb_child_majors(validated_majors)
         preferences['dropped'] = dropped           # 只回响应，落库前剔除（见 _save_to_profile）
 
         # 验证地区偏好（DATA-9 L2'：闭集归一 + 回写规范值；🔴 前缀单向，禁双向匹配）

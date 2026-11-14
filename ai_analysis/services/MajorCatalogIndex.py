@@ -41,3 +41,28 @@ def get_major_index():
     }
     cache.set(key, idx, CACHE_TTL)   # 🔴 空结果也照写：目录缺失时归位全落 dropped，不静默编造
     return idx
+
+
+def absorb_child_majors(items):
+    """专业偏好父子归一：已选某大类时，其下的小类／专业不再单独列出。
+
+    只按 lvl='CA' 与 cat 精确判定，幂等；不重排 pri、不动其它字段。
+    供 QwenAnalyzer（AI 分析）与 DemandAnalysisDispatcher（规则引擎／缓存）共用。
+    """
+    rows = list(items or [])
+    parents = set()
+    for m in rows:
+        if not isinstance(m, dict) or m.get('lvl') != 'CA':
+            continue
+        for key in ('name', 'cat'):
+            val = str(m.get(key) or '').strip()
+            if val:
+                parents.add(val)
+    if not parents:
+        return rows
+    return [
+        m for m in rows
+        if (not isinstance(m, dict)
+            or m.get('lvl') not in ('SC', 'EX')
+            or str(m.get('cat') or '').strip() not in parents)
+    ]
