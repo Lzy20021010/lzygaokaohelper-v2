@@ -29,6 +29,7 @@ class Plan(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     is_final = models.BooleanField('是否为最终版', default=False)
+    last_exported_at = models.DateTimeField('最后导出时间', null=True, blank=True)
 
     # 🔴 B4：终稿互斥的 DB 层兜底。
     # is_final 为真时取 student_id，否则 NULL；配合下方唯一约束，

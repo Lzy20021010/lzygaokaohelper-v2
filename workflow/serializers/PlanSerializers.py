@@ -84,6 +84,7 @@ class PlanSerializer(serializers.ModelSerializer):
             'type_display',
             'content',
             'is_final',
+            'last_exported_at',
             'created_at',
             'updated_at',
             
@@ -104,6 +105,7 @@ class PlanSerializer(serializers.ModelSerializer):
             'gradient_distribution',
             'total_slots',
             'generated_at',
+            'last_exported_at',
         ]
 
 

@@ -76,11 +76,11 @@ class PlanExportView(BaseWorkflowView, APIView):
         })
 
         if export_format == 'pdf':
-            return self._export_pdf(plan, request)
+            response = self._export_pdf(plan, request)
         elif export_format == 'word':
-            return self._export_word(plan, request)
+            response = self._export_word(plan, request)
         elif export_format == 'excel':
-            return self._export_excel(plan, request)
+            response = self._export_excel(plan, request)
         else:
             logger.warning("不支持的导出格式", extra={
                 'provided_format': export_format,
@@ -90,6 +90,12 @@ class PlanExportView(BaseWorkflowView, APIView):
                 'error': f'不支持的导出格式：{export_format}',
                 'supported_formats': ['pdf', 'word', 'excel']
             }, status=status.HTTP_400_BAD_REQUEST)
+
+        # T45b：导出已被标记的终稿成功 ⇒ 记一次导出痕迹（阶段条据此派生「交付」）
+        if plan.is_final and getattr(response, 'status_code', None) == 200:
+            from django.utils import timezone
+            Plan.objects.filter(pk=plan.pk).update(last_exported_at=timezone.now())
+        return response
     
     def get(self, request, pk):
         """
