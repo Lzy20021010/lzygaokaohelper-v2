@@ -139,7 +139,7 @@ class RAGSearchService:
                     and (am.candidate_type or '').strip() == cand_type):
                 prev = load_year_data(am, data_year - 1)
                 if prev is not None:
-                    ref_rank = calc_ref_rank(prev['admission_rank'], student_rank,
+                    ref_rank = calc_ref_rank(prev['admission_rank'],
                                              exam_type, cand_type, data_year)
                     ref_score = calc_ref_score(ref_rank, exam_type, cand_type, data_year)
                 # 档位：与候选池 rankapi 同一口径（先位次后分数，半开区间判定）

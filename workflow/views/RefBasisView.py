@@ -42,7 +42,7 @@ def _current_basis(plan, student):
     exam_year = _pos_int(getattr(student, 'admission_year', None)) if student else None
     k_used = None
     if student_rank is not None and exam_year is not None and exam_type == 'GK':
-        calc_ref_rank(0, student_rank, exam_type, ctype, exam_year, 'rank', stats=stat)
+        calc_ref_rank(0, exam_type, ctype, exam_year, 'rank', stats=stat)
         k_used = stat.get('k_used')
     return {
         'student_rank': student_rank,
@@ -130,8 +130,8 @@ class RefRecalcView(APIView):
 
         stat = {}
         if current.get('student_rank') is not None and exam_type == 'GK':
-            calc_ref_rank(0, current['student_rank'], exam_type,
-                          current.get('candidate_type'), exam_year, 'rank', stats=stat)
+            calc_ref_rank(0, exam_type, current.get('candidate_type'),
+                          exam_year, 'rank', stats=stat)
         k_now = stat.get('k_used')
 
         changed = 0
@@ -149,7 +149,7 @@ class RefRecalcView(APIView):
             ctype = str(am.candidate_type)
             d_prev = load_year_data(am, exam_year - 1)
             new_rank = calc_ref_rank(
-                (d_prev or {}).get('admission_rank'), current.get('student_rank'),
+                (d_prev or {}).get('admission_rank'),
                 exam_type, ctype, exam_year, 'rank')
             new_score = calc_ref_score(new_rank, exam_type, ctype, exam_year)
             if new_score is None:

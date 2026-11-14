@@ -72,7 +72,7 @@ def _enrich_item(item, am, student, exam_year):
 
     stats = {}
     ref_rank = calc_ref_rank(
-        (d_prev or {}).get('admission_rank'), _pos_int(getattr(student, 'rank', None)),
+        (d_prev or {}).get('admission_rank'),
         str(student.exam_type), str(am.candidate_type), y, 'rank', stats=stats)
     ref_score = calc_ref_score(ref_rank, str(student.exam_type), str(am.candidate_type), y)
     if ref_score is None:

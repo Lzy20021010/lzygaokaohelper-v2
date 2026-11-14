@@ -428,7 +428,7 @@ def rank_recommend(request):
         prev_d = prev_slot[1] if prev_slot else None
         ref_rank = calc_ref_rank(
             _pos_int(prev_d.admission_rank) if prev_d is not None else None,
-            student_rank, exam_type, candidate_type, data_year, mode)
+            exam_type, candidate_type, data_year, mode)
 
         hist = sorted((y, mid, d) for y, (mid, d) in slot['history'].items())
         items.append({

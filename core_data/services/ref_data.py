@@ -8,13 +8,16 @@ from core_data.models import AdmissionData, AdmissionMajorCode
 from django.db.models import Q
 
 
-def calc_ref_rank(prev_rank, student_rank, exam_type, candidate_type, data_year,
-                  mode='rank', stats=None):
-    """{Y}参考位次 = round(前一年投档位次 × 考生位次 / convert_rank(考生位次, Y→Y-1))。
+def calc_ref_rank(prev_rank, exam_type, candidate_type, data_year, mode='rank', stats=None):
+    """{Y}参考位次 = round(前一年投档位次 × (1 + k))。
 
-    🔴 只调【正向】convert_rank（把考生搬到往年）。反向调 convert_rank(前一年位次, Y-1→Y)
+    🔴 k 与任何位次无关：`(1 + k)` 是该年该类别唯一的年际系数，由
+       `k = [Δ本科批(本科线位次差) + Δ专科批计划] / T(参考年)` 求出，全部是年级别的量。
+       原式 `prev_rank × 考生位次 / convert_rank(考生位次)` 中考生位次被完全约掉，
+       故本函数**不需要考生位次**；调一次 convert_rank 只为取 k（占位传 1）。
+    🔴 只调【正向】convert_rank（Y→Y-1）。反向调 convert_rank(前一年位次, Y-1→Y)
        会让 k 的分母从 T(Y-1) 变成 T(Y)，本例差约 0.5%，结果是「参考位次说能冲、档位却是保」
-       的自相矛盾。用等价变形只调一次正向，档位与参考位次共用一个 k。
+       的自相矛盾。
     VE 无一分一段表（convert_rank 内部直接返回 None）⇒ 一律 None。
 
     Args:
@@ -23,24 +26,25 @@ def calc_ref_rank(prev_rank, student_rank, exam_type, candidate_type, data_year,
                算不出时写 None）与 `stats['diag']`（convert_rank 的诊断项）。
                🔴 仅写出参，不参与任何判定，不改变返回值。
     """
-    if prev_rank is None or student_rank is None or data_year is None or mode != 'rank':
+    if prev_rank is None or data_year is None or mode != 'rank':
         return None
     if exam_type != 'GK':
         return None
     diag = {}
     try:
         from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
-        r_eq = ScoreRankConverter.convert_rank(
-            int(student_rank), exam_type, candidate_type, data_year, data_year - 1,
-            stats=diag)
+        # 占位 1：k 与位次无关，此处只为触发 diag 回填，返回值不使用
+        ScoreRankConverter.convert_rank(
+            1, exam_type, candidate_type, data_year, data_year - 1, stats=diag)
     except Exception:
         return None
+    k_used = (diag.get('diag') or {}).get('k_used')
     if isinstance(stats, dict):
-        stats['k_used'] = (diag.get('diag') or {}).get('k_used')
+        stats['k_used'] = k_used
         stats['diag'] = diag
-    if not r_eq:
+    if k_used is None:
         return None
-    return int(round(prev_rank * (float(student_rank) / float(r_eq))))
+    return int(round(float(prev_rank) * (1.0 + float(k_used))))
 
 
 def calc_ref_score(ref_rank, exam_type, candidate_type, data_year):

@@ -1425,7 +1425,7 @@ class HungarianPlanGenerator:
             ref_stats = {}
             ref_rank = calc_ref_rank(
                 _pos_int(d_prev.admission_rank) if d_prev is not None else None,
-                _pos_int(student.rank), student.exam_type, major.candidate_type,
+                student.exam_type, major.candidate_type,
                 y, 'rank', stats=ref_stats)
             ref_score = calc_ref_score(ref_rank, student.exam_type, major.candidate_type, y)
             if ref_score is None:

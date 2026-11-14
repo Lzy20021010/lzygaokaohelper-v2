@@ -191,11 +191,10 @@ def build_row(row, cls, am, student, year):
     d_y = load_year_data(am, year)
     d_prev = load_year_data(am, year - 1)
 
-    rank = _pos_int(getattr(student, 'rank', None)) if student else None
     etype = str(student.exam_type) if student else None
     ctype = str(am.candidate_type)
 
-    ref_rank = calc_ref_rank((d_prev or {}).get('admission_rank'), rank, etype, ctype,
+    ref_rank = calc_ref_rank((d_prev or {}).get('admission_rank'), etype, ctype,
                             year, 'rank')
     ref_score = calc_ref_score(ref_rank, etype, ctype, year)
     if ref_score is None:
