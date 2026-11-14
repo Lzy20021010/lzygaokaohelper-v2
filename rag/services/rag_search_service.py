@@ -5,6 +5,8 @@
 - search(query 与 query_vector 恰一)：HTTP 层只走 query；query_vector 仅供离线/内部自测。
 - 每请求成本（已知、本期不优化）：1 次 embedding（文本路）+ 三路候选召回 + 恒批量 DB 回查 + text 内存查表。
 - student_id 非空时给每条结果补 ref_rank / ref_score（与候选池同一折算基准；算不出则 None，不编造）。
+- 请求文本里的分数区间由 query_parser 抠出后并入 criteria（调用方显式传入的条件优先），
+  统一落在参考年「考生届年 − 1」；响应回带 parsed，便于区分「没提分数」与「提了但没给区间」。
 - 只读；确定性；非法参数 RAGSearchError（不静默）。
 """
 import logging
@@ -13,6 +15,8 @@ from django.conf import settings
 
 from rag.contracts.metadata import CITATION_FIELDS
 from rag.retrieval import HybridRetriever, CitationBuilder
+
+from .query_parser import parse_query_criteria
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +73,9 @@ class RAGSearchService:
                                        or not isinstance(student_id, int) or student_id <= 0):
             raise RAGSearchError('student_id 必须为正整数或 None')
 
+        criteria, parsed = self._apply_query_parse(
+            query if has_q else None, criteria, student_id)
+
         rows = self._hybrid_retriever().search(
             query if has_q else None,
             query_vector=query_vector if has_v else None,
@@ -87,7 +94,86 @@ class RAGSearchService:
         if student_id is not None and out['results']:
             self._attach_ref(out['results'], student_id)
 
-        return {**out, 'query': query if has_q else None}       # 原键只增不减
+        # 原键只增不减：parsed 让调用方能区分「没提分数」与「提了但没给区间」
+        return {**out, 'query': query if has_q else None, 'parsed': parsed}
+
+    # ---------- 文本条件解析（T41） ----------
+
+    @staticmethod
+    def _library_years():
+        from core_data.models import AdmissionCode
+        return set(AdmissionCode.objects.values_list('admission_year', flat=True).distinct())
+
+    @staticmethod
+    def _student_brief(student_id):
+        """取解析所需的考生属性与届年；届年不在库内则退库内最新年（与 _attach_ref 同口径）。"""
+        from workflow.models import Student
+        st = (Student.objects.filter(pk=student_id)
+              .only('id', 'exam_type', 'candidate_type', 'admission_year').first())
+        if st is None:
+            raise RAGSearchError(f'student_id={student_id} 不存在')
+        years = RAGSearchService._library_years()
+        data_year = st.admission_year if st.admission_year in years else (
+            max(years) if years else None)
+        return {'exam_type': (st.exam_type or '').strip(),
+                'candidate_type': (st.candidate_type or '').strip(),
+                'data_year': data_year}
+
+    def _apply_query_parse(self, query, criteria, student_id):
+        """把文本里的分数条件合并进 criteria，返回 (criteria, parsed)。
+
+        - 只补空缺：前端显式传入的 criteria 优先，冲突记 warning 以后端不覆盖前端为准。
+        - 分数区间一律绑定参考年 = 考生届年 − 1，与 UI「{y−1} 年录取数据」同一口径；
+          不绑年会混入其它年份分数落在区间内的行（实测跨年同专业极差中位 21 分）。
+        - 参考分（b 组）只对普通高考成立：源码里 `ref_data` 对非 GK 恒返回 None。
+        """
+        crit = dict(criteria or {})
+        parsed = parse_query_criteria(query)
+        info = {'basis': parsed['basis'], 'pattern': parsed['pattern'],
+                'score_seen': parsed['score_seen'], 'applied': False}
+        new = parsed['criteria']
+        if not new:
+            return crit, info
+
+        student = self._student_brief(student_id) if student_id else {}
+        exam_type = student.get('exam_type') or crit.get('exam_type')
+        if parsed['basis'] == 'b':
+            if exam_type != 'GK':
+                raise RAGSearchError('当年参考分只对普通高考考生成立（本次未按参考分筛选）')
+            cand = student.get('candidate_type') or crit.get('candidate_type')
+            if not cand:
+                raise RAGSearchError('缺少考生科类，无法按当年参考分筛选')
+            crit.setdefault('candidate_type', cand)
+            crit.setdefault('exam_type', 'GK')
+
+        data_year = student.get('data_year')
+        if data_year is None:
+            years = self._library_years()
+            data_year = max(years) if years else None
+        if data_year is None:
+            raise RAGSearchError('库内没有任何招生数据，无法确定参考年份')
+        ref_year = int(data_year) - 1
+        if 'admission_year' in crit and crit['admission_year'] != ref_year:
+            logger.warning('显式 admission_year 与参考年份不一致，以调用方为准',
+                           extra={'explicit': crit['admission_year'], 'ref_year': ref_year})
+        else:
+            crit['admission_year'] = ref_year
+
+        added = []
+        for key, value in new.items():
+            if key in crit:
+                try:
+                    same = float(crit[key]) == float(value)
+                except (TypeError, ValueError):
+                    same = False
+                if not same:
+                    logger.warning('文本解析出的分数条件与显式 criteria 冲突，以调用方为准',
+                                   extra={'key': key, 'parsed': value, 'explicit': crit[key]})
+                continue
+            crit[key] = value
+            added.append(key)
+        info['applied'] = bool(added)
+        return crit, info
 
     # ---------- 参考位次 / 参考分（与候选池完全同一折算基准） ----------
 
@@ -102,7 +188,7 @@ class RAGSearchService:
         🔴 同时补 `suggest_band`（四档），口径与候选池 `core_data/views/rankapi.py` 完全一致：
            有考生位次且该行有投档位次 ⇒ 用位次比；否则用「考生分 − 行最低分」。算不出 ⇒ None。
         """
-        from core_data.models import AdmissionCode, AdmissionMajorCode
+        from core_data.models import AdmissionMajorCode
         from core_data.services.ref_data import calc_ref_rank, calc_ref_score, load_year_data
         from core_data.services.band import DEFAULT_RANK_WINDOW, DEFAULT_SCORE_WINDOW, band_of
         from workflow.models import Student
@@ -122,7 +208,7 @@ class RAGSearchService:
             student_score = float(str(student.score).strip())
         except (TypeError, ValueError):
             student_score = None
-        years = set(AdmissionCode.objects.values_list('admission_year', flat=True).distinct())
+        years = self._library_years()
         data_year = None
         if years:
             data_year = student.admission_year if student.admission_year in years else max(years)

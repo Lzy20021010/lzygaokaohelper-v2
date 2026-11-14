@@ -11,6 +11,8 @@ import json
 import logging
 
 from django.conf import settings
+from django.db.models import FloatField
+from django.db.models.functions import Cast
 
 from common.utils.CacheManager import CacheManager
 from rag.vectorstore.milvus_client import _VARCHAR_FIELDS, _INT_FIELDS  # 标量口径与 M2-5/M2-6 同集
@@ -43,7 +45,21 @@ CONTAINS_CRITERIA = {
     'major_direction': 'admission_major__major_direction__icontains',
     'project_name': 'admission_major__admission_code__project_name__icontains',
 }
-CRITERIA_KEYS = frozenset(EQUAL_CRITERIA) | frozenset(CONTAINS_CRITERIA)
+# ---- 分数区间条件（T41）：值域语义，不能走等值/包含路径 ----
+RANGE_CRITERIA = {
+    # a 组：前一年实际录取分（库内绝对列，可直接下推 SQL）
+    'lowest_score_min': ('lowest_score', 'gte'),
+    'lowest_score_max': ('lowest_score', 'lte'),
+    # b 组：当年参考分（不落库；先反推成 admission_rank 区间再下推，见 score_band）
+    'ref_score_min': ('__ref_score__', 'gte'),
+    'ref_score_max': ('__ref_score__', 'lte'),
+}
+LOWEST_RANGE_KEYS = frozenset({'lowest_score_min', 'lowest_score_max'})
+REF_RANGE_KEYS = frozenset({'ref_score_min', 'ref_score_max'})
+SCORE_MAX = 750.0
+
+CRITERIA_KEYS = (frozenset(EQUAL_CRITERIA) | frozenset(CONTAINS_CRITERIA)
+                 | frozenset(RANGE_CRITERIA))
 ENUMS = {
     'exam_type': {'GK', 'VE'},
     'education_level': {'UG', 'JC'},
@@ -63,6 +79,13 @@ def _validate_criteria(criteria):
     if unknown:
         raise StructuredError(f'criteria 含未白名单键 {sorted(unknown)}')
     for key, value in criteria.items():
+        if key in RANGE_CRITERIA:
+            # 分数区间：数值型，拒绝 bool（bool 是 int 的子类，不拦会静默当 0/1）
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise StructuredError(f'{key} 必须为数值，收到 {value!r}')
+            if not (0 < float(value) <= SCORE_MAX):
+                raise StructuredError(f'{key} 需在 (0, {SCORE_MAX:g}] 内，收到 {value!r}')
+            continue
         if key in INT_KEYS:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise StructuredError(f'{key} 必须为 int，收到 {value!r}')
@@ -75,6 +98,16 @@ def _validate_criteria(criteria):
                 raise StructuredError(f'{key} 必须为非空字符串，收到 {value!r}')
             if key in ENUMS and value not in ENUMS[key]:
                 raise StructuredError(f'{key}={value!r} 不在枚举 {sorted(ENUMS[key])}')
+    ref_keys = REF_RANGE_KEYS & set(criteria)
+    if ref_keys:
+        # 参考分是「参考年投档位次」的折算值，缺类别或年份就无法反推区间——报错从严，不静默忽略
+        missing = {'candidate_type', 'admission_year'} - set(criteria)
+        if missing:
+            raise StructuredError(
+                f'{sorted(ref_keys)} 需同时提供 {sorted(missing)}（参考分按类别与参考年折算）')
+        if criteria.get('exam_type') not in (None, 'GK'):
+            raise StructuredError('当年参考分仅对普通高考（GK）有效，'
+                                  f"exam_type={criteria.get('exam_type')!r}")
     return criteria
 
 
@@ -94,9 +127,41 @@ class StructuredRetriever:
         # 必须显式排除，否则本通道候选集与语料/Milvus/BM25（均已跳过挂空）不一致（见回执偏差②）
         qs = qs.exclude(admission_major__major__isnull=True)
         for key, value in criteria.items():
+            if key in RANGE_CRITERIA:
+                continue          # 值域条件单独走 _apply_score_ranges
             path = EQUAL_CRITERIA.get(key) or CONTAINS_CRITERIA.get(key)
             qs = qs.filter(**{path: value})
+        qs = self._apply_score_ranges(qs, criteria)
         return qs.order_by('id')
+
+    @staticmethod
+    def _apply_score_ranges(qs, criteria):
+        """两组分数区间落 SQL：a 组直接 Cast 比较；b 组先反推成 admission_rank 区间。"""
+        lowest = {k: float(v) for k, v in criteria.items() if k in LOWEST_RANGE_KEYS}
+        if lowest:
+            # CharField 直 Cast 会被空串/非数字干扰，先显式排空
+            qs = qs.exclude(lowest_score__isnull=True).exclude(lowest_score='')
+            qs = qs.annotate(_score_num=Cast('lowest_score', FloatField()))
+            if 'lowest_score_min' in lowest:
+                qs = qs.filter(_score_num__gte=lowest['lowest_score_min'])
+            if 'lowest_score_max' in lowest:
+                qs = qs.filter(_score_num__lte=lowest['lowest_score_max'])
+
+        ref = {k: float(v) for k, v in criteria.items() if k in REF_RANGE_KEYS}
+        if ref:
+            from .score_band import prev_rank_bounds
+            data_year = int(criteria['admission_year']) + 1      # 参考年 +1 = 折算到的当年
+            bounds = prev_rank_bounds(ref.get('ref_score_min'), ref.get('ref_score_max'),
+                                      criteria.get('exam_type') or 'GK',
+                                      criteria.get('candidate_type'), data_year)
+            if bounds is None:
+                return qs.none()      # 反演不成立（无分段表/区间落在表外）⇒ 空集，不退回全量
+            lo, hi = bounds
+            qs = qs.exclude(admission_rank__isnull=True).exclude(admission_rank='')
+            qs = qs.annotate(_rank_num=Cast('admission_rank', FloatField()))
+            # 两侧各外扩 1 个位次：保证不漏；多出来的由结果集精算收敛剔除
+            qs = qs.filter(_rank_num__gte=lo - 1, _rank_num__lte=hi + 1)
+        return qs
 
     @staticmethod
     def _row_scalars(d):
