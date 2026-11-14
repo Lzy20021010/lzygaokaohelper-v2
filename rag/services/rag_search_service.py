@@ -7,6 +7,8 @@
 - student_id 非空时给每条结果补 ref_rank / ref_score（与候选池同一折算基准；算不出则 None，不编造）。
 - 请求文本里的分数区间由 query_parser 抠出后并入 criteria（调用方显式传入的条件优先），
   统一落在参考年「考生届年 − 1」；响应回带 parsed，便于区分「没提分数」与「提了但没给区间」。
+- 响应回带 coverage（full=集合内精确重排 / sampled=单路候选深度受限）与
+  total_matched（满足条件的总行数），供前端如实说明「共 N 条符合条件，显示前 M 条」。
 - 只读；确定性；非法参数 RAGSearchError（不静默）。
 """
 import logging
@@ -76,12 +78,15 @@ class RAGSearchService:
         criteria, parsed = self._apply_query_parse(
             query if has_q else None, criteria, student_id)
 
-        rows = self._hybrid_retriever().search(
+        want = top_k if top_k is not None else int(self.cfg.get('DEFAULT_TOP_K', 10))
+        rows, meta = self._hybrid_retriever().search_with_meta(
             query if has_q else None,
             query_vector=query_vector if has_v else None,
-            criteria=criteria, top_k=top_k, strategy=strategy,
+            criteria=criteria, top_k=self._fetch_size(want, criteria), strategy=strategy,
             structured_mode=structured_mode,
             output_fields=list(QUERY_OUTPUT_FIELDS), candidate_k=candidate_k)
+        if self._has_ref_range(criteria):
+            rows = self._converge_ref(rows, criteria)[:want]
         out = self._citation_builder().build(
             rows, include_raw=include_raw, include_numeric=include_numeric)
 
@@ -94,8 +99,52 @@ class RAGSearchService:
         if student_id is not None and out['results']:
             self._attach_ref(out['results'], student_id)
 
-        # 原键只增不减：parsed 让调用方能区分「没提分数」与「提了但没给区间」
-        return {**out, 'query': query if has_q else None, 'parsed': parsed}
+        # 原键只增不减：parsed 让调用方能区分「没提分数」与「提了但没给区间」；
+        # coverage 标明本次是否做了集合内精确重排，total_matched 是满足条件的总行数
+        return {**out, 'query': query if has_q else None, 'parsed': parsed,
+                'coverage': meta.get('coverage'), 'total_matched': meta.get('set_size')}
+
+    # ---------- 参考分区间：多取一批再逐行精算收敛 ----------
+
+    @staticmethod
+    def _has_ref_range(criteria):
+        return bool(criteria) and (criteria.get('ref_score_min') is not None
+                                   or criteria.get('ref_score_max') is not None)
+
+    def _fetch_size(self, want, criteria):
+        """参考分区间走「SQL 预筛（外扩 1 个位次）+ 逐行精算收敛」，会剔除少量边界行，
+        故先多取一批，保证收敛后仍能凑够目标条数。"""
+        if not self._has_ref_range(criteria):
+            return want
+        max_top = int(self.cfg.get('MAX_TOP_K', 100))
+        return min(want + 20, max_top) if want < max_top else want
+
+    def _converge_ref(self, rows, criteria):
+        """逐行精算 ref_score，剔除 SQL 外扩带来的边界行；算不出的一律剔除（不编造）。"""
+        from core_data.models import AdmissionData
+
+        from rag.retrieval.score_band import ref_score_of
+
+        s_min = criteria.get('ref_score_min')
+        s_max = criteria.get('ref_score_max')
+        ids = [int(r['admission_data_id']) for r in rows]
+        ranks = dict(AdmissionData.objects.filter(id__in=ids)
+                     .values_list('id', 'admission_rank'))
+        exam_type = criteria.get('exam_type') or 'GK'
+        ctype = criteria.get('candidate_type')
+        data_year = int(criteria['admission_year']) + 1
+        kept = []
+        for r in rows:
+            score = ref_score_of(ranks.get(int(r['admission_data_id'])),
+                                 exam_type, ctype, data_year)
+            if score is None:
+                continue
+            if s_min is not None and score < float(s_min):
+                continue
+            if s_max is not None and score > float(s_max):
+                continue
+            kept.append(r)
+        return kept
 
     # ---------- 文本条件解析（T41） ----------
 

@@ -404,6 +404,8 @@ RAG_HYBRID_CONFIG = {
     'MAX_TOP_K': 100,             # 硬上限（有界，防无界返回）
     'CANDIDATE_K': 50,            # 每路单通道候选深度（融合前）
     'MAX_CANDIDATE_K': 200,       # 候选深度硬上限
+    'SET_RERANK_MAX_RATIO': 0.5,   # 集合内重排规模上限 = max(FLOOR, round(全库行数 × RATIO))
+    'SET_RERANK_MAX_FLOOR': 20000,   # 上述上限的下限（语料尚小时保证够用）
     'STRUCTURED_MODE': 'filter',  # 'filter'(硬约束，经 sql.ids 全集交集) | 'boost'(第三秩列表) | 'none'
     'WEIGHTS': {'dense': 0.6, 'sparse': 0.4},  # 仅 'weighted' 用；结构化不参与打分
 }

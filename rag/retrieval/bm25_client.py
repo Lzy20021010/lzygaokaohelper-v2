@@ -147,6 +147,43 @@ class BM25Retriever:
         hits.sort(key=lambda x: (-x['score'], x['admission_data_id']))
         return hits[:k]
 
+    def scores_within(self, query, ids, output_fields=None):
+        """在给定 id 集合内返回 BM25 分数（集合内重排专用）；score<=0 不返回。
+
+        与 search() 的差别：不做 top-k 截断，给出集合内的完整秩列表；
+        打分仍对全库算一次再按 id 集合筛选（不按集合重算 IDF，保证与单路召回同一口径）。
+        """
+        self._ensure_loaded()
+        if not isinstance(query, str) or query.strip() == '':
+            return []
+        q_tokens = tokenize(query)
+        if not q_tokens:
+            return []
+        if output_fields:
+            unknown_out = set(output_fields) - FILTERABLE_KEYS
+            if unknown_out:
+                raise BM25Error(f'output_fields 含未知标量键 {sorted(unknown_out)}')
+        wanted = set(int(i) for i in ids)
+        if not wanted:
+            return []
+        scores = self._bm25.get_scores(q_tokens)
+        doc_ids = self._payload['doc_ids']
+        scalars = self._payload['scalars']
+        hits = []
+        for i, sc in enumerate(scores):
+            if sc <= 0:
+                continue
+            aid = int(doc_ids[i])
+            if aid not in wanted:
+                continue
+            item = {'admission_data_id': aid, 'score': float(sc)}
+            if output_fields:
+                for f in output_fields:
+                    item[f] = scalars[i].get(f)
+            hits.append(item)
+        hits.sort(key=lambda x: (-x['score'], x['admission_data_id']))
+        return hits
+
     def close(self):
         self._bm25 = None
         self._payload = None

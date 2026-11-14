@@ -7,6 +7,10 @@
 - 结构化模式：filter＝硬约束（经 StructuredRetriever.ids() 无截断全集做后置交集，
   D-C 决策：不做 criteria→Milvus expr / BM25 filter_expr 下推，避免语义漂移与漏召回）；
   boost＝作为第三秩列表并入 RRF；none＝不使用 criteria。
+- 集合内重排：filter 模式下若目标集合 |S| ≤ 自适应阈值 max(FLOOR, N × RATIO)，
+  改为在 S 内排序（本地向量 + BM25 子集 + RRF），结果精确而非取样；
+  超出阈值才退化为「单路候选 + 后置交集」，并在 meta 标 coverage='sampled'。
+  N 取 bm25_meta.doc_count，阈值挂在索引指纹上随数据增长自动跟随。
 - rerank 钩子本期为 no-op（_rerank），未来扩展点：M4 评测期按需接入外部重排模型
   （禁止默认调用网络/LLM）。
 - 输出每行：admission_data_id / score(融合分) / channels / scores(各通道原始分) /
@@ -15,8 +19,10 @@
 - 确定性：排序键 (-融合分, admission_data_id)；同入参两次调用逐元素相等。
 - 非法参数显式 HybridError（不静默）；空结果 []。
 """
+import json
 import logging
 import math
+from pathlib import Path
 
 from django.conf import settings
 
@@ -39,7 +45,10 @@ class HybridRetriever:
         self.cfg = settings.RAG_HYBRID_CONFIG
         self._dense = None      # 懒建、复用（close() 释放）
         self._sparse = None
+        self._local = None      # 本地向量索引（集合内重排用）
         self._structured = StructuredRetriever()
+        self._meta_fingerprint = None   # bm25_meta 指纹 → 全库行数（阈值自适应）
+        self._meta_doc_count = 0
 
     # ---------- 子通道懒建 ----------
 
@@ -53,6 +62,49 @@ class HybridRetriever:
         if self._sparse is None:
             self._sparse = BM25Retriever()
         return self._sparse
+
+    def _local_index(self):
+        if self._local is None:
+            from .local_rerank import LocalVectorIndex
+            self._local = LocalVectorIndex()
+        return self._local
+
+    # ---------- 集合内重排阈值（按全库行数自适应） ----------
+
+    def _corpus_size(self):
+        """全库行数 N：取 bm25_meta.doc_count（318 B，比 id_map.json 快 30 倍以上）。
+
+        指纹（size + mtime_ns）不变则复用，变了才重读——数据每年更新、索引重建后
+        阈值自动跟随，不需要重启进程判定。
+        """
+        meta = Path(settings.RAG_BM25_CONFIG['INDEX_DIR']) / 'bm25_meta.json'
+        try:
+            st = meta.stat()
+        except OSError:
+            return 0
+        fp = (st.st_size, st.st_mtime_ns)
+        if fp == self._meta_fingerprint:
+            return self._meta_doc_count
+        try:
+            doc_count = int(json.loads(meta.read_text(encoding='utf-8'))['doc_count'])
+        except Exception:
+            logger.warning('bm25_meta 读取失败，集合内重排退回下限', extra={'meta': str(meta)})
+            return 0
+        self._meta_fingerprint = fp
+        self._meta_doc_count = doc_count
+        return doc_count
+
+    def _set_rerank_max(self):
+        """集合内重排的规模上限 = max(FLOOR, round(N × RATIO))。
+
+        - 不拍固定数：库会持续长大（两省叠加、本科数据是专科的数倍），固定数必然过期；
+        - RATIO = 0.5 的依据：候选池并集 U ≥ 50，要凑够 20 条只需选择率 ≥ 40%，
+          故选择率 ≥ 50% 时旧路径本就够用，无需精确重排。
+        """
+        floor = int(self.cfg.get('SET_RERANK_MAX_FLOOR', 20000))
+        ratio = float(self.cfg.get('SET_RERANK_MAX_RATIO', 0.5))
+        n = self._corpus_size()
+        return max(floor, int(round(n * ratio))) if n > 0 else floor
 
     # ---------- 入参校验（先校验后执行） ----------
 
@@ -93,10 +145,24 @@ class HybridRetriever:
 
     # ---------- 通道调用 ----------
 
+    def _structured_ids(self, criteria):
+        """filter 模式的硬约束集合（全量、无截断）。
+
+        P0-R1：admission_year 表示「参考数据年份」，不是业务筛选条件。库内无该年份数据时
+        （如考生 2026 届而库内只有 2023–2025），硬交集会把全部结果清零，表现为「未找到匹配」。
+        🔴 只剔除这一个键：业务条件（科类/省份/专业/层次）无匹配时仍须如实返回 0 条。
+        """
+        crit = criteria
+        year = crit.get('admission_year')
+        if year is not None and self._structured.count({'admission_year': year}) == 0:
+            crit = {k: v for k, v in crit.items() if k != 'admission_year'}
+            logger.warning('admission_year=%s 库内无任何数据，已从结构化条件中剔除（P0-R1）',
+                           year, extra={'criteria': criteria})
+        return set(self._structured.ids(crit)) if crit else None
+
     def _channel_rows(self, query, query_vector, criteria, strategy, structured_mode,
-                      candidate_k, output_fields):
+                      candidate_k, output_fields, sid_set=None):
         dense_list = sparse_list = struct_list = None
-        sid_set = None
         if query_vector is not None:
             vec = [float(x) for x in query_vector]
         else:
@@ -114,20 +180,30 @@ class HybridRetriever:
                         extra={'reason': 'query_vector only'})
 
         if criteria and structured_mode == 'filter':
-            # P0-R1：admission_year 表示「参考数据年份」，不是业务筛选条件。库内无该年份数据时
-            # （如考生 2026 届而库内只有 2023–2025），硬交集会把全部结果清零，表现为「未找到匹配」。
-            # 🔴 只剔除这一个键：业务条件（科类/省份/专业/层次）无匹配时仍须如实返回 0 条。
-            crit = criteria
-            year = crit.get('admission_year')
-            if year is not None and self._structured.count({'admission_year': year}) == 0:
-                crit = {k: v for k, v in crit.items() if k != 'admission_year'}
-                logger.warning('admission_year=%s 库内无任何数据，已从结构化条件中剔除（P0-R1）',
-                               year, extra={'criteria': criteria})
-            sid_set = set(self._structured.ids(crit)) if crit else None
+            if sid_set is None:
+                sid_set = self._structured_ids(criteria)
         elif criteria and structured_mode == 'boost':
             struct_list = self._structured.search(
                 criteria, limit=candidate_k, output_fields=output_fields or None, use_cache=True)
         return dense_list, sparse_list, struct_list, sid_set
+
+    def _search_within_set(self, query, query_vector, sid_set, strategy, output_fields):
+        """在目标集合内重排：dense 走本地向量、sparse 走 BM25 子集，再交给融合层。"""
+        ids = sorted(sid_set)
+        if query_vector is not None:
+            vec = [float(x) for x in query_vector]
+        else:
+            from rag.embedding.qwen_provider import QwenDashscopeEmbedding
+            vec = QwenDashscopeEmbedding().embed_texts([query.strip()])[0]
+
+        dense_list = self._local_index().search_within(vec, ids)
+        if query is not None:
+            sparse_list = self._sparse_store().scores_within(query, ids, output_fields or None)
+        else:
+            sparse_list = None
+            logger.info('query_vector 模式下无文本 query，稀疏通道跳过（回执口径）',
+                        extra={'reason': 'query_vector only'})
+        return self._fuse(dense_list, sparse_list, None, strategy, 'filter', output_fields)
 
     # ---------- 融合 ----------
 
@@ -204,6 +280,23 @@ class HybridRetriever:
 
     def search(self, query=None, *, query_vector=None, criteria=None, top_k=None,
                strategy=None, structured_mode=None, output_fields=None, candidate_k=None):
+        """只返回结果行（签名与行为向后兼容）；需要覆盖度信息时用 `search_with_meta`。"""
+        rows, _meta = self.search_with_meta(
+            query, query_vector=query_vector, criteria=criteria, top_k=top_k,
+            strategy=strategy, structured_mode=structured_mode,
+            output_fields=output_fields, candidate_k=candidate_k)
+        return rows
+
+    def search_with_meta(self, query=None, *, query_vector=None, criteria=None, top_k=None,
+                         strategy=None, structured_mode=None, output_fields=None,
+                         candidate_k=None):
+        """返回 (rows, meta)。
+
+        meta: coverage      'full' = 目标集合内重排，结果完整；
+                            'sampled' = 单路候选深度受限，可能不全；
+              set_size      满足结构化条件的总行数（无结构化条件为 None）；
+              set_rerank_max 当次生效的重排规模上限（按全库行数自适应）。
+        """
         strategy, structured_mode = self._validate(
             query, query_vector, criteria, strategy, structured_mode,
             top_k, candidate_k, output_fields)
@@ -226,18 +319,36 @@ class HybridRetriever:
                            candidate_k, self.cfg['MAX_CANDIDATE_K'])
             candidate_k = int(self.cfg['MAX_CANDIDATE_K'])
 
-        dense_list, sparse_list, struct_list, sid_set = self._channel_rows(
-            query, query_vector, criteria, strategy, structured_mode, candidate_k, output_fields)
+        sid_set = None
+        set_rerank_max = self._set_rerank_max()
+        if criteria and structured_mode == 'filter':
+            sid_set = self._structured_ids(criteria)
+        if sid_set is not None and len(sid_set) == 0:
+            # 条件确实无匹配：如实返回空，不退化到「取样」（否则会被误读成召回不足）
+            return [], {'coverage': 'full', 'set_size': 0, 'set_rerank_max': set_rerank_max}
 
-        rows = self._fuse(dense_list, sparse_list, struct_list, strategy,
-                          structured_mode, output_fields)
-        if structured_mode == 'filter' and criteria and sid_set is not None:
-            rows = [r for r in rows if r['admission_data_id'] in sid_set]   # 后置硬约束（ids 无截断）
+        if sid_set is not None and len(sid_set) <= set_rerank_max:
+            # 目标集合可承受 ⇒ 集合内重排，结果精确（不再受单路候选深度限制）
+            rows = self._search_within_set(query, query_vector, sid_set, strategy, output_fields)
+            coverage = 'full'
+        else:
+            dense_list, sparse_list, struct_list, _ = self._channel_rows(
+                query, query_vector, criteria, strategy, structured_mode,
+                candidate_k, output_fields, sid_set=sid_set)
+            rows = self._fuse(dense_list, sparse_list, struct_list, strategy,
+                              structured_mode, output_fields)
+            if sid_set is not None:
+                rows = [r for r in rows if r['admission_data_id'] in sid_set]   # 后置硬约束（ids 无截断）
+            coverage = 'sampled'
         rows = self._rerank(rows)
-        return rows[:top_k]
+        return rows[:top_k], {
+            'coverage': coverage,
+            'set_size': len(sid_set) if sid_set is not None else None,
+            'set_rerank_max': set_rerank_max,
+        }
 
     def close(self):
-        for attr in ('_dense', '_sparse'):
+        for attr in ('_dense', '_sparse', '_local'):
             obj = getattr(self, attr, None)
             if obj is not None:
                 try:
