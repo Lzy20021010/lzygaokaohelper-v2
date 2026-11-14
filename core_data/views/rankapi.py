@@ -17,6 +17,10 @@ DEFAULT_LIMIT = 100
 MAX_LIMIT = 300
 DEFAULT_YEAR_COUNT = 3
 
+# T42：分数区间筛选键（与 T41 criteria 同名同义，禁另起一套）
+RANGE_FILTER_KEYS = ('lowest_score_min', 'lowest_score_max',
+                     'ref_score_min', 'ref_score_max')
+
 # 档位配额权重（API-R1-FIX）：按档位分配 limit，而不是全局按接近度取前 limit 条。
 # 依据：典型 40 个志愿的梯度配比约「冲 10 / 稳 12 / 保 14 / 垫 4」，四档取整后为 25/30/35/10。
 BAND_QUOTA = (
@@ -58,6 +62,22 @@ def _to_float(value):
         return float(str(value).strip())
     except (TypeError, ValueError):
         return None
+
+
+def _in_ranges(prev_score, ref_score, ranges):
+    """T42：闭区间 [lo,hi]；某列无值则该组跳过比较（不排除）。"""
+    for prefix, value in (('lowest_score', prev_score), ('ref_score', ref_score)):
+        lo = ranges.get(prefix + '_min')
+        hi = ranges.get(prefix + '_max')
+        if lo is None and hi is None:
+            continue
+        if value is None:
+            continue
+        if lo is not None and value < lo:
+            return False
+        if hi is not None and value > hi:
+            return False
+    return True
 
 
 def _load_student(sid):
@@ -141,7 +161,7 @@ def rank_recommend(request):
         return _fail('limit 必须为整数')
     if raw_limit <= 0:
         return _fail('limit 必须为正整数')
-    if raw_limit > MAX_LIMIT:
+    if raw_limit > MAX_LIMIT and payload.get('unrestricted') is not True:
         return _fail('limit=%s 超过上限 %s' % (raw_limit, MAX_LIMIT))
     limit = raw_limit
 
@@ -262,6 +282,30 @@ def rank_recommend(request):
     if not isinstance(filters, dict):
         return _fail('filters 必须为对象')
 
+    # ---- T42：关闭推荐 + 两组分数区间（键名与 T41 一致）
+    unrestricted = payload.get('unrestricted', False)
+    if not isinstance(unrestricted, bool):
+        return _fail('unrestricted 必须为布尔值')
+    score_ranges = {}
+    for _k in RANGE_FILTER_KEYS:
+        if _k not in filters:
+            continue
+        _v = filters[_k]
+        if isinstance(_v, bool) or _v is None or _v == '':
+            continue                       # 空端＝不筛
+        _f = _to_float(_v)
+        if _f is None or not (0 < _f <= 750):
+            return _fail('%s 非法：%r' % (_k, _v))
+        score_ranges[_k] = _f
+    for _p in ('lowest_score', 'ref_score'):
+        _lo = score_ranges.get(_p + '_min')
+        _hi = score_ranges.get(_p + '_max')
+        if _lo is not None and _hi is not None and _lo > _hi:
+            score_ranges[_p + '_min'], score_ranges[_p + '_max'] = _hi, _lo
+    if (score_ranges.get('ref_score_min') is not None
+            or score_ranges.get('ref_score_max') is not None) and exam_type != 'GK':
+        return _fail('当年参考数据筛选只对普通高考开放')
+
     # ---- 查询：SQL 只做能安全做的（exam_type / candidate_type / data_years 三条件必带）
     qs = (AdmissionData.objects
           .select_related('admission_major__admission_code__university',
@@ -380,8 +424,13 @@ def rank_recommend(request):
             slot['latest_key'] = (year, am.id)
 
     # ---- 分档 + 过滤
+    # T42 关闭推荐：只放开首档下界，其余三档边界不动；仍调同一个 band_of
+    open_window = tuple(
+        (name, (float('-inf') if i == 0 else lo), hi)
+        for i, (name, lo, hi) in enumerate(window))
+    eff_window = open_window if unrestricted else window
     items = []
-    excluded = {'no_metric': 0, 'out_of_window': 0}
+    excluded = {'no_metric': 0, 'out_of_window': 0, 'score_range': 0}
 
     for slot in combos.values():
         latest = slot['latest']
@@ -391,6 +440,19 @@ def rank_recommend(request):
         ac = am.admission_code
         uni = ac.university
         year = ac.admission_year
+
+        # T42：前一年录取分与当年参考分（区间筛选与返回共用，避免重复折算）
+        prev_slot = slot['history'].get(data_year - 1)
+        prev_d = prev_slot[1] if prev_slot else None
+        ref_rank = calc_ref_rank(
+            _pos_int(prev_d.admission_rank) if prev_d is not None else None,
+            exam_type, candidate_type, data_year, mode)
+        ref_score = calc_ref_score(ref_rank, exam_type, candidate_type, data_year)
+        if score_ranges:
+            prev_score = _to_float(prev_d.lowest_score) if prev_d else None
+            if not _in_ranges(prev_score, ref_score, score_ranges):
+                excluded['score_range'] += 1
+                continue
 
         if tuition_max is not None:
             fee = _to_float(latest.tuition_fee)
@@ -404,31 +466,30 @@ def rank_recommend(request):
         if mode == 'rank':
             row_rank = _pos_int(latest.admission_rank)
             if row_rank is None:
-                excluded['no_metric'] += 1
-                continue
-            ratio = round(row_rank / float(student_rank), 6)
-            band = band_of(ratio, window)
+                excluded['no_metric'] += 1      # 如实统计，关闭推荐时保留该行、不排除
+                if not unrestricted:
+                    continue
+            ratio = (round(row_rank / float(student_rank), 6)
+                     if row_rank is not None else None)
+            band = band_of(ratio, eff_window) if ratio is not None else None
             rank_ratio, score_gap = ratio, None
-            sort_metric = abs(math.log(ratio))
+            sort_metric = abs(math.log(ratio)) if ratio is not None else float('inf')
         else:
             low = _to_float(latest.lowest_score)
             if low is None:
-                excluded['no_metric'] += 1
-                continue
-            gap = round(float(student_score) - low, 6)
-            band = band_of(gap, window)
+                excluded['no_metric'] += 1      # 如实统计，关闭推荐时保留该行、不排除
+                if not unrestricted:
+                    continue
+            gap = (round(float(student_score) - low, 6)
+                   if low is not None else None)
+            band = band_of(gap, eff_window) if gap is not None else None
             rank_ratio, score_gap = None, gap
-            sort_metric = abs(gap)
+            sort_metric = abs(gap) if gap is not None else float('inf')
 
-        if band is None:                  # 低于下限或落在窗口之外：排除，不清零整批
+        if band is None and not unrestricted:
+            # 低于下限或落在窗口之外：排除，不清零整批
             excluded['out_of_window'] += 1
             continue
-
-        prev_slot = slot['history'].get(data_year - 1)
-        prev_d = prev_slot[1] if prev_slot else None
-        ref_rank = calc_ref_rank(
-            _pos_int(prev_d.admission_rank) if prev_d is not None else None,
-            exam_type, candidate_type, data_year, mode)
 
         hist = sorted((y, mid, d) for y, (mid, d) in slot['history'].items())
         items.append({
@@ -463,7 +524,7 @@ def rank_recommend(request):
             'major_code': am.major_code,
             'prev_year': _prev_dict(prev_d, data_year - 1) if prev_d else None,
             'ref_rank': ref_rank,
-            'ref_score': calc_ref_score(ref_rank, exam_type, candidate_type, data_year),
+            'ref_score': ref_score,
             '_sort_metric': sort_metric,
             '_sort_name': uni.name or '',
         })
@@ -473,28 +534,33 @@ def rank_recommend(request):
     # 四档中仅 stable 有货，冲/保/垫被整体截掉（limit=300 时 300 条全 stable）。
     # 现改为：先按档位分桶 → 桶内按接近度排序 → 按配额抽取 → 缺口按 BAND_REFILL_ORDER 补位。
     buckets = {name: [] for name, _lo, _hi in window}
+    buckets['__none__'] = []          # T42：关闭推荐时无档位行也返回（前端按既有空档渲染）
     for it in items:
-        buckets[it['suggest_band']].append(it)
+        buckets[it['suggest_band'] or '__none__'].append(it)
     for name in buckets:
         buckets[name].sort(key=lambda it: (it['_sort_metric'], it['_sort_name'], it['admission_major_id']))
 
     # 四档总数：截断前统计，供前端组头计数与「本档暂无候选」判断
     band_counts = {name: len(buckets[name]) for name, _lo, _hi in window}
 
-    quota = {name: int(limit * weight) for name, weight in BAND_QUOTA}
-    picked = []
-    for name, _lo, _hi in window:                # 输出顺序固定：rush → stable → safe → pillow
-        picked.extend(buckets[name][:quota[name]])
-    left = limit - len(picked)                   # 名额盈余（某档不足）或配额取整余数
-    if left > 0:
-        for name in BAND_REFILL_ORDER:
-            if left <= 0:
-                break
-            extra = buckets[name][quota[name]:quota[name] + left]
-            picked.extend(extra)
-            left -= len(extra)
-
-    items = picked
+    if unrestricted:
+        # T42：关闭推荐 ⇒ 不配额、不截断，全量返回（仍按档顺序 + 桶内接近度排序）
+        items = [it for name, _lo, _hi in window for it in buckets[name]]
+        items.extend(buckets['__none__'])
+    else:
+        quota = {name: int(limit * weight) for name, weight in BAND_QUOTA}
+        picked = []
+        for name, _lo, _hi in window:            # 输出顺序固定：rush → stable → safe → pillow
+            picked.extend(buckets[name][:quota[name]])
+        left = limit - len(picked)               # 名额盈余（某档不足）或配额取整余数
+        if left > 0:
+            for name in BAND_REFILL_ORDER:
+                if left <= 0:
+                    break
+                extra = buckets[name][quota[name]:quota[name] + left]
+                picked.extend(extra)
+                left -= len(extra)
+        items = picked
     for it in items:
         it.pop('_sort_metric', None)
         it.pop('_sort_name', None)
@@ -520,6 +586,7 @@ def rank_recommend(request):
         'data_year': data_year,
         'fallback': fallback,
         'count': len(items),
+        'unrestricted': unrestricted,
         'band_counts': band_counts,
         'excluded': excluded,
         'items': items,
