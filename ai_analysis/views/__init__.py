@@ -20,3 +20,6 @@ from .ReportGenerationView import ReportGenerationView
 
 # 分析记录API
 from .AnalysisRecordView import AnalysisRecordView
+
+# AIGC 报告流式生成（SSE）
+from .ReportStreamView import ReportStreamView

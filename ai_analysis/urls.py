@@ -20,6 +20,9 @@ urlpatterns = [
     # AIGC 报告生成 API
     path('api/report-generation/<int:plan_id>/', ReportGenerationView.as_view(), name='report-generation'),
 
+    # AIGC 报告流式生成（SSE）
+    path('api/report-stream/<int:plan_id>/', ReportStreamView.as_view(), name='report-stream'),
+
     # 分析记录API
     path('api/analysis-records/', AnalysisRecordView.as_view(), name='analysis-records'),
 ]
