@@ -18,6 +18,8 @@ class DemandAnalysisRequestSerializer(serializers.Serializer):
         help_text="招生年份（可选，不填则自动识别）"
     )
     batch = serializers.CharField(required=False, default='JC', help_text="报考批次：JC（本科批暂未开放）")
+    force = serializers.BooleanField(required=False, default=False,
+                                     help_text="主动重跑：跳过需求分析结果缓存")
 
     def validate_batch(self, value):
         if value != 'JC':

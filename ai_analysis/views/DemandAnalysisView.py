@@ -74,6 +74,7 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
         text = serializer.validated_data['text']
         admission_year = serializer.validated_data.get('admission_year')
         batch = serializer.validated_data.get('batch') or 'JC'
+        force = bool(serializer.validated_data.get('force', False))
         
         logger.debug("开始处理需求分析", extra={
             'student_id': student_id,
@@ -105,9 +106,12 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
 
             # 重新执行分析属于需求变化场景，先让一键填报结果缓存失效
             CacheManager.invalidate_plan_cache(student_id, 'demand_analysis_rerun')
+            if force:
+                # 与报告侧 force 同口径：主动重跑必须绕过需求分析结果缓存
+                CacheManager.invalidate_demand_cache(student_id, 'force_rerun')
             # 使用混合策略调度器进行分析
             dispatcher = DemandAnalysisDispatcher()
-            result = dispatcher.analyze(student_id, text, admission_year, batch)
+            result = dispatcher.analyze(student_id, text, admission_year, batch, force=force)
             
             logger.info("需求分析完成", extra={
                 'student_id': student_id,

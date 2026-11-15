@@ -70,7 +70,8 @@ class DemandAnalysisDispatcher:
             stats['avg_duration'] = 0.0
         return stats
     
-    def analyze(self, student_id: int, text: str, admission_year: int = None, batch: str = 'JC') -> Dict:
+    def analyze(self, student_id: int, text: str, admission_year: int = None, batch: str = 'JC',
+                force: bool = False) -> Dict:
         """
         智能分析入口方法
         
@@ -78,6 +79,7 @@ class DemandAnalysisDispatcher:
             student_id: 学生 ID
             text: 原始需求文本
             admission_year: 招生年份（可选）
+            force: 主动重跑时跳过结果缓存（默认 False）
             
         Returns:
             结构化的偏好字典
@@ -104,7 +106,8 @@ class DemandAnalysisDispatcher:
         
         # 先检查缓存（统一缓存键）
         cache_key = self._generate_unified_cache_key(text, admission_year, None, batch, student_id)
-        cached_result = CacheManager.get(cache_key)
+        # 主动重跑跳过读缓存；算完仍照常覆盖写，供后续复用。
+        cached_result = None if force else CacheManager.get(cache_key)
         
         if cached_result:
             logger.info("✓ 命中缓存")
