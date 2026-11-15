@@ -51,7 +51,11 @@ def calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
     """{Y} 参考最低分 = 把「{Y} 参考位次」按 {Y}（报考当年）一分一段表反查分数。
 
     🔴 只查表、不换算：ref_rank 已是折算后的等效位次，**禁止传 from_year**（会二次换算）。
-    VE 无一分一段表、ref_rank 为空、当年无分段表、位次超出表内累计 ⇒ 返回 None（不编造）。
+    VE 无一分一段表、ref_rank 为空、当年无分段表 ⇒ 返回 None（不编造）。
+    🔴 越表尾（Lzy 2026-11-15 裁定）：折算后的位次超出当年一分一段表最大累计时，
+      查表必然失败；此时**取当年专科批省控线分数**作为参考分，不再返回 None。
+      省控线与一分一段表同源同表（`ScoreRankTable` 的 `batch_line` 标记为 `zhuanke`），不引入第二数据源；
+      未标记专科线 ⇒ 仍返回 None（不编造）。
     """
     if ref_rank is None or exam_type != 'GK' or data_year is None:
         return None
@@ -59,9 +63,20 @@ def calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
         from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
         val = ScoreRankConverter.rank_to_score(
             int(ref_rank), exam_type, candidate_type, data_year)
-        return int(val) if val is not None else None
     except Exception:
         return None
+    if val is not None:
+        return int(val)
+    try:
+        from core_data.models import ScoreRankTable
+        line = (ScoreRankTable.objects
+                .filter(exam_type=exam_type, candidate_type=candidate_type,
+                        admission_year=data_year, batch_line='zhuanke')
+                .values_list('score', flat=True)
+                .first())
+    except Exception:
+        return None
+    return int(line) if line is not None else None
 
 
 # ---------------------------------------------------------------- 跨年取数

@@ -1188,10 +1188,18 @@ class HungarianPlanGenerator:
                 'exam_type': student.exam_type, 'risk': risk_preference,
                 'counts': counts, 'num_slots': num_slots})
 
+        # [2] Lzy 2026-11-15 裁定：席位制为**硬约束**。跨档配对代价置 OVER_CAP，
+        #     求解后过滤 ⇒ 该档候选不足时席位空出，绝不拿别档候选凑数。
+        slot_bands = ([self._assign_gradient(i, num_slots, weights, counts=counts)
+                       for i in range(num_slots)] if counts else None)
+        cand_bands = [gradients.get(m.id) if counts else None for m in candidate_majors]
+        OVER_CAP = 1e6
+
         for i in range(num_slots):
             for j, major in enumerate(candidate_majors):
                 # 该志愿位置的梯度类型（目标档位）
-                target_band = self._assign_gradient(i, num_slots, weights, counts=counts)
+                target_band = (slot_bands[i] if slot_bands is not None
+                               else self._assign_gradient(i, num_slots, weights, counts=counts))
 
                 # 梯度适配度（分差口径，M3-8/Q9；🔴 safe 位方向性由 M4-3-OC-2 §4.3 引入）
                 gradient_fit = self._calculate_gradient_fit(
@@ -1207,6 +1215,9 @@ class HungarianPlanGenerator:
 
                 # 代价 = 1 - 得分
                 cost_matrix[i, j] = 1.0 - total_score
+                cb = cand_bands[j]
+                if counts and cb is not None and cb != target_band:
+                    cost_matrix[i, j] = OVER_CAP
 
         logger.info("代价矩阵构建完成", extra={'matrix_shape': cost_matrix.shape})
         return cost_matrix
@@ -1330,6 +1341,13 @@ class HungarianPlanGenerator:
 
         row_ind, col_ind = linear_sum_assignment(cost_matrix)
 
+        keep = cost_matrix[row_ind, col_ind] < 1e6
+        dropped = int((~keep).sum())
+        row_ind, col_ind = row_ind[keep], col_ind[keep]
+        if dropped:
+            logger.info("档位严格配额：空出席位", extra={
+                'dropped_slots': dropped, 'kept_slots': int(keep.sum())})
+
         logger.info("匈牙利算法求解完成", extra={
             'assignment_size': len(row_ind),
             'total_cost': cost_matrix[row_ind, col_ind].sum()
@@ -1406,6 +1424,7 @@ class HungarianPlanGenerator:
         chosen_ids = []                 # 与 optimal_plan 同序，供 §4.5 重排取 Δ
         gradient_counts = {'rush': 0, 'stable': 0, 'safe': 0, 'pillow': 0}
         ungraded_count = 0
+        seq_out = 0
 
         for i, j in zip(row_ind, col_ind):
             major = candidate_majors[j]
@@ -1435,8 +1454,9 @@ class HungarianPlanGenerator:
             if ref_basis['k_used'] is None:
                 ref_basis['k_used'] = ref_stats.get('k_used')
 
+            seq_out += 1
             plan_item = {
-                'volunteer_index': int(i) + 1,  # 志愿序号（从 1 开始）
+                'volunteer_index': seq_out,  # 志愿序号（空席后仍连续，从 1 开始）
 
                 # 院校信息（🔴 project_code/project_name 为权威口径，禁再用 admission_code）
                 'project_code': str(ac.project_code),
@@ -1446,6 +1466,7 @@ class HungarianPlanGenerator:
                 'city': str(university.city),
                 'city_type': self._get_city_type_label(university.city_type),
                 'school_nature': self._get_school_nature_label(university.school_nature),
+                'education_level': str(university.education_level) if university.education_level else None,
 
                 # 专业信息
                 'candidate_type': str(major.candidate_type),
@@ -1454,6 +1475,7 @@ class HungarianPlanGenerator:
                 'major_code': str(major.major_code),   # 🔴 短码，禁拼接
                 'major_name': str(major.major.major_name) if major.major else (str(major.major_direction) if major.major_direction else None),  # DATA-6a
                 'major_direction': str(major.major_direction) if major.major_direction else None,
+                'target_region': str(major.target_region) if major.target_region else None,
 
                 # 招生计划与录取数据（plan_y={Y}；plan_prev/prev_*={Y-1}）
                 'plan_y': str(d_y.planned_enrollment) if d_y is not None and d_y.planned_enrollment else None,
