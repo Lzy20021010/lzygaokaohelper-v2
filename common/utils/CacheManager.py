@@ -184,27 +184,61 @@ class CacheManager:
 
     # AI 结果类缓存按变化来源分别失效；按保存动作触发，不做内容 diff。
     # 目录索引 / 地域映射属 core_data 键空间，按 7200s 自然过期，不随单考生需求变化重建。
-    PLAN_RESULT_PATTERN = 'cache:ai_analysis:plan:gen:*'
-    DEMAND_RESULT_PATTERN = 'cache:ai_analysis:demand:*'
-    REPORT_RESULT_PATTERN = 'cache:ai_analysis:report:gen:*'
+    # AI 结果类缓存按变化来源分别失效；按保存动作触发，不做内容 diff。
+    # 目录索引 / 地域映射属 core_data 键空间，按 7200s 自然过期，不随单考生需求变化重建。
+    # 键名带明文考生 / 方案段以便定向失效；带 r{rev} 段以便保存动作直接换键。
+    PLAN_RESULT_PREFIX = 'cache:ai_analysis:plan:gen'
+    DEMAND_RESULT_PREFIX = 'cache:ai_analysis:demand'
+    REPORT_RESULT_PREFIX = 'cache:ai_analysis:report:gen'
+    # 版本号只增不删、永久保留；设短 TTL 会让 rev 回退、旧键复活。
+    REV_KEY_TMPL = 'cache:ai_analysis:meta:rev:{scope}'
 
     @classmethod
-    def invalidate_plan_cache(cls, reason: str = ''):
-        """需求内容变化（重新分析 / 手动保存）后，AI 一键填报结果立即失效。"""
-        cls.delete_pattern(cls.PLAN_RESULT_PATTERN)
-        logger.info("✓ 一键填报结果缓存已失效：reason=%s" % reason)
+    def _rev_key(cls, scope):
+        return cls.REV_KEY_TMPL.format(scope=scope)
 
     @classmethod
-    def invalidate_demand_cache(cls, reason: str = ''):
-        """原始需求文本保存后，需求分析结果立即失效（含同值重存）。"""
-        cls.delete_pattern(cls.DEMAND_RESULT_PATTERN)
-        logger.info("✓ 需求分析结果缓存已失效：reason=%s" % reason)
+    def get_revision(cls, scope):
+        """读缓存版本号；键不存在视为 0（不写入 Redis，避免首存产生无意义键）。"""
+        from django.core.cache import cache
+        return int(cache.get(cls._rev_key(scope)) or 0)
 
     @classmethod
-    def invalidate_report_cache(cls, reason: str = ''):
-        """志愿表内容变化后，报告结果立即失效（含同值重存）。"""
-        cls.delete_pattern(cls.REPORT_RESULT_PATTERN)
-        logger.info("✓ 报告结果缓存已失效：reason=%s" % reason)
+    def bump_revision(cls, scope, reason: str = ''):
+        """保存动作触发：版本 +1，该 scope 的旧键因键名变化自动 miss。"""
+        from django.core.cache import cache
+        key = cls._rev_key(scope)
+        if cache.get(key) is None:
+            rev = 1
+            cache.set(key, rev, timeout=None)
+        else:
+            rev = cache.incr(key)
+        logger.info("✓ 缓存版本号已递增：scope=%s rev=%s reason=%s" % (scope, rev, reason))
+        return rev
+
+    @classmethod
+    def invalidate_plan_cache(cls, student_id, reason: str = ''):
+        """需求内容变化（重新分析 / 手动保存）后，该考生的一键填报结果立即失效。"""
+        rev = cls.bump_revision('s%s' % student_id, reason)
+        cls.delete_pattern('%s:s%s:*' % (cls.PLAN_RESULT_PREFIX, student_id))
+        logger.info("✓ 一键填报结果缓存已失效：student=%s rev=%s reason=%s"
+                    % (student_id, rev, reason))
+
+    @classmethod
+    def invalidate_demand_cache(cls, student_id, reason: str = ''):
+        """原始需求文本保存后，该考生的需求分析结果立即失效（含同值重存）。"""
+        rev = cls.bump_revision('d%s' % student_id, reason)
+        cls.delete_pattern('%s:*:stu%s:*' % (cls.DEMAND_RESULT_PREFIX, student_id))
+        logger.info("✓ 需求分析结果缓存已失效：student=%s rev=%s reason=%s"
+                    % (student_id, rev, reason))
+
+    @classmethod
+    def invalidate_report_cache(cls, plan_id, reason: str = ''):
+        """志愿表内容变化后，该方案的报告结果立即失效（含同值重存）。"""
+        rev = cls.bump_revision('p%s' % plan_id, reason)
+        cls.delete_pattern('%s:p%s:*' % (cls.REPORT_RESULT_PREFIX, plan_id))
+        logger.info("✓ 报告结果缓存已失效：plan=%s rev=%s reason=%s"
+                    % (plan_id, rev, reason))
     # 根据键名推断默认的过期时间（使用 settings 配置）
     @classmethod
     def _get_default_timeout(cls, key: str) -> int:

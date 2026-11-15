@@ -59,9 +59,10 @@ class ReportStreamView(BaseAIAnalysisView, APIView):
                     import hashlib
                     from common.utils.CacheManager import CacheManager
                     from ai_analysis.models import AnalysisRequest
+                    _stream_rev = CacheManager.get_revision('p%s' % plan.id)
                     key = CacheManager.get_key(
                         'ai_analysis', 'report',
-                        'gen:' + hashlib.md5(
+                        'gen:p%s:r%s:' % (plan.id, _stream_rev) + hashlib.md5(
                             ('plan:%s:report:%s' % (plan.id, report_type)).encode('utf-8')
                         ).hexdigest())
                     CacheManager.delete(key)

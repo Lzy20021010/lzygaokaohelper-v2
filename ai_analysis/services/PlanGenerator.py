@@ -1668,7 +1668,10 @@ class HungarianPlanGenerator:
         win_sig = self._candidate_window_signature(risk_preference, anchor_tag=anchor_tag)
         key_string = f"student:{student_id}:risk:{risk_preference}:gp:{params_part}:win:{win_sig}"
         key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
-        cache_key = CacheManager.get_key('ai_analysis', 'plan', f'gen:{key_hash}')
+        # 明文考生段用于定向失效；rev 段让保存动作自动换键，无需全族扫描。
+        rev = CacheManager.get_revision(f's{student_id}')
+        cache_key = CacheManager.get_key('ai_analysis', 'plan',
+                                          f'gen:s{student_id}:r{rev}:{key_hash}')
         logger.debug("生成方案缓存键", extra={'cache_key': cache_key, 'has_injected_params': bool(gradient_params)})
         return cache_key
 

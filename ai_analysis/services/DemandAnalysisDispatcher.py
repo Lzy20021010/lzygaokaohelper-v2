@@ -415,7 +415,10 @@ class DemandAnalysisDispatcher:
         # 🔴 Q-14：analyze() 命中缓存会直接 return cached_result['result']，
         #    而结果含按考生展开的地域与 conflicts ⇒ 键必须含 student_id，否则跨考生串味。
         scope = f'stu{student_id}' if student_id is not None else 'stu_anon'
-        return CacheManager.get_key('ai_analysis', 'demand', f'{strategy}:{scope}:{text_hash}{year_suffix}:%s' % batch)
+        # demand 用独立版本域 d{id}，与方案域 s{id} 分开，保持三类结果一一对应。
+        rev = CacheManager.get_revision(f'd{student_id}') if student_id is not None else 0
+        return CacheManager.get_key('ai_analysis', 'demand',
+                                    f'{strategy}:{scope}:r{rev}:{text_hash}{year_suffix}:%s' % batch)
 
     # 记录性能日志
     def _log_performance(self, strategy: str, duration: float, text_length: int, cache_hit: bool = False):

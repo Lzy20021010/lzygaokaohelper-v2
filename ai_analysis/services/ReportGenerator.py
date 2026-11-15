@@ -661,7 +661,9 @@ class AIGCReportGenerator:
         """
         key_string = f"plan:{plan_id}:report:{report_type}"
         key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
-        cache_key = CacheManager.get_key('ai_analysis', 'report', f'gen:{key_hash}')
+        rev = CacheManager.get_revision(f'p{plan_id}')
+        cache_key = CacheManager.get_key('ai_analysis', 'report',
+                                          f'gen:p{plan_id}:r{rev}:{key_hash}')
         
         logger.debug("生成报告缓存键", extra={'cache_key': cache_key})
         return cache_key

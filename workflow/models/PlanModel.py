@@ -61,8 +61,6 @@ class Plan(models.Model):
         不能因为内存里 is_final 恰为 True 就误清别的行。
         """
 
-        # 志愿表内容变化（新增 / 修改 / 回滚 / 重存）后，报告结果缓存立即失效
-        CacheManager.invalidate_report_cache('plan_save')
         update_fields = kwargs.get('update_fields')
         enforce = (
             self.is_final
@@ -70,14 +68,21 @@ class Plan(models.Model):
             and (update_fields is None or 'is_final' in update_fields)
         )
         if not enforce:
-            return super().save(*args, **kwargs)
+            super().save(*args, **kwargs)
+            if self.pk:
+                CacheManager.invalidate_report_cache(self.pk, 'plan_save')
+            return
 
         with transaction.atomic():
             (Plan.objects
                  .filter(student_id=self.student_id, is_final=True)
                  .exclude(pk=self.pk)
                  .update(is_final=False))
-            return super().save(*args, **kwargs)
+            super().save(*args, **kwargs)
+        # 志愿表内容变化（新增 / 修改 / 回滚 / 重存）后，报告结果缓存立即失效；
+        # 放在保存之后取 pk，避免新建时拼出 pNone 污染版本键。
+        if self.pk:
+            CacheManager.invalidate_report_cache(self.pk, 'plan_save')
 
 class PlanSnapshot(models.Model):
     """A7-IMPL：方案历史快照（原地改语义，Lzy 2026-11-06 定稿）。

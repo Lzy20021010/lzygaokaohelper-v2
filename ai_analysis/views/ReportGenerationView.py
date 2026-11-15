@@ -178,7 +178,9 @@ class ReportGenerationView(BaseAIAnalysisView, APIView):
             import hashlib
             cache_key_string = f"plan:{plan.id}:report:{report_type}"
             cache_key_hash = hashlib.md5(cache_key_string.encode('utf-8')).hexdigest()
-            full_cache_key = CacheManager.get_key('ai_analysis', 'report', f'gen:{cache_key_hash}')
+            _report_rev = CacheManager.get_revision(f'p{plan.id}')
+            full_cache_key = CacheManager.get_key(
+                'ai_analysis', 'report', f'gen:p{plan.id}:r{_report_rev}:{cache_key_hash}')
             CacheManager.delete(full_cache_key)
             logger.debug("已清除旧报告缓存", extra={'cache_key': full_cache_key})
 

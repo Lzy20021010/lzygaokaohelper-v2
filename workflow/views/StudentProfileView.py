@@ -239,9 +239,9 @@ class StudentProfileView(BaseWorkflowView, APIView):
                 # 需求内容或原始需求文本发生保存动作后，对应结果缓存立即失效；
                 # 按请求字段判定，不做内容 diff，同值重存同样失效。
                 if 'preferences' in update_data:
-                    CacheManager.invalidate_plan_cache('profile_preferences_save')
+                    CacheManager.invalidate_plan_cache(student_pk, 'profile_preferences_save')
                 if 'raw_demand' in update_data:
-                    CacheManager.invalidate_demand_cache('profile_raw_demand_save')
+                    CacheManager.invalidate_demand_cache(student_pk, 'profile_raw_demand_save')
                 logger.info("考生档案更新成功", extra={
                     'profile_id': profile.id,
                     'student_id': student_pk,
