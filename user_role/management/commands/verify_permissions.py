@@ -105,7 +105,6 @@ class Command(BaseCommand):
                 'studentprofile',
                 'serviceorder',
                 'payment',
-                'serviceprogress',
                 'plan',
             ],
             'ai_analysis': [

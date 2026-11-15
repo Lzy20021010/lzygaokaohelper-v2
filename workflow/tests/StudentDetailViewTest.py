@@ -155,3 +155,77 @@ class StudentDetailViewTest(APITestCase):
         self.assertEqual(refetch.status_code, status.HTTP_200_OK)
         for key, value in patch_data.items():
             self.assertEqual(refetch.data['data'][key], value)
+
+
+    # ===== P 链路：录取字段与进度派生（BE-W21-22） =====
+
+    def test_admission_fields_patch(self):
+        """录取两字段可经 PATCH 写入并在库内落地"""
+        self.client.force_authenticate(user=self.consultant)
+        url = f'/workflow/api/students/{self.student1.id}/'
+        resp = self.client.patch(url, {
+            'final_admission_school': '福建船政交通职业学院',
+            'final_admission_major_name': '道路与桥梁工程技术',
+        }, format='json')
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.student1.refresh_from_db()
+        self.assertEqual(self.student1.final_admission_school, '福建船政交通职业学院')
+        self.assertEqual(self.student1.final_admission_major_name, '道路与桥梁工程技术')
+
+    def test_admission_fields_in_cached_detail(self):
+        """🔴 防 Q-03 复现：缓存命中的详情响应必须带两个录取键"""
+        self.student1.final_admission_school = '漳州职业技术学院'
+        self.student1.final_admission_major_name = '电子信息工程技术'
+        self.student1.save()  # save() 内部清缓存，本次 GET 会重建缓存
+
+        self.client.force_authenticate(user=self.consultant)
+        url = f'/workflow/api/students/{self.student1.id}/'
+
+        first = self.client.get(url)          # 缓存未命中 → 走序列化器并写入缓存
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        data1 = first.data['data']
+        self.assertEqual(data1['final_admission_school'], '漳州职业技术学院')
+        self.assertEqual(data1['final_admission_major_name'], '电子信息工程技术')
+
+        second = self.client.get(url)         # 缓存命中 → 直接返回手写字典
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        data2 = second.data['data']
+        self.assertIn('final_admission_school', data2)
+        self.assertIn('final_admission_major_name', data2)
+        self.assertEqual(data2['final_admission_school'], '漳州职业技术学院')
+        self.assertTrue(second.data.get('from_cache'))
+
+    def test_progress_is_paid_false_when_no_order(self):
+        """无订单不得 404，返回 200 且 is_paid=False"""
+        self.client.force_authenticate(user=self.consultant)
+        url = f'/workflow/api/students/{self.student1.id}/progress/'
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertFalse(resp.data['data']['is_paid'])
+        self.assertNotIn('status', resp.data['data'])
+        self.assertNotIn('orders', resp.data['data'])
+
+    def test_progress_is_paid_true_when_order_paid(self):
+        """存在 payment_status=PD 的订单时 is_paid=True"""
+        from decimal import Decimal
+        from workflow.models import ServiceOrder
+        order = ServiceOrder.objects.create(
+            student=self.student1,
+            service_type='VP',
+            total_amount=Decimal('2400.00'),
+        )
+        # 直更绕过模型 save() 的派生汇总，确保 PD 落地
+        ServiceOrder.objects.filter(pk=order.pk).update(payment_status='PD')
+
+        self.client.force_authenticate(user=self.consultant)
+        url = f'/workflow/api/students/{self.student1.id}/progress/'
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(resp.data['data']['is_paid'])
+
+    def test_progress_hides_other_consultant_student(self):
+        """CS 访问他人负责的考生 → 404（不得泄漏 is_paid）"""
+        self.client.force_authenticate(user=self.consultant)
+        url = f'/workflow/api/students/{self.student2.id}/progress/'
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, status.HTTP_404_NOT_FOUND)

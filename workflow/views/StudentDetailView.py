@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import generics, status
 from rest_framework.response import Response
 from . import BaseWorkflowView
-from ..models import Student
+from ..models import ServiceOrder, Student
 from ..serializers.StudentSerializers import StudentSerializer
 from ..permissions import WorkflowAccessPermission, IsConsultantOrAdmin
 import logging
@@ -281,3 +281,56 @@ class StudentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
             'success': True,
             'message': f'考生 {student_name} 删除成功'
         }, status=status.HTTP_200_OK)
+
+
+class StudentProgressView(StudentDetailView):
+    """
+    GET /api/students/{id}/progress/ - 工作台七段进度所需的派生事实
+
+    只做一件事：告诉前端该考生是否已有付清的服务订单。
+
+    🔴 纯只读派生端点，不写任何业务数据、不产生任何 ORM 实体。
+    🔴 继承 StudentDetailView 只为复用其 get_queryset()：
+       SA 看全部 / IA 排除 SA 名下 / CS 只见自己负责的考生。
+       两条口径必须同源，禁止在本类里另写一套过滤。
+    🔴 只返回 is_paid 一个布尔，**不得**返回订单条数、金额、单号、
+       支付状态明细——订单功能已对 CS 关闭，此端点不是旁路。
+    🔴 不走缓存：付费状态必须实时，workflow 模块 TTL 600 秒会让
+       刚补录的支付记录在进度条上滞后 10 分钟。
+    """
+    http_method_names = ['get']
+
+    def get(self, request, student_pk):
+        logger.info("收到获取考生进度请求", extra={
+            'user_id': request.user.id if request.user.is_authenticated else None,
+            'username': getattr(request.user, 'username', None),
+            'role': getattr(request.user, 'role', None),
+            'client_ip': self._get_client_ip(request),
+            'student_id': student_pk,
+        })
+
+        # 可见性完全由父类的 get_queryset 决定；查不到一律 404，不区分「不存在」与「无权」
+        student = self.get_queryset().filter(pk=student_pk).first()
+        if student is None:
+            logger.warning("考生不存在或无权访问", extra={
+                'user_id': request.user.id if request.user.is_authenticated else None,
+                'student_id': student_pk,
+            })
+            return Response({
+                'success': False,
+                'message': '考生不存在或无权访问',
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        is_paid = ServiceOrder.objects.filter(
+            student_id=student.pk,
+            payment_status='PD',
+        ).exists()
+
+        logger.info("考生进度派生完成", extra={
+            'student_id': student.pk,
+            'is_paid': is_paid,
+        })
+        return Response({
+            'success': True,
+            'data': {'is_paid': is_paid},
+        })

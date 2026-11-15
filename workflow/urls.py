@@ -19,8 +19,8 @@ urlpatterns = [
     path('api/orders/<int:order_id>/payments/', views.PaymentListView.as_view(), name='order-payments'),
     path('api/payments/<int:pk>/', views.PaymentDetailView.as_view(), name='payment-detail'),
     
-    # 服务进度API
-    path('api/students/<int:student_pk>/progress/', views.ServiceProgressView.as_view(), name='student-progress'),
+    # 考生进度（派生事实：是否已付清）
+    path('api/students/<int:student_pk>/progress/', views.StudentProgressView.as_view(), name='student-progress'),
     
     # 志愿方案API
     path('api/students/<int:student_pk>/plans/', views.StudentPlanListView.as_view(), name='student-plans'),

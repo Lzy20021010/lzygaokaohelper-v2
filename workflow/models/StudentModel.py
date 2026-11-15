@@ -223,6 +223,23 @@ class Student(models.Model):
         verbose_name="等位分来源"
     )
 
+    # 最终录取结果（工作台七段进度中唯一需人工录入的段，其余六段全部派生）
+    #   🔴 自由文本，不做外键：调剂、征集志愿常录到库外院校专业，选库会卡住录入。
+    #   🔴 两字段相互独立，任一非空即视为「已录取」。
+    final_admission_school = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        verbose_name="最终录取院校",
+    )
+
+    final_admission_major_name = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        verbose_name="最终录取专业",
+    )
+
     # 考生体检情况
     health_restrictions = models.TextField(
         '体检情况',
@@ -373,6 +390,8 @@ class Student(models.Model):
                 # Q-03：详情接口优先返回本缓存，缺这两个键 ⇒ 前端永远读不到人工等位分
                 'manual_eq_score': student.manual_eq_score,
                 'manual_eq_source': student.manual_eq_source,
+                'final_admission_school': student.final_admission_school,
+                'final_admission_major_name': student.final_admission_major_name,
             }
 
             # 使用模块默认超时时间

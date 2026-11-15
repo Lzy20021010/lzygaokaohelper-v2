@@ -580,7 +580,6 @@ WORKFLOW_PERMISSIONS = {
         'StudentDetailView',
         'StudentProfileView',
         'StudentOrderListView',
-        'ServiceProgressView',
         'StudentPlanListView'
     ]
 }
