@@ -338,8 +338,8 @@ class HungarianPlanGenerator:
         for i, item in enumerate(reference_data, 1):
             item['index'] = i
 
-        # 缓存结果
-        timeout = settings.CACHE_TIMEOUT.get('ai_analysis', 720)
+        # 缓存结果（计算中间态：长 TTL 兜底，真正失效靠数据版本号）
+        timeout = settings.CACHE_TIMEOUT.get('ai_analysis_intermediate', 7200)
         CacheManager.set(cache_key, reference_data, timeout=timeout)
         logger.debug("参考数据已写入缓存", extra={'cache_key': cache_key, 'data_count': len(reference_data), 'timeout': timeout})
 
@@ -571,7 +571,9 @@ class HungarianPlanGenerator:
         """
         el, nature = tier
         ident = '%s:%s:%s:%s/%s' % (exam_type, ct, y_ref, el, nature)
-        key = _CACHE_KEY_REF.get_key('ai_analysis', 'tier_anchor', ident)   # 建键用真类，见文件头注释
+        # 数据版本号进键：导入后旧锚点自动 miss，TTL 仅作内存兜底。
+        rev = CacheManager.get_data_revision()
+        key = _CACHE_KEY_REF.get_key('ai_analysis', 'tier_anchor', f'r{rev}:{ident}')   # 建键用真类，见文件头注释
         hit = CacheManager.get(key)
         if isinstance(hit, dict) and hit.get('scores') is not None:
             out = dict(hit)
@@ -598,7 +600,7 @@ class HungarianPlanGenerator:
                  'p50': (scores[min(n - 1, int(n * 0.50))] if n else None),
                  'p_max': (scores[-1] if n else None), 'from_cache': False}
         CacheManager.set(key, {k: stats[k] for k in ('n', 'scores', 'p40', 'p50', 'p_max')},
-                         timeout=settings.CACHE_TIMEOUT.get('ai_analysis', 720))
+                         timeout=settings.CACHE_TIMEOUT.get('ai_analysis_intermediate', 7200))
         logger.info("档位锚点池缓存未命中，已重算", extra={
             'tier': ident, 'n': n, 'p40': stats['p40'], 'p50': stats['p50'], 'p_max': stats['p_max']})
         return stats
@@ -1687,6 +1689,8 @@ class HungarianPlanGenerator:
         win_sig = self._candidate_window_signature(None, anchor_tag=anchor_tag)
         key_string = f"student:{student_id}:reference:gp:{params_part}:win:{win_sig}"
         key_hash = hashlib.md5(key_string.encode('utf-8')).hexdigest()
-        cache_key = CacheManager.get_key('ai_analysis', 'plan', f'ref:{key_hash}')
+        # 中间态只随录取数据变化：数据版本号进键，导入后旧键自动 miss。
+        rev = CacheManager.get_data_revision()
+        cache_key = CacheManager.get_key('ai_analysis', 'plan', f'ref:r{rev}:{key_hash}')
         logger.debug("生成参考数据缓存键", extra={'cache_key': cache_key})
         return cache_key

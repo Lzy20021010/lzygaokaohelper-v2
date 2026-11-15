@@ -1,9 +1,13 @@
+import logging
+
 from common.utils.CacheManager import CacheManager
 from django.contrib import admin, messages
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from import_export.admin import ImportMixin
+
+logger = logging.getLogger(__name__)
 
 class ImportPermissionAdminMixin:
     """
@@ -63,6 +67,13 @@ class BaseImportAdmin(ImportPermissionAdminMixin, ImportMixin, admin.ModelAdmin)
         
         # 自动清除缓存
         self._clear_object_cache(obj, change)
+
+        # 导入操作成功保存一行 ⇒ 计算中间态按数据版本失效；失败只记日志、不阻断导入
+        if getattr(self, 'is_import_action', False):
+            try:
+                CacheManager.bump_data_revision('admin_import_save')
+            except Exception as e:
+                logger.exception('数据版本号递增失败（save_model）：%s', e)
     
     def delete_model(self, request, obj):
         """
@@ -233,6 +244,11 @@ class BaseImportAdmin(ImportPermissionAdminMixin, ImportMixin, admin.ModelAdmin)
                 level=messages.ERROR,
             )
         else:
+            # 导入成功 ⇒ 计算中间态按数据版本失效；失败只记日志、不阻断导入
+            try:
+                CacheManager.bump_data_revision('admin_import')
+            except Exception as e:
+                logger.exception('数据版本号递增失败（process_result）：%s', e)
             self.message_user(
                 request,
                 _("成功导入 {} 行数据").format(result.total_rows),

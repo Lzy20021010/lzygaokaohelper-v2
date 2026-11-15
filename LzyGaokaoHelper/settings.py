@@ -190,6 +190,7 @@ CACHE_TIMEOUT = {# 各模块缓存配置（可自定义过期时间）
     'core_data': 3600,  # 核心数据 1 小时
     'workflow': 600,  # 工作流数据 10 分钟
     'ai_analysis': 720,  # AI 分析结果 20 分钟
+    'ai_analysis_intermediate': 7200,  # 计算中间态，靠数据版本失效
     'user_role': 1800,  # 用户角色 30 分钟
     'session': 86400 * 7,  # 会话 7 天
 }

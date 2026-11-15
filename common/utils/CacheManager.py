@@ -192,6 +192,8 @@ class CacheManager:
     REPORT_RESULT_PREFIX = 'cache:ai_analysis:report:gen'
     # 版本号只增不删、永久保留；设短 TTL 会让 rev 回退、旧键复活。
     REV_KEY_TMPL = 'cache:ai_analysis:meta:rev:{scope}'
+    # 录取数据版本号：导入成功 +1，全部中间态键立即 miss（无需扫描 / 删键）。
+    DATA_REV_KEY = 'cache:ai_analysis:meta:data_rev'
 
     @classmethod
     def _rev_key(cls, scope):
@@ -214,6 +216,24 @@ class CacheManager:
         else:
             rev = cache.incr(key)
         logger.info("✓ 缓存版本号已递增：scope=%s rev=%s reason=%s" % (scope, rev, reason))
+        return rev
+
+    @classmethod
+    def get_data_revision(cls):
+        """全局数据版本号；键不存在视为 0。"""
+        from django.core.cache import cache
+        return int(cache.get(cls.DATA_REV_KEY) or 0)
+
+    @classmethod
+    def bump_data_revision(cls, reason=""):
+        """录取数据导入完成后 +1；全部中间态键立即 miss，无 SCAN / 无删键。"""
+        from django.core.cache import cache
+        if cache.get(cls.DATA_REV_KEY) is None:
+            rev = 1
+            cache.set(cls.DATA_REV_KEY, rev, timeout=None)
+        else:
+            rev = cache.incr(cls.DATA_REV_KEY)
+        logger.info("✓ 数据版本号已递增：rev=%s reason=%s" % (rev, reason))
         return rev
 
     @classmethod
@@ -245,6 +265,9 @@ class CacheManager:
         # CACHE-INV-1 同批小疵：历史只判短别名（'wf:' 等），对 get_key() 产出的全名键恒不命中；
         # 归一后判全名（短别名经 _normalize_pattern 兼容旧形态，既有行为不变）。
         k = cls._normalize_pattern(key)
+        # 🔴 中间态必须排在 'cache:ai_analysis:' 兜底之前，否则会被 720 吃掉
+        if 'cache:ai_analysis:plan:ref:' in k or 'cache:ai_analysis:tier_anchor:' in k:
+            return settings.CACHE_TIMEOUT.get('ai_analysis_intermediate', 7200)
         if 'cache:ai_analysis:' in k:
             return settings.CACHE_TIMEOUT.get('ai_analysis', 720)
         elif 'cache:core_data:' in k:

@@ -154,11 +154,12 @@ class TierFixtureMixin:
         self.addCleanup(self._restore)
         # 🔴 Redis 不受 TestCase 事务保护 ⇒ 池缓存会跨用例/跨类存活。不清的话，
         #    「首次必为未命中」这类断言会随执行顺序翻转（本文件首跑即因此假红）。
+        _rev = CacheManager.get_data_revision()
         for et, ct in (('GK', 'WL'), ('VE', 'GS')):
             for yr in (2024, 2025, 2026):
                 for el, nat in MAIN + (('JC', 'SF'),):
                     k = CacheManager.get_key('ai_analysis', 'tier_anchor',
-                                             '%s:%s:%s:%s/%s' % (et, ct, yr, el, nat))
+                                             'r%s:%s:%s:%s:%s/%s' % (_rev, et, ct, yr, el, nat))
                     self.keys.append(k)
                     CacheManager.delete(k)
 
@@ -172,7 +173,8 @@ class TierFixtureMixin:
 
     def track(self, et, ct, yr, tier):
         k = CacheManager.get_key('ai_analysis', 'tier_anchor',
-                                 '%s:%s:%s:%s/%s' % (et, ct, yr, tier[0], tier[1]))
+                                 'r%s:%s:%s:%s:%s/%s' % (CacheManager.get_data_revision(),
+                                                         et, ct, yr, tier[0], tier[1]))
         self.keys.append(k)
         return k
 
