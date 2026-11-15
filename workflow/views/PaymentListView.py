@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from . import BaseWorkflowView
 from ..models import Payment, ServiceOrder
 from ..serializers.OrderSerializers import PaymentSerializer, PaymentCreateSerializer
-from ..permissions import WorkflowAccessPermission, IsConsultantOrAdmin
+from ..permissions import WorkflowAccessPermission, IsOrderAdmin
 import logging
 
 logger = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ class PaymentListView(BaseWorkflowView, generics.ListCreateAPIView):
     POST /api/orders/{order_id}/payments/ - 为订单添加支付记录
     """
     serializer_class = PaymentSerializer
-    permission_classes = [WorkflowAccessPermission, IsConsultantOrAdmin]
+    permission_classes = [WorkflowAccessPermission, IsOrderAdmin]
 
     def get_queryset(self):
         order_id = self.kwargs['order_id']
@@ -34,11 +34,9 @@ class PaymentListView(BaseWorkflowView, generics.ListCreateAPIView):
             logger.debug("超级用户或管理员，返回全部相关支付记录")
             return queryset
 
-        # 咨询师只能看到自己负责学生相关的支付记录
+        # 订单功能不对咨询师开放（Lzy 2026-11-15 裁定）；权限类已拦，此处再收一道
         if getattr(user, 'role', None) == 'CS':
-            result = queryset.filter(order__student__consultant=user)
-            logger.debug("咨询师角色，返回负责学生的支付记录", extra={'consultant_id': user.id})
-            return result
+            return queryset.none()
 
         logger.debug("未知角色，无权访问支付记录")
         return queryset.none()

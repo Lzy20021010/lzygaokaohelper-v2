@@ -3,7 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from . import BaseWorkflowView
 from ..serializers.OrderSerializers import *
-from ..permissions import WorkflowAccessPermission, IsConsultantOrAdmin
+from ..permissions import WorkflowAccessPermission, IsOrderAdmin
 import logging
 
 logger = logging.getLogger(__name__)
@@ -16,7 +16,7 @@ class OrderDetailView(BaseWorkflowView, generics.RetrieveUpdateAPIView):
     """
     queryset = ServiceOrder.objects.all()
     serializer_class = ServiceOrderSerializer
-    permission_classes = [WorkflowAccessPermission, IsConsultantOrAdmin]
+    permission_classes = [WorkflowAccessPermission, IsOrderAdmin]
 
     # 基于角色过滤查询集
     def get_queryset(self):
@@ -35,10 +35,9 @@ class OrderDetailView(BaseWorkflowView, generics.RetrieveUpdateAPIView):
             logger.debug("超级用户或管理员，返回全部订单")
             return queryset
             
-        # 咨询师只能看到自己负责学生相关的订单
+        # 订单功能不对咨询师开放（Lzy 2026-11-15 裁定）；权限类已拦，此处再收一道
         if getattr(user, 'role', None) == 'CS':
-            logger.debug("咨询师角色，仅返回负责学生的订单", extra={'consultant_id': user.id})
-            return queryset.filter(student__consultant=user)
+            return queryset.none()
             
         logger.debug("未知角色，无权访问订单")
         return queryset.none()

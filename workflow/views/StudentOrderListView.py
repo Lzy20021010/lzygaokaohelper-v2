@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from . import BaseWorkflowView
 from ..models import ServiceOrder, Student
 from ..serializers.OrderSerializers import ServiceOrderSerializer
-from ..permissions import WorkflowAccessPermission, IsConsultantOrAdmin
+from ..permissions import WorkflowAccessPermission, IsOrderAdmin
 import logging
 
 logger = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ class StudentOrderListView(BaseWorkflowView, generics.ListCreateAPIView):
     POST /api/students/{id}/orders/ - 添加订单
     """
     serializer_class = ServiceOrderSerializer
-    permission_classes = [WorkflowAccessPermission, IsConsultantOrAdmin]
+    permission_classes = [WorkflowAccessPermission, IsOrderAdmin]
     
     def get_queryset(self):
         student_pk = self.kwargs['student_pk']
@@ -25,9 +25,9 @@ class StudentOrderListView(BaseWorkflowView, generics.ListCreateAPIView):
         if user.is_superuser or getattr(user, 'role', None) in ['SA', 'IA']:
             return queryset
             
-        # 咨询师只能看到自己负责学生相关的订单
+        # 订单功能不对咨询师开放（Lzy 2026-11-15 裁定）；权限类已拦，此处再收一道
         if getattr(user, 'role', None) == 'CS':
-            return queryset.filter(student__consultant=user)
+            return queryset.none()
             
         return queryset.none()
     

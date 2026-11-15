@@ -86,7 +86,7 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
         # WF-CONTRACT-20261007-src(W-1): 契约显式条款——宁可报错，不静默丢弃
         if 'paid_amount' in self.initial_data:
             raise serializers.ValidationError({
-                'paid_amount': '已付金额为只读派生字段（由支付记录汇总），请通过“新增支付记录”接口变更。'
+                'paid_amount': '已付金额由支付记录自动汇总，不能直接修改。如需更正，请新增、修改或删除对应的支付记录。'
             })
 
         # WF-CONTRACT-20261007-src(W-2): 考生考试类型 × 订单服务类型 一致性

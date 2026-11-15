@@ -67,6 +67,27 @@ class IsConsultantOrAdmin(permissions.BasePermission):
             
         return False
 
+class IsOrderAdmin(permissions.BasePermission):
+    """
+    订单与支付记录：仅超管 / SA / IA（Lzy 2026-11-15 裁定，不对 CS 开放）。
+
+    🔴 必须同时实现 has_permission：
+       `list` / `create` 走的是视图级校验，只写 has_object_permission 等于完全不拦
+       —— 这正是改造前 CS 能列出订单、也能进入详情页的原因。
+    """
+    message = '订单功能仅对管理员开放'
+
+    def has_permission(self, request, view):
+        user = getattr(request, 'user', None)
+        if user is None or not user.is_authenticated:
+            return False
+        if user.is_superuser:
+            return True
+        return getattr(user, 'role', None) in ('SA', 'IA')
+
+    def has_object_permission(self, request, view, obj):
+        return self.has_permission(request, view)
+
 class CanAssignConsultant(permissions.BasePermission):
     """
     咨询师指派权限控制
