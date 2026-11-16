@@ -68,8 +68,10 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
     student_name = serializers.CharField(source='student.name', read_only=True)
     consultant_name = serializers.CharField(source='student.consultant.username', read_only=True)
     student_id = serializers.IntegerField(source='student.id', read_only=True)
-    product_name = serializers.CharField(source='product.name', read_only=True)
-    product_allow_repeat = serializers.BooleanField(source='product.allow_repeat', read_only=True)
+    # 存量订单 product 为 NULL 时，source='product.name' 会让 DRF 抛 SkipField 直接丢掉整个键；
+    # 改用方法字段显式返回 None，保证 product／product_name／product_allow_repeat 三键恒在。
+    product_name = serializers.SerializerMethodField()
+    product_allow_repeat = serializers.SerializerMethodField()
     
     class Meta:
         model = ServiceOrder
@@ -77,9 +79,14 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'payment_status', 'created_at', 'updated_at',
                            'payment_status_display', 'service_type_display', 
                            'payments', 'student_name', 'consultant_name', 'student_id',
-                           'product_name', 'product_allow_repeat',
                            'paid_amount']  # WF-CONTRACT-20261007-src(W-1): 只读派生字段，唯一真相来源=payments 汇总
     
+    def get_product_name(self, obj):
+        return obj.product.name if obj.product_id else None
+
+    def get_product_allow_repeat(self, obj):
+        return obj.product.allow_repeat if obj.product_id else None
+
     def validate_total_amount(self, value):
         if value <= 0:
             raise serializers.ValidationError("订单总额必须大于0")
