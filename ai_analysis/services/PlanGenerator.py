@@ -1355,7 +1355,7 @@ class HungarianPlanGenerator:
         return row_ind, col_ind
 
     def _load_year_map(self, candidate_majors, exam_year):
-        """B 方案 BE-2：一次性预取「{Y} 当年」与「{Y−1} 前一年」同 combo 的 AdmissionData。
+        """B 方案 BE-2：一次性预取「{Y} 当年」「{Y−1} 前一年」「{Y−2}」同 combo 的 AdmissionData。
 
         🔴 必须显式按年份取：AdmissionData **没有年份字段**，年份只能经
            admission_code.admission_year 过滤。旧实现
@@ -1369,6 +1369,12 @@ class HungarianPlanGenerator:
         if exam_year is None:
             return {}
         years = {int(exam_year), int(exam_year) - 1}
+        # 三年走势：每行还要 {Y−2}，故把候选自身年份一并注入（考生年与数据年可能差一年）
+        for _m in candidate_majors:
+            _ac = getattr(_m, 'admission_code', None)
+            _y = _pos_int(getattr(_ac, 'admission_year', None)) if _ac is not None else None
+            if _y:
+                years.update({_y, _y - 1, _y - 2})
         uni_ids, major_ids = set(), set()
         for m in candidate_majors:
             ac = getattr(m, 'admission_code', None)
@@ -1443,6 +1449,20 @@ class HungarianPlanGenerator:
             d_y = year_map.get((combo, y))            # {Y} 当年行
             d_prev = year_map.get((combo, y - 1))     # {Y-1} 前一年行（🔴 旧代码从未取过）
 
+            # 三年走势（志愿行详情抽屉用）：只取抽屉展示所需 5 项，禁把整行 AdmissionData 塞进方案
+            hist_rows = []
+            for _hy in (y, y - 1, y - 2):
+                _dh = year_map.get((combo, _hy))
+                if _dh is None:
+                    continue
+                hist_rows.append({
+                    'admission_year': _hy,
+                    'lowest_score': _dh.lowest_score,
+                    'admission_rank': _dh.admission_rank,
+                    'planned_enrollment': _dh.planned_enrollment,
+                    'tuition_fee': _dh.tuition_fee,
+                })
+
             ref_stats = {}
             ref_rank = calc_ref_rank(
                 _pos_int(d_prev.admission_rank) if d_prev is not None else None,
@@ -1501,6 +1521,9 @@ class HungarianPlanGenerator:
                 'gradient': gradient,
                 'gradient_label': self._get_gradient_chinese_label(gradient),
                 'score_gap': gaps.get(major.id),
+
+                # 三年走势（同上；供工作台行详情抽屉）
+                'history': hist_rows,
             }
 
             optimal_plan.append(plan_item)
