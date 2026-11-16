@@ -5,7 +5,7 @@ AI 方案生成侧（PlanGenerator / agent / 迁移命令）需要同一套口�
 rankapi 改为 import 调用。🔴 禁止再复制第二份。
 """
 from core_data.models import AdmissionData, AdmissionMajorCode
-from django.db.models import Q
+from django.db.models import Max, Q
 
 
 def calc_ref_rank(prev_rank, exam_type, candidate_type, data_year, mode='rank', stats=None):
@@ -220,3 +220,35 @@ def fmt_num(v):
     if f.is_integer():
         return str(int(f))
     return ('%.4f' % f).rstrip('0').rstrip('.') or None
+
+
+def load_year_totals(exam_type, candidate_types, years, province=None):
+    """一分一段表尾累计人数的唯一实现（位次百分位的分母）。
+
+    `total_candidates` ＝该 (省份, 考试类型, 考生类别, 年份) 一分一段表的**最大累计人数**，
+    即达到该年该类别最低记录分数线的总人数。用于把投档位次折算成跨年可比的百分位：
+        share = admission_rank / total_candidates
+
+    🔴 必须按 `candidate_type` 分别取：福建 GK 物理类（WL）2025 表尾 192096、
+       历史类（LS）2025 表尾 60252，混用会让百分位差近 3 倍。
+    🔴 VE 无一分一段表（BC-1）⇒ 返回空字典；调用方落 None，**禁编造分母**。
+    🔴 只查表、不换算；`province` 缺省取表默认值（当前库内只有福建）。
+
+    Returns:
+        dict: `{(candidate_type, year): int}`；无数据的组合不出现键。
+    """
+    cts = sorted({str(c).strip() for c in (candidate_types or []) if c})
+    yrs = sorted({int(y) for y in (years or []) if y})
+    et = str(exam_type or '').strip()
+    if not (cts and yrs and et):
+        return {}
+    from core_data.models import ScoreRankTable
+    qs = (ScoreRankTable.objects
+          .filter(province=province or ScoreRankTable.PROVINCE_DEFAULT,
+                  exam_type=et,
+                  candidate_type__in=cts,
+                  admission_year__in=yrs)
+          .values('candidate_type', 'admission_year')
+          .annotate(total=Max('cumulative')))
+    return {(r['candidate_type'], int(r['admission_year'])): r['total']
+            for r in qs if r['total']}

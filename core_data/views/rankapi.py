@@ -8,7 +8,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core_data.models import (AdmissionCode, AdmissionData, ScoreRankTable)
-from core_data.services.ref_data import calc_ref_rank, calc_ref_score
+from core_data.services.ref_data import (
+    calc_ref_rank, calc_ref_score, load_year_totals)
 from core_data.services.band import DEFAULT_RANK_WINDOW, DEFAULT_SCORE_WINDOW, band_of
 
 logger = logging.getLogger(__name__)
@@ -118,7 +119,9 @@ def _latest_dict(d, year):
     }
 
 
-def _history_row(d, year):
+def _history_row(d, year, total_candidates=None):
+    """history 单点。`total_candidates`＝该年该考生类别一分一段表尾累计人数（位次百分位分母）；
+    VE 无一分一段表、查不到 ⇒ None（禁编造）。"""
     return {
         'admission_year': year,
         'admission_data_id': d.id,
@@ -129,6 +132,7 @@ def _history_row(d, year):
         'average_score': d.average_score,
         'admission_rank': d.admission_rank,
         'tuition_fee': d.tuition_fee,
+        'total_candidates': total_candidates,
     }
 
 
@@ -400,6 +404,11 @@ def rank_recommend(request):
     tuition_max = _to_float(filters.get('tuition_max'))
     planned_min = _pos_int(filters.get('planned_min'))
 
+    # ---- 位次百分位分母：该考生类别各年一分一段表尾累计人数（VE 无表 ⇒ 空 ⇒ 落 None）
+    year_totals = load_year_totals(
+        exam_type, [candidate_type], data_years,
+        getattr(student, 'exam_province', None))
+
     # ---- 聚合：五元组 (univ, major, candidate_type, direction, target_region)
     # API-R1-FIX2：history 收集全部 data_years 的行（按年份去重），
     # 但只有 data_year 当年的行才有资格成为候选（latest）。
@@ -515,7 +524,9 @@ def rank_recommend(request):
                 'sub_category': am.major.sub_category if am.major_id else None,
             },
             'latest': _latest_dict(latest, year),
-            'history': [_history_row(d, y) for y, _mid, d in hist],
+            'history': [
+                _history_row(d, y, year_totals.get((candidate_type, y)))
+                for y, _mid, d in hist],
             'rank_ratio': rank_ratio,
             'score_gap': score_gap,
             'suggest_band': band,

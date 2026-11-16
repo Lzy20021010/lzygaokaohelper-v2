@@ -7,7 +7,7 @@ from django.conf import settings
 from scipy.optimize import linear_sum_assignment
 from core_data.models import AdmissionMajorCode, AdmissionData
 from core_data.services.ref_data import (
-    calc_ref_rank, calc_ref_score, row_combo)
+    calc_ref_rank, calc_ref_score, load_year_totals, row_combo)
 from django.utils import timezone
 from workflow.services.PlanExportService import DISPLAY_NAME_FALLBACK  # DATA-6c：姓名兜底单点，禁在本模块另写字面量
 from .GradientCalculator import GradientCalculator
@@ -1416,6 +1416,12 @@ class HungarianPlanGenerator:
         row_ind, col_ind = assignment
         exam_year = _pos_int(getattr(student, 'admission_year', None))
         year_map = self._load_year_map(candidate_majors, exam_year)
+        # 位次百分位分母：该年该考生类别一分一段表尾累计人数（VE 无表 ⇒ 空 ⇒ 落 None）
+        year_totals = load_year_totals(
+            getattr(student, 'exam_type', None),
+            {getattr(_m, 'candidate_type', None) for _m in candidate_majors},
+            {_y for (_c, _y) in year_map},
+            getattr(student, 'exam_province', None))
         ref_basis = {
             'schema_version': 2,
             'student_rank': _pos_int(student.rank),
@@ -1461,6 +1467,7 @@ class HungarianPlanGenerator:
                     'admission_rank': _dh.admission_rank,
                     'planned_enrollment': _dh.planned_enrollment,
                     'tuition_fee': _dh.tuition_fee,
+                    'total_candidates': year_totals.get((major.candidate_type, _hy)),
                 })
 
             ref_stats = {}
