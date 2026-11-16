@@ -5,6 +5,8 @@ from django.core.validators import RegexValidator
 from django.contrib.auth import get_user_model
 from datetime import datetime
 
+from common.province import PROVINCE_CHOICES
+
 User = get_user_model()
 
 class Student(models.Model):
@@ -66,7 +68,9 @@ class Student(models.Model):
         max_length=20,
         blank=True,
         null=True,
+        choices=PROVINCE_CHOICES,
         verbose_name="高考省份",
+        help_text="存两位缩写：FJ=福建，JS=江苏",
     )
 
     # 高中阶段毕业学校（CR-005）

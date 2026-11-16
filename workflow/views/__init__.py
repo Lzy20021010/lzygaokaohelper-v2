@@ -26,6 +26,10 @@ from .ExamYearParamListView import ExamYearParamListView
 from .ExamYearParamReviewView import ExamYearParamReviewView
 from .ExamYearParamRecalcView import ExamYearParamRecalcView
 
+# 服务产品API（产品管理立项 2026-11-16）
+from .ProductListView import ProductListView
+from .ProductDetailView import ProductDetailView
+
 # 测试API
 from .TestWorkflowAPI import TestWorkflowAPI
 from .RefBasisView import RefBasisCheckView, RefRecalcView

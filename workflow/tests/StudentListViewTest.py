@@ -176,7 +176,7 @@ class StudentListViewTest(APITestCase):
             'health_restrictions': '无',
             'order_date': date.today().isoformat(),
             'source_platform': '学业桥',
-            'exam_province': '江苏',
+            'exam_province': 'JS',
             'high_school': '南京市第一中学',
         }
 
@@ -193,13 +193,13 @@ class StudentListViewTest(APITestCase):
         # 防假通过B：ORM 直查落库，不只看序列化层
         student = Student.objects.get(pk=response.data['data']['id'])
         self.assertEqual(student.source_platform, '学业桥')
-        self.assertEqual(student.exam_province, '江苏')
+        self.assertEqual(student.exam_province, 'JS')
         self.assertEqual(student.high_school, '南京市第一中学')
 
         # 防假通过C：Student.get_cached 字典含 3 键且值正确
         cached = Student.get_cached(student.id)
         self.assertEqual(cached['source_platform'], '学业桥')
-        self.assertEqual(cached['exam_province'], '江苏')
+        self.assertEqual(cached['exam_province'], 'JS')
         self.assertEqual(cached['high_school'], '南京市第一中学')
 
     # CR-005 扩②：三字段全部省略 → 创建成功且返回 null（非 ""/缺键）

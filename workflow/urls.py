@@ -42,6 +42,10 @@ urlpatterns = [
     path('api/exam-params/<int:pk>/review/', views.ExamYearParamReviewView.as_view(), name='exam-param-review'),
     path('api/exam-params/recalculate/', views.ExamYearParamRecalcView.as_view(), name='exam-param-recalculate'),
 
+    # 服务产品API（产品管理立项 2026-11-16）
+    path('api/products/', views.ProductListView.as_view(), name='product-list'),
+    path('api/products/<int:pk>/', views.ProductDetailView.as_view(), name='product-detail'),
+
     # 测试API端点
     path('api/test/', views.TestWorkflowAPI.as_view(), name='test-api'),
 

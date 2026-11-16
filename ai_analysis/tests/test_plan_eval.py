@@ -14,7 +14,7 @@ from ai_analysis.evaluation.plan_eval import (
 
 
 def mk(case_id='C1', ids=(1, 2, 3, 4), **over):
-    base = dict(case_id=case_id, task_type='plan', exam_province='福建',
+    base = dict(case_id=case_id, task_type='plan', exam_province='FJ',
                 admission_year=2025, exam_type='GK', candidate_type='WL',
                 optional_subjects='BI,PO', gender='M', score=413, rank=139772,
                 origin_area='福建省福州市', raw_demand='文本' + case_id, expect_type='hit',

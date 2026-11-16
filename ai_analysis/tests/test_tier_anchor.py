@@ -179,7 +179,7 @@ class TierFixtureMixin:
         return k
 
     def stu(self, score='483', rank='', year=2026, exam='GK', ct='WL', sid=999201):
-        return Student(id=sid, name='', gender='M', exam_province='福建', admission_year=year,
+        return Student(id=sid, name='', gender='M', exam_province='FJ', admission_year=year,
                        exam_type=exam, candidate_type=ct, optional_subjects='', score=score,
                        rank=rank, origin_area='')
 

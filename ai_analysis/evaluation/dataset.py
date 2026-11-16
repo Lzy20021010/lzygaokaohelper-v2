@@ -40,7 +40,7 @@ class EvalCase:
     """一行一例。字段与 CSV 17 列一一对应（词 §4.1）；数值列已转 int。"""
     case_id: str
     task_type: str            # retrieval | plan | both
-    exam_province: str        # 本期恒 '福建'
+    exam_province: str        # 本期恒 'FJ'
     admission_year: int       # 2023 | 2024 | 2025
     exam_type: str            # GK | VE
     candidate_type: str       # WL/LS（GK）；GS 或细分码（VE）——合法集查库（§4.3）
@@ -140,11 +140,11 @@ def validate_cases(header, rows):
             err('V3', 'task_type=%r 非法（应属 retrieval|plan|both）' % task_type)
 
         prov = _s(row, 'exam_province')
-        if prov != '福建':
-            if prov == '江苏':
-                err('V4', 'exam_province=江苏：本期不测（本地案例库无江苏案例，库内亦无江苏录取数据）')
+        if prov != 'FJ':
+            if prov == 'JS':
+                err('V4', 'exam_province=JS：本期不测（本地案例库无江苏案例，库内亦无江苏录取数据）')
             else:
-                err('V4', 'exam_province=%r 非法（本期唯一合法值=福建）' % prov)
+                err('V4', 'exam_province=%r 非法（本期唯一合法值=FJ）' % prov)
 
         year_raw = _s(row, 'admission_year')
         year = None

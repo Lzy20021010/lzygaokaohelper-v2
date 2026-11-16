@@ -23,7 +23,7 @@ def _uid():
 
 def _mk_student(score='400', exam_type='GK', year=2099, ct='WL'):
     """未保存内存实例（模型字段全 CharField 语义按生产传法对齐）。"""
-    return Student(id=999001, name='', gender='M', exam_province='福建',
+    return Student(id=999001, name='', gender='M', exam_province='FJ',
                    admission_year=year, exam_type=exam_type, candidate_type=ct,
                    optional_subjects='', score=score,
                    rank='1000' if exam_type == 'GK' else '', origin_area='')

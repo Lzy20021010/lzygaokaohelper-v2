@@ -107,7 +107,7 @@ class GapFixtureMixin:
 
     def mk_student(self, score=STUDENT_SCORE, rank=str(RANK), exam='GK', ct='WL',
                    year=STUDENT_YEAR, sid=999101):
-        return Student(id=sid, name='', gender='M', exam_province='福建', admission_year=year,
+        return Student(id=sid, name='', gender='M', exam_province='FJ', admission_year=year,
                        exam_type=exam, candidate_type=ct, optional_subjects='', score=score,
                        rank=rank, origin_area='')
 

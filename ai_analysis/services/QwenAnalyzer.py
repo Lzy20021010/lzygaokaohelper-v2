@@ -1,4 +1,5 @@
 from common.utils.CacheManager import CacheManager
+from common.province import province_label
 from dashscope import MultiModalConversation
 from .dashscope_setup import setup_dashscope
 from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
@@ -58,6 +59,9 @@ def _resolve_relative_region(raw, exam_province, provinces):
     """
     if not raw or not raw.strip():
         return None, None
+    # 🔴 库内省份存代码（FJ/JS），院校地区闭集是中文 ⇒ 在此**单点**转中文。
+    #    不认中文入参（不做映射）：传中文得到空串，走下面「缺本省」分支留痕。
+    exam_province = province_label(exam_province)
     n = raw.strip()
     cands = _strip_region_noise(n)
     # 'ANY' 必须先判：'省内省外都可以' 同时含'省内'与'省外'

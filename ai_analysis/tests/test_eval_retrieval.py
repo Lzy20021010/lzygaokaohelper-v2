@@ -26,7 +26,7 @@ class FakeSearcher:
 
 
 def mk(case_id='C1', ids=(1, 2, 3), **over):
-    base = dict(case_id=case_id, task_type='retrieval', exam_province='福建',
+    base = dict(case_id=case_id, task_type='retrieval', exam_province='FJ',
                 admission_year=2025, exam_type='GK', candidate_type='WL',
                 optional_subjects='', gender='M', score=500, rank=1000,
                 origin_area='', raw_demand='文本' + case_id, expect_type='hit',

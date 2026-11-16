@@ -68,6 +68,8 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
     student_name = serializers.CharField(source='student.name', read_only=True)
     consultant_name = serializers.CharField(source='student.consultant.username', read_only=True)
     student_id = serializers.IntegerField(source='student.id', read_only=True)
+    product_name = serializers.CharField(source='product.name', read_only=True)
+    product_allow_repeat = serializers.BooleanField(source='product.allow_repeat', read_only=True)
     
     class Meta:
         model = ServiceOrder
@@ -75,6 +77,7 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'payment_status', 'created_at', 'updated_at',
                            'payment_status_display', 'service_type_display', 
                            'payments', 'student_name', 'consultant_name', 'student_id',
+                           'product_name', 'product_allow_repeat',
                            'paid_amount']  # WF-CONTRACT-20261007-src(W-1): 只读派生字段，唯一真相来源=payments 汇总
     
     def validate_total_amount(self, value):
@@ -89,12 +92,19 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
                 'paid_amount': '已付金额由支付记录自动汇总，不能直接修改。如需更正，请新增、修改或删除对应的支付记录。'
             })
 
+        # 产品管理立项（2026-11-16）§三：一单一产品。Lzy 裁定「不做产品选填」——
+        # **新建**订单必须选产品；存量 4 单的 product 保持 NULL，编辑它们（PATCH 不带
+        # product 字段）不受这条约束，否则补个备注都会被拦。
+        if self.instance is None and not attrs.get('product'):
+            raise serializers.ValidationError({'product': '请选择服务产品。'})
+
+        student = attrs.get('student')
+        if student is None and self.instance is not None:
+            student = self.instance.student
+
         # WF-CONTRACT-20261007-src(W-2): 考生考试类型 × 订单服务类型 一致性
         #   仅当 service_type 或 student 将被写入时才校验（避免影响历史数据上无关字段的更新）
         if 'service_type' in attrs or 'student' in attrs:
-            student = attrs.get('student')
-            if student is None and self.instance is not None:
-                student = self.instance.student
             service_type = attrs.get('service_type')
             if service_type is None and self.instance is not None:
                 service_type = self.instance.service_type
@@ -107,6 +117,33 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
                             f'只能创建「{_SERVICE_TYPE_NAMES.get(expected, expected)}」类型的订单。'
                         )
                     })
+
+        # 产品管理立项（2026-11-16）§三 ②③：产品 × 考生 两条一致性，拦截落点在后端
+        if 'product' in attrs or 'student' in attrs:
+            product = attrs.get('product')
+            if product is None and self.instance is not None:
+                product = self.instance.product
+            if product is not None and student is not None:
+                if product.exam_type and product.exam_type != student.exam_type:
+                    raise serializers.ValidationError({
+                        'product': (
+                            f'产品「{product.name}」适用于{product.get_exam_type_display()}，'
+                            f'与考生「{student.get_exam_type_display()}」不匹配。'
+                        )
+                    })
+                if not product.allow_repeat:
+                    dup = ServiceOrder.objects.filter(student=student, product=product) \
+                        .exclude(payment_status='RF')
+                    if self.instance is not None:
+                        dup = dup.exclude(pk=self.instance.pk)
+                    if dup.exists():
+                        raise serializers.ValidationError({
+                            'product': (
+                                f'该考生已开通过产品「{product.name}」，'
+                                f'该产品不支持重复开单。如需追加，请选择支持多次开单的产品。'
+                            )
+                        })
+
         return attrs
 
     def create(self, validated_data):

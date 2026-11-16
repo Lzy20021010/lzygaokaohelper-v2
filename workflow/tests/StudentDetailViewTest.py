@@ -130,7 +130,7 @@ class StudentDetailViewTest(APITestCase):
         # PATCH 更新三字段
         patch_data = {
             'source_platform': '嗨写志愿',
-            'exam_province': '江苏',
+            'exam_province': 'JS',
             'high_school': '南京外国语学校',
         }
         patched = self.client.patch(
@@ -141,13 +141,13 @@ class StudentDetailViewTest(APITestCase):
         # 防假通过B：ORM 直查与入参逐字一致
         self.student1.refresh_from_db()
         self.assertEqual(self.student1.source_platform, '嗨写志愿')
-        self.assertEqual(self.student1.exam_province, '江苏')
+        self.assertEqual(self.student1.exam_province, 'JS')
         self.assertEqual(self.student1.high_school, '南京外国语学校')
 
         # 防假通过C：缓存字典已随 save 失效重建，为新值
         cached = Student.get_cached(self.student1.id)
         self.assertEqual(cached['source_platform'], '嗨写志愿')
-        self.assertEqual(cached['exam_province'], '江苏')
+        self.assertEqual(cached['exam_province'], 'JS')
         self.assertEqual(cached['high_school'], '南京外国语学校')
 
         # 详情再查（视图层 get_cached 路径）与入参逐字一致

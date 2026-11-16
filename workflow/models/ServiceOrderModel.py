@@ -11,6 +11,19 @@ class ServiceOrder(models.Model):
         related_name='orders'
     )
 
+    # 服务产品（产品管理立项 2026-11-16）：新建订单必须选产品（序列化器强制，见 §十④）；
+    # 字段可空**仅为兼容存量 4 单**——Lzy 裁定「不做产品选填，存量 4 单同步清空」，
+    # 即存量保持 NULL、不回填。🔴 禁止改成 null=False（存量 4 单会让 migrate 直接失败）。
+    # PROTECT 保证「有订单的产品不可物理删除」，删除入口在 ProductDetailView 里转成 400
+    product = models.ForeignKey(
+        'ServiceProduct',
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='orders',
+        verbose_name="服务产品"
+    )
+
     # 服务类型
     service_type = models.CharField(
         max_length=2,
@@ -90,7 +103,7 @@ class ServiceOrder(models.Model):
             return data
 
         try:
-            order = cls.objects.select_related('student__consultant').get(pk=order_id)
+            order = cls.objects.select_related('student__consultant', 'product').get(pk=order_id)
             data = {
                 'id': order.id,
                 'student_id': order.student_id,
@@ -98,6 +111,9 @@ class ServiceOrder(models.Model):
                 'consultant_name': order.student.consultant.username if order.student and order.student.consultant else None,
                 'service_type': order.service_type,
                 'service_type_display': order.get_service_type_display(),
+                'product': order.product_id,
+                'product_name': order.product.name if order.product_id else None,
+                'product_allow_repeat': order.product.allow_repeat if order.product_id else None,
                 'total_amount': str(order.total_amount),
                 'paid_amount': str(order.paid_amount),
                 'payment_status': order.payment_status,
@@ -142,7 +158,7 @@ class ServiceOrder(models.Model):
             return data
         
         # 从数据库查询
-        orders = cls.objects.filter(student_id=student_id).select_related('student__consultant')
+        orders = cls.objects.filter(student_id=student_id).select_related('student__consultant', 'product')
         
         # 根据用户角色进行权限过滤
         if user:
@@ -166,6 +182,9 @@ class ServiceOrder(models.Model):
                 'consultant_name': order.student.consultant.username if order.student and order.student.consultant else None,
                 'service_type': order.service_type,
                 'service_type_display': order.get_service_type_display(),
+                'product': order.product_id,
+                'product_name': order.product.name if order.product_id else None,
+                'product_allow_repeat': order.product.allow_repeat if order.product_id else None,
                 'total_amount': str(order.total_amount),
                 'paid_amount': str(order.paid_amount),
                 'payment_status': order.payment_status,
