@@ -20,6 +20,9 @@ class ServiceProductSerializer(serializers.ModelSerializer):
             'id', 'created_at', 'updated_at',
             'exam_type_display', 'provinces_display', 'final_price',
         ]
+        # 唯一性由 validate_name() 统一校验并给出业务文案；
+        # 保留 DRF 自动 UniqueValidator 会让默认模板抢先，用户看不到「已存在同名产品」。
+        extra_kwargs = {'name': {'validators': []}}
 
     def get_provinces_display(self, obj):
         return [PROVINCE_LABEL.get(code, code) for code in (obj.provinces or [])]
