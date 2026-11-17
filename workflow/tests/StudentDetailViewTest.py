@@ -211,7 +211,6 @@ class StudentDetailViewTest(APITestCase):
         from workflow.models import ServiceOrder
         order = ServiceOrder.objects.create(
             student=self.student1,
-            service_type='VP',
             total_amount=Decimal('2400.00'),
         )
         # 直更绕过模型 save() 的派生汇总，确保 PD 落地

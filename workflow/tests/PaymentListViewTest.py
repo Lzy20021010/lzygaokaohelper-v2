@@ -51,7 +51,6 @@ class PaymentListViewTest(APITestCase):
         # 创建测试订单数据
         self.order = ServiceOrder.objects.create(
             student=self.student1,
-            service_type='VP',
             total_amount=Decimal('1200.00'),
             paid_amount=Decimal('600.00'),
             notes='高考志愿填报咨询服务'
@@ -60,7 +59,6 @@ class PaymentListViewTest(APITestCase):
         # 为管理员考生创建订单
         self.admin_order = ServiceOrder.objects.create(
             student=self.admin_student,
-            service_type='GP',
             total_amount=Decimal('800.00'),
             paid_amount=Decimal('400.00'),
             notes='高职分类考试咨询服务'

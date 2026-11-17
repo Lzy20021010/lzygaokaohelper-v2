@@ -35,7 +35,6 @@ class OrderDetailViewTest(APITestCase):
         # 创建测试订单数据
         self.order = ServiceOrder.objects.create(
             student=self.student1,
-            service_type='VP',
             total_amount=1200.00,
             notes='高考志愿填报咨询服务'  # W-1: paid_amount 为只读派生字段，夹具不再直写
         )
@@ -46,7 +45,6 @@ class OrderDetailViewTest(APITestCase):
         response = self.client.get(f'/workflow/api/orders/{self.order.id}/')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['data']['service_type'], 'VP')
         self.assertEqual(response.data['data']['total_amount'], '1200.00')
 
     # 测试管理员可以查看任意订单详情
@@ -55,7 +53,6 @@ class OrderDetailViewTest(APITestCase):
         response = self.client.get(f'/workflow/api/orders/{self.order.id}/')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['data']['service_type'], 'VP')
 
     # 测试数据分析师无法查看订单详情
     def test_analyst_cannot_view_order_detail(self):

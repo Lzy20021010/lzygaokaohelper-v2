@@ -49,7 +49,6 @@ class StudentOrderListViewTest(APITestCase):
         # 创建测试订单数据
         self.order1 = ServiceOrder.objects.create(
             student=self.student1,
-            service_type='VP',
             total_amount=1200.00,
             paid_amount=600.00,
             notes='高考志愿填报咨询服务'
@@ -57,7 +56,6 @@ class StudentOrderListViewTest(APITestCase):
 
         self.order2 = ServiceOrder.objects.create(
             student=self.student2,
-            service_type='GP',
             total_amount=800.00,
             paid_amount=800.00,
             notes='高职分类考试志愿填报服务'
@@ -70,7 +68,6 @@ class StudentOrderListViewTest(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data['data']), 1)
-        self.assertEqual(response.data['data'][0]['service_type'], 'VP')
 
     # 测试咨询师无法查看其他咨询师负责学生的订单
     def test_consultant_cannot_see_others_student_orders(self):
@@ -99,7 +96,6 @@ class StudentOrderListViewTest(APITestCase):
     def test_consultant_can_create_order_for_own_student(self):
         self.client.force_authenticate(user=self.consultant)
         data = {
-            'service_type': 'VP',
             'total_amount': 1500.00,
             'notes': '新增高考咨询服务订单'
         }
@@ -114,7 +110,6 @@ class StudentOrderListViewTest(APITestCase):
     def test_consultant_cannot_create_order_for_others_student(self):
         self.client.force_authenticate(user=self.consultant)
         data = {
-            'service_type': 'GP',
             'total_amount': 1000.00,
             'notes': '测试订单'
         }
@@ -128,7 +123,6 @@ class StudentOrderListViewTest(APITestCase):
     def test_admin_can_create_order_for_any_student(self):
         self.client.force_authenticate(user=self.admin)
         data = {
-            'service_type': 'VP',
             'total_amount': 2000.00,
             'notes': '管理员创建的订单'
         }
@@ -142,7 +136,6 @@ class StudentOrderListViewTest(APITestCase):
     def test_order_validation(self):
         self.client.force_authenticate(user=self.consultant)
         data = {
-            'service_type': 'INVALID',  # 无效的服务类型
             'total_amount': -100.00,    # 负数金额
             'notes': '测试验证'
         }
@@ -151,57 +144,3 @@ class StudentOrderListViewTest(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    # W-2: 考试类型 × 服务类型 不一致 → 400（显式报错，不静默放行）
-    def test_create_order_rejects_exam_type_mismatch(self):
-        self.client.force_authenticate(user=self.admin)
-        # student1(GK) 提交 GP → 拒绝
-        data = {
-            'service_type': 'GP',
-            'total_amount': 1000.00,
-            'notes': 'W-2 mismatch test GK+GP'
-        }
-
-        response = self.client.post(f'/workflow/api/students/{self.student1.id}/orders/', data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(response.data['success'])
-        self.assertIn('service_type', response.data['errors'])
-
-        # student2(VE) 提交 VP → 同样拒绝（以管理员身份绕过 CS 归属限制）
-        data2 = {
-            'service_type': 'VP',
-            'total_amount': 1000.00,
-            'notes': 'W-2 mismatch test VE+VP'
-        }
-
-        response2 = self.client.post(f'/workflow/api/students/{self.student2.id}/orders/', data2, format='json')
-
-        self.assertEqual(response2.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('service_type', response2.data['errors'])
-
-    # W-2: 考试类型 × 服务类型 匹配 → 201
-    def test_create_order_accepts_matching_exam_type(self):
-        self.client.force_authenticate(user=self.admin)
-        # student1(GK) + VP → 通过
-        data = {
-            'service_type': 'VP',
-            'total_amount': 1500.00,
-            'notes': 'W-2 match test GK+VP'
-        }
-
-        response = self.client.post(f'/workflow/api/students/{self.student1.id}/orders/', data, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['data']['service_type'], 'VP')
-
-        # student2(VE) + GP → 通过
-        data2 = {
-            'service_type': 'GP',
-            'total_amount': 900.00,
-            'notes': 'W-2 match test VE+GP'
-        }
-
-        response2 = self.client.post(f'/workflow/api/students/{self.student2.id}/orders/', data2, format='json')
-
-        self.assertEqual(response2.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response2.data['data']['service_type'], 'GP')

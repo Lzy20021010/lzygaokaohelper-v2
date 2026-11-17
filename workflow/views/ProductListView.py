@@ -1,3 +1,5 @@
+import datetime
+
 from common.province import normalize_province
 from rest_framework import generics, status
 from rest_framework.response import Response
@@ -17,6 +19,8 @@ class ProductListView(BaseWorkflowView, generics.ListCreateAPIView):
            exam_type=<GK|VE>         按适用考试类型过滤（只含明确包含该类型的产品）
            include_inactive=1        含停用产品（默认只回启用的）
            keyword=<片段>            产品名称模糊匹配
+           admission_year=<YYYY>     按有效招生年份过滤（新建订单页带考生招生年份）
+           order_date=<YYYY-MM-DD>   按有效接单区间过滤（新建订单页带考生接单时间）
 
     带 province／exam_type 调用时，每条记录额外输出 `final_price`（该组合下的实际定价）：
     新建订单直接拿它带出总额，前端不需要重写定价优先级。
@@ -51,6 +55,27 @@ class ProductListView(BaseWorkflowView, generics.ListCreateAPIView):
         exam_type = (self.request.query_params.get('exam_type') or '').strip().upper()
         if exam_type:
             rows = [p for p in rows if exam_type in (p.exam_types or [])]
+        # 产品年度化：新建订单页带考生「招生年份 + 接单时间」，只回该考生可用的产品。
+        # 不带参数＝产品管理页，行为不变。
+        year_raw = self.request.query_params.get('admission_year')
+        if year_raw:
+            try:
+                year_value = int(year_raw)
+            except (TypeError, ValueError):
+                year_value = None
+            if year_value is not None:
+                rows = [p for p in rows if p.valid_year == year_value]
+        date_raw = self.request.query_params.get('order_date')
+        if date_raw:
+            try:
+                date_value = datetime.date.fromisoformat(date_raw)
+            except (TypeError, ValueError):
+                date_value = None
+            if date_value is not None:
+                rows = [
+                    p for p in rows
+                    if p.order_start_date <= date_value <= p.order_end_date
+                ]
         data = self.get_serializer(
             rows,
             many=True,

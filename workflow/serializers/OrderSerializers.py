@@ -1,13 +1,6 @@
 from django.utils import timezone
 from rest_framework import serializers
 from ..models import ServiceOrder, Payment
-# WF-CONTRACT-20261007-src(W-2): 考试类型 → 唯一允许的服务类型（业务规则）
-EXAM_TYPE_TO_SERVICE_TYPE = {
-    'GK': 'VP',  # 普通高考 → 福建高考志愿填报规划1V1咨询
-    'VE': 'GP',  # 高职分类考试 → 福建高职分类考试志愿填报规划1V1咨询
-}
-# 服务类型显示名：只读反射自模型 choices，避免与模型定义漂移
-_SERVICE_TYPE_NAMES = dict(ServiceOrder._meta.get_field('service_type').choices)
 
 
 class PaymentSerializer(serializers.ModelSerializer):
@@ -64,7 +57,6 @@ class PaymentCreateSerializer(serializers.ModelSerializer):
 class ServiceOrderSerializer(serializers.ModelSerializer):
     payments = PaymentSerializer(many=True, read_only=True)
     payment_status_display = serializers.CharField(source='get_payment_status_display', read_only=True)
-    service_type_display = serializers.CharField(source='get_service_type_display', read_only=True)
     student_name = serializers.CharField(source='student.name', read_only=True)
     consultant_name = serializers.CharField(source='student.consultant.username', read_only=True)
     student_id = serializers.IntegerField(source='student.id', read_only=True)
@@ -77,7 +69,7 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
         model = ServiceOrder
         fields = '__all__'
         read_only_fields = ['id', 'payment_status', 'created_at', 'updated_at',
-                           'payment_status_display', 'service_type_display', 
+                           'payment_status_display', 
                            'payments', 'student_name', 'consultant_name', 'student_id',
                            'paid_amount']  # WF-CONTRACT-20261007-src(W-1): 只读派生字段，唯一真相来源=payments 汇总
     
@@ -109,22 +101,6 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
         if student is None and self.instance is not None:
             student = self.instance.student
 
-        # WF-CONTRACT-20261007-src(W-2): 考生考试类型 × 订单服务类型 一致性
-        #   仅当 service_type 或 student 将被写入时才校验（避免影响历史数据上无关字段的更新）
-        if 'service_type' in attrs or 'student' in attrs:
-            service_type = attrs.get('service_type')
-            if service_type is None and self.instance is not None:
-                service_type = self.instance.service_type
-            if student is not None and service_type:
-                expected = EXAM_TYPE_TO_SERVICE_TYPE.get(student.exam_type)
-                if expected is not None and service_type != expected:
-                    raise serializers.ValidationError({
-                        'service_type': (
-                            f'服务类型与考生考试类型不匹配：考生「{student.get_exam_type_display()}」'
-                            f'只能创建「{_SERVICE_TYPE_NAMES.get(expected, expected)}」类型的订单。'
-                        )
-                    })
-
         # 产品管理立项（2026-11-16）§三 ②③：产品 × 考生 两条一致性，拦截落点在后端
         if 'product' in attrs or 'student' in attrs:
             product = attrs.get('product')
@@ -149,6 +125,34 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
                             f'与考生「{student.get_exam_type_display()}」不匹配。'
                         )
                     })
+                # 产品年度化（Lzy 2026-11-17）：**只在新建时**判，避免历史订单
+                # 因产品换年度而失效（PATCH 老订单不能被这条拦住）。
+                if self.instance is None:
+                    if (
+                        product.valid_year
+                        and student.admission_year
+                        and student.admission_year != product.valid_year
+                    ):
+                        raise serializers.ValidationError({
+                            'product': (
+                                f'产品「{product.name}」适用于 {product.valid_year} 年招生，'
+                                f'该考生为 {student.admission_year} 年招生，不能开单。'
+                            )
+                        })
+                    if product.order_start_date and product.order_end_date and student.order_date:
+                        if not (
+                            product.order_start_date
+                            <= student.order_date
+                            <= product.order_end_date
+                        ):
+                            raise serializers.ValidationError({
+                                'product': (
+                                    f'产品「{product.name}」的有效接单时间为 '
+                                    f'{product.order_start_date:%Y-%m-%d} 至 '
+                                    f'{product.order_end_date:%Y-%m-%d}，'
+                                    f'该考生接单时间 {student.order_date:%Y-%m-%d} 不在该区间内。'
+                                )
+                            })
                 if not product.allow_repeat:
                     dup = ServiceOrder.objects.filter(student=student, product=product) \
                         .exclude(payment_status='RF')

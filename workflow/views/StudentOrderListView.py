@@ -103,7 +103,6 @@ class StudentOrderListView(BaseWorkflowView, generics.ListCreateAPIView):
             logger.info("订单创建成功", extra={
                 'order_id': order.id,
                 'student_id': student_pk,
-                'service_type': order.service_type,
                 'total_amount': order.total_amount,
                 'created_by': request.user.username
             })

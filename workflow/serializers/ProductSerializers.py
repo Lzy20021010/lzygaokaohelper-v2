@@ -1,3 +1,5 @@
+import datetime
+
 from decimal import Decimal, InvalidOperation
 
 from rest_framework import serializers
@@ -23,6 +25,8 @@ class ServiceProductSerializer(serializers.ModelSerializer):
         # 唯一性由 validate_name() 统一校验并给出业务文案；
         # 保留 DRF 自动 UniqueValidator 会让默认模板抢先，用户看不到「已存在同名产品」。
         extra_kwargs = {'name': {'validators': []}}
+        # 组合唯一由 validate() 自己判，文案可控；不清空的话 DRF 会抢先抛默认模板
+        validators = []
 
     def get_exam_types_display(self, obj):
         return obj.exam_type_names()
@@ -48,11 +52,6 @@ class ServiceProductSerializer(serializers.ModelSerializer):
         value = (value or '').strip()
         if not value:
             raise serializers.ValidationError('产品名称不能为空')
-        qs = ServiceProduct.objects.filter(name=value)
-        if self.instance is not None:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError('已存在同名产品')
         return value
 
     def validate_provinces(self, value):
@@ -88,10 +87,42 @@ class ServiceProductSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         instance = self.instance
+        # 年度与接单区间：与定价无关，但必须在任何早退之前判，
+        # 否则「只改名」或「只改年度」的 PATCH 会跳过唯一性检查。
+        name = (attrs.get('name', instance.name if instance else '') or '').strip()
+        valid_year = attrs.get('valid_year', instance.valid_year if instance else None)
+        start = attrs.get('order_start_date', instance.order_start_date if instance else None)
+        end = attrs.get('order_end_date', instance.order_end_date if instance else None)
+        if not valid_year:
+            raise serializers.ValidationError({'valid_year': '请选择有效招生年份'})
+        if start is None or end is None:
+            raise serializers.ValidationError({'order_start_date': '请选择有效接单起止时间'})
+        if start > end:
+            raise serializers.ValidationError({'order_end_date': '有效接单结束时间不能早于开始时间'})
+        # 接单区间只能落在「招生年度及其前一年」内（2027 年度 ⇒ 2026-01-01 ~ 2027-12-31）
+        lower = datetime.date(valid_year - 1, 1, 1)
+        upper = datetime.date(valid_year, 12, 31)
+        if start < lower or end > upper:
+            raise serializers.ValidationError({
+                'order_start_date': (
+                    f'有效接单时间须在 {lower:%Y-%m-%d} 至 {upper:%Y-%m-%d} 之间'
+                    f'（{valid_year} 招生年度及其前一年）'
+                ),
+            })
+        duplicate = ServiceProduct.objects.filter(name=name, valid_year=valid_year)
+        if instance is not None:
+            duplicate = duplicate.exclude(pk=instance.pk)
+        if duplicate.exists():
+            raise serializers.ValidationError({'name': f'{valid_year} 年度已存在同名产品'})
+
         # 仅更新时才能跳过：新建请求即使一个定价字段都没带，也必须走完整校验，
         # 否则「只发名称」就能落库一个空省份／空类型的产品。
         if instance is not None and not any(
-            key in attrs for key in ('provinces', 'exam_types', 'price_rules')
+            key in attrs
+            for key in (
+                'provinces', 'exam_types', 'price_rules',
+                'name', 'valid_year', 'order_start_date', 'order_end_date',
+            )
         ):
             return attrs
 

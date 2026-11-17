@@ -4,7 +4,7 @@ from django.db import models
 
 from common.province import PROVINCE_LABEL, normalize_province
 
-# 考试类型闭集（与 ServiceOrder.service_type 的派生口径同源）
+# 考试类型闭集（与 Student.exam_type 同码）
 EXAM_TYPES = ('GK', 'VE')
 
 # 考试类型中文名：序列化器 exam_types_display 与订单校验文案共用这一处
@@ -21,9 +21,19 @@ class ServiceProduct(models.Model):
         （序列化器强制全覆盖，缺档直接 400）——**没有基础定价兜底**；
       - allow_repeat=False 时，同一考生已有未退款订单则拒绝再开；
       - is_active=False 为停用：存量订单仍可追溯；有订单的产品不允许物理删除。
+      - name 的唯一性＝（name, valid_year）：不同年度允许同名，同一年度内不允许；
+      - valid_year／order_start_date／order_end_date 三者必填，建单时与考生的
+        admission_year／order_date 交叉校验（落在 OrderSerializer，不在本模型）。
     """
 
-    name = models.CharField('产品名称', max_length=60, unique=True)
+    name = models.CharField('产品名称', max_length=60)  # 唯一性＝名称＋有效招生年份，见 Meta.constraints
+    # 一个产品对应一个招生年份；每年更新＝新建一条，名称可沿用（Lzy 2026-11-17）
+    # 前端由列表顶部的年份筛选决定，界面上只读；接口侧仍必填
+    valid_year = models.PositiveIntegerField('有效招生年份', db_index=True)
+    # 有效接单起止时间：含首尾，与 Student.order_date（DateField）同口径
+    # 必须落在「招生年度及其前一年」之内（2027 年度 ⇒ 2026-01-01 ~ 2027-12-31），校验在序列化器
+    order_start_date = models.DateField('有效接单开始时间')
+    order_end_date = models.DateField('有效接单结束时间')
     service_content = models.TextField('服务内容', blank=True, default='')
     # 存代码：['FJ', 'JS']；展示用 provinces_display（序列化器给中文）
     provinces = models.JSONField('服务省份', default=list)
@@ -41,7 +51,13 @@ class ServiceProduct(models.Model):
     class Meta:
         verbose_name = '服务产品'
         verbose_name_plural = '服务产品'
-        ordering = ('id',)
+        ordering = ('id',)  # 不要改排序：本笔不动列表顺序
+        constraints = [
+            models.UniqueConstraint(
+                fields=('name', 'valid_year'),
+                name='uniq_product_name_year',
+            ),
+        ]
 
     def __str__(self):
         return self.name

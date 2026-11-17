@@ -35,7 +35,6 @@ class PaymentDetailViewTest(APITestCase):
         # 创建测试订单数据（初始 paid_amount 为 0）
         self.order = ServiceOrder.objects.create(
             student=self.student1,
-            service_type='VP',
             total_amount=1200.00,
             paid_amount=0.00,  # 修正：初始为 0
             notes='高考志愿填报咨询服务'

@@ -24,16 +24,6 @@ class ServiceOrder(models.Model):
         verbose_name="服务产品"
     )
 
-    # 服务类型
-    service_type = models.CharField(
-        max_length=2,
-        choices=(
-            ('GP', '福建高职分类考试志愿填报规划1V1咨询'),
-            ('VP', '福建高考志愿填报规划1V1咨询'),
-        ),
-        verbose_name="服务类型"
-    )
-
     # 订单总额
     total_amount = models.DecimalField(
         max_digits=8,
@@ -109,8 +99,6 @@ class ServiceOrder(models.Model):
                 'student_id': order.student_id,
                 'student_name': order.student.name if order.student else None,
                 'consultant_name': order.student.consultant.username if order.student and order.student.consultant else None,
-                'service_type': order.service_type,
-                'service_type_display': order.get_service_type_display(),
                 'product': order.product_id,
                 'product_name': order.product.name if order.product_id else None,
                 'product_allow_repeat': order.product.allow_repeat if order.product_id else None,
@@ -180,8 +168,6 @@ class ServiceOrder(models.Model):
                 'student_id': order.student_id,
                 'student_name': order.student.name if order.student else None,
                 'consultant_name': order.student.consultant.username if order.student and order.student.consultant else None,
-                'service_type': order.service_type,
-                'service_type_display': order.get_service_type_display(),
                 'product': order.product_id,
                 'product_name': order.product.name if order.product_id else None,
                 'product_allow_repeat': order.product.allow_repeat if order.product_id else None,
