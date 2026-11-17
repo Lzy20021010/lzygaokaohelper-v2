@@ -88,13 +88,21 @@ class ServiceProductSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         instance = self.instance
-        # 只在定价相关字段真的被写入时才校验，避免 PATCH is_active 也被拦
-        if not any(key in attrs for key in ('provinces', 'exam_types', 'price_rules')):
+        # 仅更新时才能跳过：新建请求即使一个定价字段都没带，也必须走完整校验，
+        # 否则「只发名称」就能落库一个空省份／空类型的产品。
+        if instance is not None and not any(
+            key in attrs for key in ('provinces', 'exam_types', 'price_rules')
+        ):
             return attrs
 
         provinces = attrs.get('provinces', instance.provinces if instance else []) or []
         exam_types = attrs.get('exam_types', instance.exam_types if instance else []) or []
         rules = attrs.get('price_rules', instance.price_rules if instance else [])
+        # 模型字段带 default ⇒ DRF 不强制；键缺失时字段校验器不执行，必须在这里兜住。
+        if not provinces:
+            raise serializers.ValidationError({'provinces': '请至少选择一个服务省份'})
+        if not exam_types:
+            raise serializers.ValidationError({'exam_types': '请至少选择一个适用考试类型'})
 
         # 江苏省只有普通高考、没有高职分类考试
         if 'JS' in provinces and exam_types != ['GK']:
