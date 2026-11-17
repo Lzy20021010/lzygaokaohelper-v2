@@ -7,13 +7,25 @@ from ..models import Student, ServiceOrder, Payment, ServiceProduct
 
 User = get_user_model()
 
+def _ensure_user(username, role):
+    """取测试账号；测试库由迁移新建、无种子数据，缺则就地创建。"""
+    user, created = User.objects.get_or_create(
+        username=username, defaults={'role': role}
+    )
+    if created:
+        user.set_unusable_password()
+        user.save(update_fields=['password'])
+    return user
+
+
 class OrderDetailViewTest(APITestCase):
     # 测试前置设置
     def setUp(self):
-        # 使用现有用户进行测试
-        self.consultant = User.objects.get(username='testcs')
-        self.analyst = User.objects.get(username='testas')
-        self.admin = User.objects.get(username='testia')
+        # 测试库由迁移新建、天然无种子账号 ⇒ 账号在测试内自给，
+        # 不依赖「先跑 create_users」这类隐式前置。
+        self.consultant = _ensure_user('testcs', 'CS')
+        self.analyst = _ensure_user('testas', 'AS')
+        self.admin = _ensure_user('testia', 'IA')
 
         # 创建测试考生数据
         self.student1 = Student.objects.create(
@@ -52,13 +64,12 @@ class OrderDetailViewTest(APITestCase):
             notes='高考志愿填报咨询服务'  # W-1: paid_amount 为只读派生字段，夹具不再直写
         )
 
-    # 测试咨询师可以查看自己负责学生的订单详情
-    def test_consultant_can_view_own_order(self):
+    # 测试咨询师无权查看订单详情（订单功能不对 CS 开放，Lzy 2026-11-15 裁定）
+    def test_consultant_cannot_view_order(self):
         self.client.force_authenticate(user=self.consultant)
         response = self.client.get(f'/workflow/api/orders/{self.order.id}/')
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['data']['total_amount'], '1200.00')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     # 测试管理员可以查看任意订单详情
     def test_admin_can_view_any_order(self):
@@ -66,6 +77,7 @@ class OrderDetailViewTest(APITestCase):
         response = self.client.get(f'/workflow/api/orders/{self.order.id}/')
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['data']['total_amount'], '1200.00')
 
     # 测试数据分析师无法查看订单详情
     def test_analyst_cannot_view_order_detail(self):
@@ -74,8 +86,8 @@ class OrderDetailViewTest(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    # 测试咨询师可以更新自己负责学生的订单
-    def test_consultant_can_update_own_order(self):
+    # 测试咨询师无权改单（订单功能不对 CS 开放）；被拒后订单须原样不动
+    def test_consultant_cannot_update_order(self):
         self.client.force_authenticate(user=self.consultant)
         data = {
             'notes': '更新后的订单备注',
@@ -84,13 +96,13 @@ class OrderDetailViewTest(APITestCase):
 
         response = self.client.patch(f'/workflow/api/orders/{self.order.id}/', data, format='json')
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['message'], '订单更新成功')
-        self.assertEqual(response.data['data']['total_amount'], '1500.00')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.total_amount, Decimal('1200.00'))
 
     # 测试订单支付状态自动更新（W-1：由支付记录驱动，payments 汇总为唯一真相来源）
     def test_order_payment_status_update(self):
-        self.client.force_authenticate(user=self.consultant)
+        self.client.force_authenticate(user=self.admin)
         # 创建支付记录 -> Payment.save() 钩子自动调用 order.update_payment_status()
         Payment.objects.create(order=self.order, amount=1200.00, payment_method='WC')
 
@@ -104,7 +116,7 @@ class OrderDetailViewTest(APITestCase):
 
     # 测试订单数据验证
     def test_order_update_validation(self):
-        self.client.force_authenticate(user=self.consultant)
+        self.client.force_authenticate(user=self.admin)
         data = {
             'total_amount': -500.00,  # 负数金额
         }
@@ -115,7 +127,7 @@ class OrderDetailViewTest(APITestCase):
 
     # 测试 paid_amount 为只读派生字段：请求携带返回 400（WF-CONTRACT-20261007-src）
     def test_paid_amount_is_read_only(self):
-        self.client.force_authenticate(user=self.consultant)
+        self.client.force_authenticate(user=self.admin)
         data = {
             'paid_amount': 1200.00
         }
