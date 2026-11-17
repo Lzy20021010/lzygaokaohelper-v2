@@ -131,10 +131,21 @@ class ServiceOrderSerializer(serializers.ModelSerializer):
             if product is None and self.instance is not None:
                 product = self.instance.product
             if product is not None and student is not None:
-                if product.exam_type and product.exam_type != student.exam_type:
+                # 产品已无「基础定价」兜底：不覆盖考生省份／类型时定价解析为 None，
+                # 会带出 0 元订单，因此两条一致性校验必须在后端拦下。
+                if (
+                    product.provinces
+                    and student.exam_province
+                    and student.exam_province not in product.provinces
+                ):
+                    raise serializers.ValidationError({
+                        'product': f'产品「{product.name}」不面向考生所在省份提供服务。'
+                    })
+                if product.exam_types and student.exam_type not in product.exam_types:
+                    product_names = '、'.join(product.exam_type_names())
                     raise serializers.ValidationError({
                         'product': (
-                            f'产品「{product.name}」适用于{product.get_exam_type_display()}，'
+                            f'产品「{product.name}」适用于{product_names}，'
                             f'与考生「{student.get_exam_type_display()}」不匹配。'
                         )
                     })

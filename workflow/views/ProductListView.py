@@ -1,5 +1,4 @@
 from common.province import normalize_province
-from django.db.models import Q
 from rest_framework import generics, status
 from rest_framework.response import Response
 
@@ -15,7 +14,7 @@ class ProductListView(BaseWorkflowView, generics.ListCreateAPIView):
     POST /workflow/api/products/   新建产品
 
     query：province=<FJ|JS|福建|江苏>  按服务省份过滤（代码与中文都接受，内部统一折成代码）
-           exam_type=<GK|VE>         按适用考试类型过滤（**含留空的通用产品**）
+           exam_type=<GK|VE>         按适用考试类型过滤（只含明确包含该类型的产品）
            include_inactive=1        含停用产品（默认只回启用的）
            keyword=<片段>            产品名称模糊匹配
 
@@ -33,10 +32,6 @@ class ProductListView(BaseWorkflowView, generics.ListCreateAPIView):
         if p.get('include_inactive') not in ('1', 'true', 'True'):
             qs = qs.filter(is_active=True)
 
-        exam_type = (p.get('exam_type') or '').strip().upper()
-        if exam_type:
-            qs = qs.filter(Q(exam_type=exam_type) | Q(exam_type=''))
-
         keyword = p.get('keyword')
         if keyword:
             qs = qs.filter(name__icontains=keyword)
@@ -51,7 +46,11 @@ class ProductListView(BaseWorkflowView, generics.ListCreateAPIView):
         province = normalize_province(self.request.query_params.get('province'))
         if province:
             rows = [p for p in rows if province in (p.provinces or [])]
+        # 考试类型多选后是 JSONField，过滤同样放应用层（与省份一致的取舍）。
+        # 口径变化：产品不再有「不限」，因此**只返回明确包含该类型的产品**。
         exam_type = (self.request.query_params.get('exam_type') or '').strip().upper()
+        if exam_type:
+            rows = [p for p in rows if exam_type in (p.exam_types or [])]
         data = self.get_serializer(
             rows,
             many=True,
