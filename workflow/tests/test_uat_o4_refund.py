@@ -188,3 +188,55 @@ class PaymentRefundTest(APITestCase):
         order.refresh_from_db()
         self.assertEqual(order.paid_amount, Decimal('1200.00'))
         self.assertEqual(order.payment_status, 'PD')
+
+class OrderDetailPaymentStructureTest(APITestCase):
+    """订单详情的嵌套 payments 必须带退款标识（前端订单详情页的唯一数据来源）"""
+
+    def setUp(self):
+        # 自给数据：Student.consultant 可为空（SET_NULL），因此不依赖任何种子账号
+        self.student = Student.objects.create(
+            name='详情结构测试考生',
+            gender='M',
+            mobile='13900139002',
+            wechat='detail_struct_wx',
+            admission_year=2024,
+            exam_type='GK',
+            candidate_type='WL',
+            optional_subjects='CH,GE',
+            score='600',
+            rank='2000',
+            health_restrictions='无',
+            order_date=date.today(),
+        )
+        self.order = ServiceOrder.objects.create(
+            student=self.student,
+            total_amount=Decimal('1000.00'),
+            paid_amount=Decimal('0.00'),
+        )
+        self.payment = Payment.objects.create(
+            order=self.order,
+            amount=Decimal('1000.00'),
+            payment_method='WC',
+        )
+
+    def test_order_detail_payments_have_refund_fields(self):
+        data = ServiceOrder.get_cached(self.order.id)
+        self.assertTrue(data['payments'])
+        row = data['payments'][0]
+        self.assertIn('refund_of', row)
+        self.assertIn('refund_count', row)
+        self.assertIsNone(row['refund_of'])
+        self.assertEqual(row['refund_count'], 0)
+
+    def test_refund_row_flag_visible_in_order_detail(self):
+        refund = Payment.objects.create(
+            order=self.order,
+            amount=Decimal('-300.00'),
+            payment_method='WC',
+            refund_of=self.payment,
+        )
+        # 本类中尚未读过 get_cached，缓存为空，第一次读即重建，无需手工清缓存
+        data = ServiceOrder.get_cached(self.order.id)
+        rows = {r['id']: r for r in data['payments']}
+        self.assertEqual(rows[self.payment.id]['refund_count'], 1)
+        self.assertEqual(rows[refund.id]['refund_of'], self.payment.id)

@@ -119,8 +119,12 @@ class ServiceOrder(models.Model):
                         'transaction_id': p.transaction_id,
                         'pay_time': str(timezone.localtime(p.pay_time)) if p.pay_time else None,
                         'notes': p.notes,
+                        'refund_of': p.refund_of_id,
+                        'refund_count': p.refund_count,
                     }
-                    for p in order.payments.all()
+                    for p in order.payments.annotate(
+                        refund_count=models.Count('refunds')
+                    ).all()
                 ]
             }
 
