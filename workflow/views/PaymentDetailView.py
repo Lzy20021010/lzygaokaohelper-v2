@@ -84,6 +84,13 @@ class PaymentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
 
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
+
+        # T75：名下有退款的原笔不得再修改（否则退款对应的金额基准会被悄悄改掉）
+        if instance.refund_of_id is None and instance.refunds.exists():
+            return Response({
+                'success': False,
+                'message': '该支付记录已有退款记录，不能修改。如需更正，请先删除对应的退款记录。'
+            }, status=status.HTTP_400_BAD_REQUEST)
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)
@@ -127,12 +134,19 @@ class PaymentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
         payment_amount = instance.amount
         order_id = instance.order_id
 
+        # T75：删原笔时连带删退款。逐条调用 delete() 而不是只靠级联，
+        # 因为 Django Collector 级联删除不会触发子对象的 delete()，退款行的单条缓存会残留。
+        refunds = list(instance.refunds.all()) if instance.refund_of_id is None else []
+        for refund in refunds:
+            refund.delete()
+
         logger.debug("准备删除支付记录", extra={
             'payment_id': instance.id,
             'amount': payment_amount,
-            'order_id': order_id
+            'order_id': order_id,
+            'cascade_refund_count': len(refunds),
         })
-        
+
         self.perform_destroy(instance)
         
         # 从数据库重新获取订单并更新支付状态
@@ -157,7 +171,12 @@ class PaymentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
             'amount': payment_amount
         })
         
-        return Response({
-            'success': True,
-            'message': f'支付记录 (¥{payment_amount}) 删除成功，订单支付状态已更新'
-        }, status=status.HTTP_200_OK)
+        if refunds:
+            message = (
+                f'支付记录 (¥{payment_amount}) 及其 {len(refunds)} 笔退款记录已删除，'
+                f'订单支付状态已更新'
+            )
+        else:
+            message = f'支付记录 (¥{payment_amount}) 删除成功，订单支付状态已更新'
+
+        return Response({'success': True, 'message': message}, status=status.HTTP_200_OK)

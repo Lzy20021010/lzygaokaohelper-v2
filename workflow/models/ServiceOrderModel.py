@@ -261,6 +261,16 @@ class Payment(models.Model):
         verbose_name="备注"
     )
 
+    # 退款关联：退款记录指向它冲抵的那笔收款；收款行此字段为 NULL
+    refund_of = models.ForeignKey(
+        'self',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='refunds',
+        verbose_name="对应原支付记录"
+    )
+
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         self._clear_cache()
@@ -286,6 +296,10 @@ class Payment(models.Model):
         if hasattr(self, 'id') and self.id:
             cache_key = CacheManager.get_key('workflow', 'payment', self.id)
             CacheManager.delete(cache_key)
+
+            # 原笔被删时，名下退款子记录的单条缓存一并清（级联删除不走子对象 delete()）
+            for refund_id in self.refunds.values_list('id', flat=True):
+                CacheManager.delete(CacheManager.get_key('workflow', 'payment', refund_id))
         
         # 清除订单的支付列表缓存
         if hasattr(self, 'order_id') and self.order_id:
@@ -316,6 +330,8 @@ class Payment(models.Model):
                 'transaction_id': payment.transaction_id,
                 'pay_time': str(payment.pay_time) if payment.pay_time else None,
                 'notes': payment.notes,
+                'refund_of': payment.refund_of_id,
+                'refund_count': payment.refunds.count(),
             }
 
             # 使用模块默认超时时间
@@ -357,6 +373,9 @@ class Payment(models.Model):
             data = []
             return data
         
+        # T75：一次性 annotate 退款笔数，避免逐条 count 造成 N+1（必须放在全部 filter() 之后）
+        payments = payments.annotate(refund_count=models.Count('refunds'))
+
         data = [
             {
                 'id': p.id,
@@ -367,6 +386,8 @@ class Payment(models.Model):
                 'transaction_id': p.transaction_id,
                 'pay_time': str(p.pay_time) if p.pay_time else None,
                 'notes': p.notes,
+                'refund_of': p.refund_of_id,
+                'refund_count': p.refund_count,
             }
             for p in payments
         ]

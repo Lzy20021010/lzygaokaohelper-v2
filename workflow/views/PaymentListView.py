@@ -105,8 +105,10 @@ class PaymentListView(BaseWorkflowView, generics.ListCreateAPIView):
                 'message': '订单不存在'
             }, status=status.HTTP_404_NOT_FOUND)
 
-        # WF-CONTRACT-20261007-src(W-3): 已付清（PD）订单不允许再新增支付记录
-        if order.payment_status == 'PD':
+        # WF-CONTRACT-20261007-src(W-3): 已付清（PD）订单不允许再新增收款
+        # T75（2026-11-18）：退款是已付清订单的正常诉求，带 refund_of 时放行
+        is_refund = bool(request.data.get('refund_of'))
+        if order.payment_status == 'PD' and not is_refund:
             logger.warning("订单已付清，拒绝新增支付记录", extra={
                 'user_id': request.user.id if request.user.is_authenticated else None,
                 'role': getattr(request.user, 'role', None),

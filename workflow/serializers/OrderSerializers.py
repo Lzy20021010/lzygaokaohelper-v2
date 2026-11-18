@@ -1,4 +1,5 @@
 from django.utils import timezone
+from django.db.models import Sum
 from rest_framework import serializers
 from ..models import ServiceOrder, Payment
 
@@ -6,11 +7,39 @@ from ..models import ServiceOrder, Payment
 class PaymentSerializer(serializers.ModelSerializer):
     payment_method_display = serializers.CharField(source='get_payment_method_display', read_only=True)
     order_id = serializers.IntegerField(source='order.id', read_only=True)
+    refund_count = serializers.IntegerField(source='refunds.count', read_only=True)
 
     class Meta:
         model = Payment
         fields = '__all__'
-        read_only_fields = ['id', 'pay_time', 'payment_method_display', 'order_id']
+        read_only_fields = [
+            'id', 'pay_time', 'payment_method_display', 'order_id',
+            'refund_of', 'refund_count',
+        ]
+
+    def validate(self, attrs):
+        instance = self.instance
+        # 收款行：允许改（「有退款的原笔不得修改」由视图层拦，见 3.4）
+        if instance is None or instance.refund_of_id is None:
+            return attrs
+
+        # 退款行：金额必须仍为负，且不得超出所属原笔的可退余额
+        amount = attrs.get('amount', instance.amount)
+        if amount is None or amount >= 0:
+            raise serializers.ValidationError({'amount': '退款金额必须为负数。'})
+
+        parent = instance.refund_of
+        refunded = parent.refunds.exclude(pk=instance.pk).aggregate(
+            total=Sum('amount')
+        )['total'] or 0
+        available = parent.amount + refunded
+        if abs(amount) > available:
+            raise serializers.ValidationError({
+                'amount': f'该笔支付最多还能退 ¥{available:.2f}。'
+            })
+
+        attrs['payment_method'] = parent.payment_method
+        return attrs
 
     def create(self, validated_data):
         payment = Payment.objects.create(**validated_data)
@@ -27,26 +56,71 @@ class PaymentCreateSerializer(serializers.ModelSerializer):
         required=False,
         write_only=True
     )
-    
+    # 退款时必填：指向本次退的是哪一笔收款
+    refund_of = serializers.PrimaryKeyRelatedField(
+        queryset=Payment.objects.all(),
+        required=False,
+        allow_null=True,
+        write_only=True
+    )
+
     class Meta:
         model = Payment
-        fields = ['order', 'amount', 'payment_method', 'transaction_id', 'notes']
+        fields = ['order', 'amount', 'payment_method', 'transaction_id', 'notes', 'refund_of']
         extra_kwargs = {
             'amount': {'required': True},
-            'payment_method': {'required': True},
+            # 退款模式下支付方式由后端沿用原笔，故此处不再强制必填，由 validate 兜底
+            'payment_method': {'required': False},
             'order': {'required': False}  # order字段不是必需的，会在视图层设置
         }
 
-    def validate_amount(self, value):
-        if value <= 0:
-            raise serializers.ValidationError("支付金额必须大于0")
-        return value
-    
+    def validate(self, attrs):
+        order = attrs.get('order')
+        amount = attrs.get('amount')
+        refund_of = attrs.get('refund_of')
+
+        # ---------- 收款 ----------
+        if refund_of is None:
+            if amount is None or amount <= 0:
+                raise serializers.ValidationError({'amount': '支付金额必须大于0'})
+            if not attrs.get('payment_method'):
+                raise serializers.ValidationError({'payment_method': '请选择支付方式。'})
+            # 收款后不得超付；退款不受此限
+            if order is not None:
+                total_paid = order.payments.aggregate(total=Sum('amount'))['total'] or 0
+                if total_paid + amount > order.total_amount:
+                    raise serializers.ValidationError({
+                        'amount': (
+                            f'本次收款后已付金额将变为 ¥{total_paid + amount:.2f}，'
+                            f'超过订单总额 ¥{order.total_amount:.2f}，请核对收款金额。'
+                        )
+                    })
+            return attrs
+
+        # ---------- 退款 ----------
+        if amount is None or amount >= 0:
+            raise serializers.ValidationError({'amount': '退款金额必须为负数。'})
+        if refund_of.refund_of_id is not None:
+            raise serializers.ValidationError({'refund_of': '该记录本身就是退款，不能对它再发起退款。'})
+        if order is not None and refund_of.order_id != order.id:
+            raise serializers.ValidationError({'refund_of': '只能对本订单的支付记录发起退款。'})
+
+        refunded = refund_of.refunds.aggregate(total=Sum('amount'))['total'] or 0
+        available = refund_of.amount + refunded      # 已退为负，此处即「还能退多少」
+        if abs(amount) > available:
+            raise serializers.ValidationError({
+                'amount': f'该笔支付最多还能退 ¥{available:.2f}。'
+            })
+
+        # 口径⑤：支付方式一律沿用原笔，前端传什么都不采信
+        attrs['payment_method'] = refund_of.payment_method
+        return attrs
+
     def create(self, validated_data):
         # 确保order字段存在
         if 'order' not in validated_data:
             raise serializers.ValidationError({'order': '订单信息不能为空'})
-        
+
         payment = Payment.objects.create(**validated_data)
         # 自动设置支付时间
         if not payment.pay_time:
