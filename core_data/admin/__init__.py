@@ -5,6 +5,7 @@ from .MajorCatalogAdmin import MajorCatalogAdmin
 from .AdmissionCodeAdmin import AdmissionCodeAdmin
 from .AdmissionMajorCodeAdmin import AdmissionMajorCodeAdmin
 from .AdmissionDataAdmin import AdmissionDataAdmin
+from .ScoreRankTableAdmin import ScoreRankTableAdmin
 from ..models import *
 
 # 站点名称
@@ -18,3 +19,4 @@ admin.site.register(MajorCatalog,MajorCatalogAdmin)
 admin.site.register(AdmissionCode,AdmissionCodeAdmin)
 admin.site.register(AdmissionMajorCode,AdmissionMajorCodeAdmin)
 admin.site.register(AdmissionData, AdmissionDataAdmin)
+admin.site.register(ScoreRankTable,ScoreRankTableAdmin)

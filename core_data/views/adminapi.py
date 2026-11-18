@@ -2,7 +2,9 @@ from core_data.models import *
 from common.utils.CacheManager import CacheManager
 from django.http import JsonResponse
 import logging
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, authentication_classes
+from rest_framework.authentication import SessionAuthentication
+from user_role.authentication import BearerTokenAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db.models import Q
@@ -11,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@authentication_classes([BearerTokenAuthentication, SessionAuthentication])
 def unified_university_api(request):
     exam_type = request.GET.get('exam_type')
     region = request.GET.get('region')
@@ -137,6 +140,7 @@ def unified_university_api(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@authentication_classes([BearerTokenAuthentication, SessionAuthentication])
 def get_candidate_types(request):
     admission_code_id = request.GET.get('admission_code_id')
     
@@ -168,6 +172,7 @@ def get_candidate_types(request):
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
+@authentication_classes([BearerTokenAuthentication, SessionAuthentication])
 def get_admission_codes(request):
     admission_year = request.GET.get('admission_year')
     exam_type = request.GET.get('exam_type')
