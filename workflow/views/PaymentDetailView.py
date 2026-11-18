@@ -92,9 +92,21 @@ class PaymentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
                 'message': '该支付记录已有退款记录，不能修改。如需更正，请先删除对应的退款记录。'
             }, status=status.HTTP_400_BAD_REQUEST)
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
-        serializer.is_valid(raise_exception=True)
+        if not serializer.is_valid():
+            # 前端拦截器只认 message／error／detail，把首条原因提到 message，保证能弹出来
+            first_message = ''
+            for value in serializer.errors.values():
+                if isinstance(value, (list, tuple)) and value:
+                    first_message = str(value[0])
+                else:
+                    first_message = str(value)
+                break
+            return Response({
+                'success': False,
+                'message': first_message or '支付记录更新失败',
+                'errors': serializer.errors,
+            }, status=status.HTTP_400_BAD_REQUEST)
         self.perform_update(serializer)
-
         logger.info("支付记录更新成功", extra={
             'payment_id': instance.id,
             'order_id': instance.order_id,
@@ -131,20 +143,25 @@ class PaymentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
             }, status=status.HTTP_403_FORBIDDEN)
 
         instance = self.get_object()
+
+        # 名下有退款的原笔不得删除（Lzy 11-18 16:18 裁定，旧「删原笔连带删退款」作废）。
+        # refund_of 是 on_delete=CASCADE，只删代码不加拦截会被数据库静默带走退款行。
+        if instance.refund_of_id is None and instance.refunds.exists():
+            return Response({
+                'success': False,
+                'message': (
+                    f'该支付记录已有 {instance.refunds.count()} 笔退款记录，不能删除。'
+                    f'如需删除，请先删除对应的退款记录。'
+                )
+            }, status=status.HTTP_400_BAD_REQUEST)
+
         payment_amount = instance.amount
         order_id = instance.order_id
-
-        # T75：删原笔时连带删退款。逐条调用 delete() 而不是只靠级联，
-        # 因为 Django Collector 级联删除不会触发子对象的 delete()，退款行的单条缓存会残留。
-        refunds = list(instance.refunds.all()) if instance.refund_of_id is None else []
-        for refund in refunds:
-            refund.delete()
 
         logger.debug("准备删除支付记录", extra={
             'payment_id': instance.id,
             'amount': payment_amount,
             'order_id': order_id,
-            'cascade_refund_count': len(refunds),
         })
 
         self.perform_destroy(instance)
@@ -171,12 +188,6 @@ class PaymentDetailView(BaseWorkflowView, generics.RetrieveUpdateDestroyAPIView)
             'amount': payment_amount
         })
         
-        if refunds:
-            message = (
-                f'支付记录 (¥{payment_amount}) 及其 {len(refunds)} 笔退款记录已删除，'
-                f'订单支付状态已更新'
-            )
-        else:
-            message = f'支付记录 (¥{payment_amount}) 删除成功，订单支付状态已更新'
+        message = f'支付记录 (¥{payment_amount}) 删除成功，订单支付状态已更新'
 
         return Response({'success': True, 'message': message}, status=status.HTTP_200_OK)

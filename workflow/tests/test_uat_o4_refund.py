@@ -136,25 +136,48 @@ class PaymentRefundTest(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('已有退款记录', response.data['message'])
 
-    # 7. 删除原笔连带删除退款，订单已付重算
-    def test_delete_parent_cascades_refunds(self):
+    # 7. 名下有退款的原笔不得删除（16:18 裁定；旧「级联删除」口径作废）
+    def test_delete_parent_with_refund_rejected(self):
         refund = Payment.objects.create(
             order=self.order,
             amount=Decimal('-100.00'),
             payment_method='WC',
             refund_of=self.payment,
-            notes='T75 连带删除退款'
+            notes='有退款的原笔'
         )
 
         response = self.client.delete(f'/workflow/api/payments/{self.payment.id}/')
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertFalse(Payment.objects.filter(pk=self.payment.id).exists())
-        self.assertFalse(Payment.objects.filter(pk=refund.id).exists())
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(response.data['success'])
+        self.assertIn('不能删除', response.data['message'])
+        # 原笔与退款都必须还在
+        self.assertTrue(Payment.objects.filter(pk=self.payment.id).exists())
+        self.assertTrue(Payment.objects.filter(pk=refund.id).exists())
 
-        self.order.refresh_from_db()
-        self.assertEqual(self.order.paid_amount, Decimal('0.00'))
-        self.assertEqual(self.order.payment_status, 'UP')
+    # 7b. 删除退款记录本身仍允许，删除后原笔解锁
+    def test_delete_refund_row_allowed_and_unlocks_parent(self):
+        refund = Payment.objects.create(
+            order=self.order,
+            amount=Decimal('-100.00'),
+            payment_method='WC',
+            refund_of=self.payment,
+            notes='待删除的退款'
+        )
+
+        response = self.client.delete(f'/workflow/api/payments/{refund.id}/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(Payment.objects.filter(pk=refund.id).exists())
+        self.assertTrue(Payment.objects.filter(pk=self.payment.id).exists())
+
+        # 原笔名下已无退款 ⇒ 重新可编辑
+        patch = self.client.patch(
+            f'/workflow/api/payments/{self.payment.id}/',
+            {'notes': '退款删除后允许修改'},
+            format='json',
+        )
+        self.assertEqual(patch.status_code, status.HTTP_200_OK)
 
     # 8. 新增收款超付 -> 400；恰好等于总额 -> 201
     def test_new_payment_overpay_rejected_exact_allowed(self):

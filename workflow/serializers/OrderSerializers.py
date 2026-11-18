@@ -19,10 +19,27 @@ class PaymentSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         instance = self.instance
-        # 收款行：允许改（「有退款的原笔不得修改」由视图层拦，见 3.4）
-        if instance is None or instance.refund_of_id is None:
-            return attrs
 
+        # 收款行：金额必须为正；且不得因本次修改使已付金额增加并超过订单总额
+        # 与新增收款同口径（见 PaymentCreateSerializer.validate）
+        if instance is None or instance.refund_of_id is None:
+            if instance is not None:
+                new_amount = attrs.get('amount', instance.amount)
+                if new_amount is not None and new_amount <= 0:
+                    raise serializers.ValidationError({'amount': '收款金额必须大于0'})
+                if new_amount is not None and new_amount != instance.amount:
+                    order = instance.order
+                    total_paid = order.payments.aggregate(total=Sum('amount'))['total'] or 0
+                    new_total = total_paid - instance.amount + new_amount
+                    # 历史超付态（总额被改小造成）只允许往下调，不锁死
+                    if new_total > order.total_amount and new_total >= total_paid:
+                        raise serializers.ValidationError({
+                            'amount': (
+                                f'本次修改后已付金额将变为 ¥{new_total:.2f}，'
+                                f'超过订单总额 ¥{order.total_amount:.2f}，请核对收款金额。'
+                            )
+                        })
+            return attrs
         # 退款行：金额必须仍为负，且不得超出所属原笔的可退余额
         amount = attrs.get('amount', instance.amount)
         if amount is None or amount >= 0:
