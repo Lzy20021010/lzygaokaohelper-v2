@@ -1,3 +1,4 @@
+from django.utils import timezone
 from common.utils.CacheManager import CacheManager
 from django.db import models
 from django.core.exceptions import ValidationError
@@ -556,7 +557,7 @@ class StudentProfile(models.Model):
                 'preferences': profile.preferences,
                 'geo_recommendations': profile.geo_recommendations,
                 'notes': profile.notes,
-                'created_at': str(profile.created_at) if profile.created_at else None,
+                'created_at': str(timezone.localtime(profile.created_at)) if profile.created_at else None,
             }
 
             # 使用模块默认超时时间
@@ -595,7 +596,7 @@ class StudentProfile(models.Model):
                 'preferences': profile.preferences,
                 'geo_recommendations': profile.geo_recommendations,
                 'notes': profile.notes,
-                'created_at': str(profile.created_at) if profile.created_at else None,
+                'created_at': str(timezone.localtime(profile.created_at)) if profile.created_at else None,
             }
             
             # 写入缓存
