@@ -52,3 +52,15 @@ class ScoreRankTableResource(resources.ModelResource):
             row['province'] = code
             if '省份' in row:
                 row['省份'] = code
+
+        # import_export 不调 full_clean，choices 不生效 ⇒ 标签映射 + 闭集校验
+        batch_raw = row.get('batch_line')
+        if batch_raw is None or batch_raw == '':
+            batch_raw = row.get('批次线标记')
+        if batch_raw:
+            mapped = {'本科批控制线': 'BK', '专科批控制线': 'ZK'}.get(batch_raw, batch_raw)
+            if mapped not in ('', 'BK', 'ZK'):
+                raise ValueError('批次线标记须为 BK／ZK 或空')
+            row['batch_line'] = mapped
+            if '批次线标记' in row:
+                row['批次线标记'] = mapped

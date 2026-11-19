@@ -56,8 +56,8 @@ class UatIDepLinkageTest(TestCase):
     def setUpTestData(cls):
         super().setUpTestData()
         rows = [
-            (2025, 215, T_SRC_2025, ''), (2025, 441, BENKE_2025, 'benke'), (2025, 688, 58, ''),
-            (2026, 220, T_2026, ''), (2026, 445, BENKE_2026, 'benke'), (2026, 690, 55, ''),
+            (2025, 215, T_SRC_2025, ''), (2025, 441, BENKE_2025, 'BK'), (2025, 688, 58, ''),
+            (2026, 220, T_2026, ''), (2026, 445, BENKE_2026, 'BK'), (2026, 690, 55, ''),
         ]
         ScoreRankTable.objects.bulk_create([
             ScoreRankTable(province='FJ', exam_type=EXAM, candidate_type=CT,

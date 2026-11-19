@@ -17,12 +17,12 @@ class DemandAnalysisRequestSerializer(serializers.Serializer):
         max_value=2035,
         help_text="招生年份（可选，不填则自动识别）"
     )
-    batch = serializers.CharField(required=False, default='JC', help_text="报考批次：JC（本科批暂未开放）")
+    batch = serializers.CharField(required=False, default='ZK', help_text="报考批次：BK 本科批／ZK 专科批（ZT 专科提前批由计划侧标记，当前不作为分析入口）")
     force = serializers.BooleanField(required=False, default=False,
                                      help_text="主动重跑：跳过需求分析结果缓存")
 
     def validate_batch(self, value):
-        if value != 'JC':
+        if value != 'ZK':
             raise serializers.ValidationError('本科批暂未开放，当前仅支持专科批')
         return value
 

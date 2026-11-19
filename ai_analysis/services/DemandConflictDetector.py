@@ -61,7 +61,7 @@ def _detect(student, preferences, original_text=''):
 
     # —— M2 分数 vs 报考批次（GK 且低于本科线−20，且需求明确要求本科批）——
     if br and getattr(student, 'exam_type', None) == 'GK' \
-            and br.get('benke_line') is not None and 'UG' not in br.get('computed', []) \
+            and br.get('benke_line') is not None and 'BK' not in br.get('computed', []) \
             and _wants_benke_batch(original_text):
         out.append({
             'code': 'M2', 'level': LEVEL_WARN,
@@ -80,7 +80,7 @@ def _detect(student, preferences, original_text=''):
 
     # —— M4 本科批意图 vs 批次资格（school_level 是院校属性，不作判据）——
     if br and _wants_benke_batch(original_text) \
-            and br.get('benke_line') is not None and 'UG' not in br.get('computed', []):
+            and br.get('benke_line') is not None and 'BK' not in br.get('computed', []):
         out.append({
             'code': 'M4', 'level': LEVEL_WARN,
             'message': '需求要求本科批，但考生分数不具备本科批资格（本科线 %s）'

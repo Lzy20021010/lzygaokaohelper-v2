@@ -124,7 +124,7 @@ class ExamParamCalculator:
         """本科线标记行 (score, cumulative)；未标记返回 None。"""
         return (ScoreRankTable.objects
                 .filter(province=province, exam_type=exam_type, candidate_type=candidate_type,
-                        admission_year=year, batch_line='benke')
+                        admission_year=year, batch_line='BK')
                 .values_list('score', 'cumulative').first())
 
     # ---------- UAT-M：公办三线（常规 / 实际最低 / 历史最低参考） ----------

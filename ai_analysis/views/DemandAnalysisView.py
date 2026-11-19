@@ -73,7 +73,7 @@ class DemandAnalysisView(BaseAIAnalysisView, APIView):
         student_id = serializer.validated_data['student_id']
         text = serializer.validated_data['text']
         admission_year = serializer.validated_data.get('admission_year')
-        batch = serializer.validated_data.get('batch') or 'JC'
+        batch = serializer.validated_data.get('batch') or 'ZK'
         force = bool(serializer.validated_data.get('force', False))
         
         logger.debug("开始处理需求分析", extra={

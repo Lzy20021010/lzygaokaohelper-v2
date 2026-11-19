@@ -113,8 +113,8 @@ def main():
     assert sa == sb, '判据11: 两次 derive 应逐字一致（除 generated_at）'
 
     print('\n---------- 附加：§8-3 batch_line 标记行数 / §8-6 k diag ----------')
-    n_benke = ScoreRankTable.objects.filter(batch_line='benke').count()
-    print('  batch_line="benke" 标记行数 =', n_benke)
+    n_benke = ScoreRankTable.objects.filter(batch_line='BK').count()
+    print('  batch_line="BK" 标记行数 =', n_benke)
     print('  GK WL 2025->2024 diag =', json.dumps(a['diag'], ensure_ascii=False, sort_keys=True))
     print('\n========== 探针完成（全程只读） ==========')
 

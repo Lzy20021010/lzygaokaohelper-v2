@@ -228,7 +228,7 @@ class QwenDemandAnalyzer:
             return None
 
     def analyze_and_save(self, student_id: int, text: str, admission_year: int = None,
-                         batch: str = 'JC') -> Dict:
+                         batch: str = 'ZK') -> Dict:
         """
         分析需求并保存到 StudentProfile
         
@@ -305,7 +305,7 @@ class QwenDemandAnalyzer:
         })
         return preferences
 
-    def _generate_cache_key(self, text: str, admission_year: int = None, batch: str = 'JC', student_id: int = None) -> str:
+    def _generate_cache_key(self, text: str, admission_year: int = None, batch: str = 'ZK', student_id: int = None) -> str:
         """
         生成分析结果的缓存键
         
@@ -326,7 +326,7 @@ class QwenDemandAnalyzer:
         return cache_key
 
     # 调用阿里云百炼 API
-    def _call_qwen_api(self, text: str, admission_year: int, batch: str = 'JC', student_id: int = None) -> Dict:
+    def _call_qwen_api(self, text: str, admission_year: int, batch: str = 'ZK', student_id: int = None) -> Dict:
         """
         调用通义千问 API 进行需求分析
         
@@ -421,7 +421,7 @@ class QwenDemandAnalyzer:
                     })
 
     # 构建 Prompt 模板（使用 2 字符代码，根据年份动态调整）
-    def _build_prompt(self, text: str, admission_year: int, batch: str = 'JC') -> str:
+    def _build_prompt(self, text: str, admission_year: int, batch: str = 'ZK') -> str:
         """
         构建发送给 Qwen 模型的 Prompt
         
@@ -465,9 +465,10 @@ class QwenDemandAnalyzer:
                 catalog_lines.append('  ▸%s：%s' % (sub, '、'.join(names)))
         major_catalog = '\n'.join(catalog_lines)
 
-        batch_label = '专科批' if batch == 'JC' else '本科批'
+        BATCH_LABELS = {'BK': '本科批', 'ZK': '专科批', 'ZT': '专科提前批'}
+        batch_label = BATCH_LABELS.get(batch, '专科批')
         batch_note = ('只能取自《职业教育专业目录（2021年版）》高等职业教育专业目录'
-                      if batch == 'JC' else '本科目录尚未导入，专业名按本科通用名称填写，不做目录校验')
+                      if batch in ('ZK', 'ZT') else '本科目录尚未导入，专业名按本科通用名称填写，不做目录校验')
 
         prompt = render("demand.analysis.user", {
             "text": text,
@@ -490,7 +491,7 @@ class QwenDemandAnalyzer:
 
     # 解析 API 响应
     def _parse_response(self, response_text: str, original_text: str, admission_year: int,
-                        batch: str = 'JC', student_id: int = None) -> Dict:
+                        batch: str = 'ZK', student_id: int = None) -> Dict:
         """
         解析通义千问 API 返回的响应文本
         
@@ -547,7 +548,7 @@ class QwenDemandAnalyzer:
 
     # 验证数据并增强
     def _validate_and_enhance_data(self, preferences: Dict, original_text: str, admission_year: int,
-                                   batch: str = 'JC', student_id: int = None) -> Dict:
+                                   batch: str = 'ZK', student_id: int = None) -> Dict:
         """
         对 AI 解析结果进行验证和增强处理
         

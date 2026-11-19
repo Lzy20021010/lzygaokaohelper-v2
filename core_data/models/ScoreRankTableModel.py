@@ -21,8 +21,8 @@ class ScoreRankTable(models.Model):
     # ⇒ 批次线与该年一分一段表【同源同表】：分数＝该行 score，位次＝该行 cumulative，不存在第二份数据源。
     BATCH_LINE_CHOICES = [
         ('', '非批次线'),
-        ('benke', '本科批控制线'),
-        ('zhuanke', '专科批控制线'),
+        ('BK', '本科批控制线'),
+        ('ZK', '专科批控制线'),
     ]
 
     province = models.CharField(max_length=2, choices=PROVINCE_CHOICES, default='FJ', verbose_name="省份")

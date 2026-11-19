@@ -145,7 +145,7 @@ def migrate_one(pref, idx):
     }
     meta = dict(pref.get('metadata') or {})
     if meta:
-        meta.setdefault('batch', 'JC')       # 存量 metadata 全无 batch 键
+        meta.setdefault('batch', 'ZK')       # 存量 metadata 全无 batch 键
         new_pref['metadata'] = meta
 
     return new_pref, {'forced': forced, 'dropped': dropped,

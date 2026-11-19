@@ -42,11 +42,11 @@ class UatMPubRankTest(TestCase):
             (2023, 200, 165202, ''),        # T(2023)
             (2023, 351, RANK_351, ''),
             (2023, 370, RANK_370, ''),
-            (2023, 431, BENKE_2023, 'benke'),
+            (2023, 431, BENKE_2023, 'BK'),
             (2024, 200, 180574, ''),
-            (2024, 449, BENKE_2024, 'benke'),
+            (2024, 449, BENKE_2024, 'BK'),
             (2026, 220, 200000, ''),
-            (2026, 445, 120000, 'benke'),   # 有本科线、无招生计划 ⇒ T4 降级
+            (2026, 445, 120000, 'BK'),   # 有本科线、无招生计划 ⇒ T4 降级
         ]
         ScoreRankTable.objects.bulk_create([
             ScoreRankTable(province='FJ', exam_type=E, candidate_type=C,

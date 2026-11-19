@@ -70,7 +70,7 @@ class DemandAnalysisDispatcher:
             stats['avg_duration'] = 0.0
         return stats
     
-    def analyze(self, student_id: int, text: str, admission_year: int = None, batch: str = 'JC',
+    def analyze(self, student_id: int, text: str, admission_year: int = None, batch: str = 'ZK',
                 force: bool = False) -> Dict:
         """
         智能分析入口方法
@@ -229,7 +229,7 @@ class DemandAnalysisDispatcher:
         
         return results
     
-    def _try_qwen_analysis(self, student_id: int, text: str, admission_year: int, batch: str = 'JC') -> Optional[Dict]:
+    def _try_qwen_analysis(self, student_id: int, text: str, admission_year: int, batch: str = 'ZK') -> Optional[Dict]:
         # 尝试使用 Qwen API 分析
         if not self.qwen_analyzer:
             raise Exception("Qwen分析器不可用")
@@ -240,7 +240,7 @@ class DemandAnalysisDispatcher:
         
         return self.qwen_analyzer.analyze_and_save(student_id, text, admission_year, batch)
     
-    def _analyze_with_rule(self, text: str, student_id: int, admission_year: int, batch: str = 'JC') -> Dict:
+    def _analyze_with_rule(self, text: str, student_id: int, admission_year: int, batch: str = 'ZK') -> Dict:
         """
         使用纯规则引擎分析（保底策略）
         
@@ -412,7 +412,7 @@ class DemandAnalysisDispatcher:
         return int(m.group(1)) if m else None
 
     # 生成统一的缓存键
-    def _generate_unified_cache_key(self, text: str, admission_year: int, strategy: str, batch: str = 'JC', student_id: int = None) -> str:
+    def _generate_unified_cache_key(self, text: str, admission_year: int, strategy: str, batch: str = 'ZK', student_id: int = None) -> str:
         text_hash = hashlib.md5(text.encode('utf-8')).hexdigest()
         year_suffix = f':{admission_year}' if admission_year else ''
         # 🔴 Q-14：analyze() 命中缓存会直接 return cached_result['result']，

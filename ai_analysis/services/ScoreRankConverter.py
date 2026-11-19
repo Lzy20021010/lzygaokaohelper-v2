@@ -116,7 +116,7 @@ class ScoreRankConverter:
         """本科线位次 = 该年「本科批控制线」标记行在一分一段表中的 cumulative。
 
         🔴 本科线分数【不落 settings、不落常量】（词 v2 修订）：它由省考试院公布，导入/标记时写在
-           ScoreRankTable.batch_line 字段上（值 'benke'），与该年一分一段表同源同表。
+           ScoreRankTable.batch_line 字段上（值 'BK'），与该年一分一段表同源同表。
         未标记 ⇒ None（调用方降级为「仅专科计划增量」并记 stats['no_batch_line']）。
         """
         from core_data.models import ScoreRankTable as _SRT
@@ -125,7 +125,7 @@ class ScoreRankConverter:
             return cls._plan_cache[key]
         row = (_SRT.objects
                .filter(province=province, exam_type=exam_type, candidate_type=candidate_type,
-                       admission_year=year, batch_line='benke')
+                       admission_year=year, batch_line='BK')
                .values_list('score', 'cumulative')
                .first())
         out = row[1] if row else None

@@ -54,7 +54,7 @@ def calc_ref_score(ref_rank, exam_type, candidate_type, data_year, province='FJ'
     VE 无一分一段表、ref_rank 为空、当年无分段表 ⇒ 返回 None（不编造）。
     🔴 越表尾（Lzy 2026-11-15 裁定）：折算后的位次超出当年一分一段表最大累计时，
       查表必然失败；此时**取当年专科批省控线分数**作为参考分，不再返回 None。
-      省控线与一分一段表同源同表（`ScoreRankTable` 的 `batch_line` 标记为 `zhuanke`），不引入第二数据源；
+      省控线与一分一段表同源同表（`ScoreRankTable` 的 `batch_line` 标记为 `'ZK'`），不引入第二数据源；
       未标记专科线 ⇒ 仍返回 None（不编造）。
     """
     if ref_rank is None or exam_type != 'GK' or data_year is None:
@@ -71,7 +71,7 @@ def calc_ref_score(ref_rank, exam_type, candidate_type, data_year, province='FJ'
         from core_data.models import ScoreRankTable
         line = (ScoreRankTable.objects
                 .filter(province=province, exam_type=exam_type, candidate_type=candidate_type,
-                        admission_year=data_year, batch_line='zhuanke')
+                        admission_year=data_year, batch_line='ZK')
                 .values_list('score', flat=True)
                 .first())
     except Exception:
