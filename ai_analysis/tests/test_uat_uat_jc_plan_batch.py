@@ -60,6 +60,6 @@ class JcPlanBatchTest(TestCase):
         # 未清缓存：仍返回旧值
         self.assertEqual(ScoreRankConverter._jc_plan_total('GK', 'WL', 2025), 100)
         self.assertNotIn(('jc', 'GK', 'WL', 2025), ScoreRankConverter._plan_cache)
-        self.assertIn(('jc2', 'GK', 'WL', 2025), ScoreRankConverter._plan_cache)
+        self.assertIn(('jc2', 'FJ', 'GK', 'WL', 2025), ScoreRankConverter._plan_cache)
         ScoreRankConverter.clear_cache()
         self.assertEqual(ScoreRankConverter._jc_plan_total('GK', 'WL', 2025), 200)
