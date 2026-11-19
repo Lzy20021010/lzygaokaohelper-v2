@@ -16,8 +16,9 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from core_data.models import ScoreRankTable
+from common.province import PROVINCE_CODES
 
-PROVINCE_DEFAULT = '福建'
+PROVINCE_DEFAULT = ScoreRankTable.PROVINCE_DEFAULT
 EXAM_TYPE_DEFAULT = 'GK'          # BC-1：VE 官方不提供一分一段表
 KINDS = (('benke', '本科批控制线'), ('zhuanke', '专科批控制线'))
 
@@ -30,7 +31,7 @@ class Command(BaseCommand):
         parser.add_argument('--candidate-type', type=str, required=True, help='考生类别（WL／LS）')
         parser.add_argument('--benke', type=int, default=None, help='本科批控制线分数')
         parser.add_argument('--zhuanke', type=int, default=None, help='专科批控制线分数')
-        parser.add_argument('--province', type=str, default=PROVINCE_DEFAULT, help='省份（默认福建）')
+        parser.add_argument('--province', type=str, choices=PROVINCE_CODES, default=PROVINCE_DEFAULT, help='省份（两位缩略名，默认 FJ）')
         parser.add_argument('--exam-type', type=str, default=EXAM_TYPE_DEFAULT, help='考试类型（默认 GK）')
         parser.add_argument('--dry-run', action='store_true', help='只打印将要标记的行，不写库')
 

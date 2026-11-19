@@ -215,6 +215,7 @@ def rank_recommend(request):
             back_score = student_score
             if exam_type != 'VE' and back_score is not None:
                 converted = ScoreRankTable.objects.filter(
+                    province=getattr(student, 'exam_province', None) or 'FJ',
                     exam_type=exam_type,
                     candidate_type=candidate_type,
                     admission_year=getattr(student, 'admission_year', None),

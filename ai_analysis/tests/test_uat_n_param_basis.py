@@ -53,7 +53,7 @@ class UatNParamBasisTest(TestCase):
     # ---------- 造数 ----------
     def _seed_rank(self, year, score, cumulative, benke=False):
         ScoreRankTable.objects.create(
-            province='福建', exam_type=E, candidate_type=C, admission_year=year,
+            province='FJ', exam_type=E, candidate_type=C, admission_year=year,
             score=score, count=None, cumulative=cumulative, source='official',
             remark='__TMP_UAT-N', batch_line='benke' if benke else '')
         ScoreRankConverter.clear_cache()

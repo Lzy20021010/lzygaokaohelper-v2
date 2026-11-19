@@ -442,7 +442,8 @@ class HungarianPlanGenerator:
         score = GradientCalculator._parse_score(getattr(student, "score", None))
         if year is not None and score is not None:
             r2 = ScoreRankConverter.score_to_rank(int(score), student.exam_type,
-                                                 student.candidate_type, year)
+                                                 student.candidate_type, year,
+                                                 province=student.exam_province)
             if r2 is not None:
                 return r2, "converted"
         return None, "none"
@@ -466,7 +467,7 @@ class HungarianPlanGenerator:
         return ScoreRankConverter.rank_to_score(R, student.exam_type,
                                                student.candidate_type, int(t),
                                                from_year=self._student_year(student),  # 🔴 报考年
-                                               k_override=k)
+                                               k_override=k, province=student.exam_province)
 
     # ---------- M4-3-OC-2：档位锚点（tier）／分位定档／反推 DeltaSafeMin ----------
     # 🔴 词 §2：两个「档」不得混用——gradient＝冲/稳/保（候选相对考生的难度）；

@@ -60,7 +60,7 @@ class UatIDepLinkageTest(TestCase):
             (2026, 220, T_2026, ''), (2026, 445, BENKE_2026, 'benke'), (2026, 690, 55, ''),
         ]
         ScoreRankTable.objects.bulk_create([
-            ScoreRankTable(province='福建', exam_type=EXAM, candidate_type=CT,
+            ScoreRankTable(province='FJ', exam_type=EXAM, candidate_type=CT,
                            admission_year=y, score=s, count=None, cumulative=c,
                            source='official', remark='_TMP_UAT-I 联动测试种子', batch_line=bl)
             for (y, s, c, bl) in rows

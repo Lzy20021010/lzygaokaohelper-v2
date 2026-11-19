@@ -81,7 +81,7 @@ def seed_tables(candidate_types=('WL', 'GS')):
         for ct in candidate_types:
             for score in range(200, 701, 5):
                 rows.append(ScoreRankTable(
-                    province='福建', exam_type='GK', candidate_type=ct, admission_year=y,
+                    province='FJ', exam_type='GK', candidate_type=ct, admission_year=y,
                     score=score, count=100, cumulative=(700 - score) * 100 + (y - 2020) * 800,
                     source='test-seed', remark='M4-3-OC-2 等位分错位表'))
     ScoreRankConverter.clear_cache()

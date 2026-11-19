@@ -192,7 +192,7 @@ class GradientCalculator:
         return mode
 
     def _eq_for_year(self, student_rank, exam_type, ct, t, student_score, gap_mode,
-                     from_year=None, manual_eq=None):
+                     from_year=None, manual_eq=None, province='FJ'):
         """🔴 M4-GAP-1 §6：档位侧「取等位分的那一行」只在这里。
 
         'eq'  ⇒ 位次经目标年一分一段表换算成等效分（表缺失/位次超表尾 ⇒ None，交调用方按既有
@@ -213,7 +213,7 @@ class GradientCalculator:
         # M4-3-OC-9d：审定换算系数存在 ⇒ 传 k_override；否则 None ⇒ 完全退回自算 k_plan
         k = ScoreRankConverter.resolve_k(exam_type, ct, from_year)
         return ScoreRankConverter.rank_to_score(student_rank, exam_type, ct, t,
-                                                from_year=from_year, k_override=k)
+                                                from_year=from_year, k_override=k, province=province)
 
     def _identity_years(self, am, year, lookback):
         """G-4：同大学×同专业目录×同类别×同考试类型、早于目标年的最近 lookback 个不同年份（不限 direction）。"""
@@ -355,7 +355,8 @@ class GradientCalculator:
             student_score = self._parse_score(score)
         converted = False
         if student_rank is None and student_score is not None and ve_manual_eq is None:
-            student_rank = ScoreRankConverter.score_to_rank(int(student_score), exam_type, ct, year)
+            student_rank = ScoreRankConverter.score_to_rank(int(student_score), exam_type, ct, year,
+                                                            province=getattr(student, 'exam_province', None) or 'FJ')
             converted = student_rank is not None
         if student_rank is None and ve_manual_eq is None:
             return {
@@ -382,7 +383,8 @@ class GradientCalculator:
         for t in hist_years:
             # M4-GAP-1：换算走单点（'raw' ⇒ 原始分＝改动前数值；'eq' ⇒ 位次经 t 年表换算）
             eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode,
-                                   from_year=year, manual_eq=ve_manual_eq)
+                                   from_year=year, manual_eq=ve_manual_eq,
+                                   province=getattr(student, 'exam_province', None) or 'FJ')
             ref = self._year_lowest_ref(am, t)
             if eq is None or ref is None:
                 skipped_years.append(t)
@@ -414,7 +416,8 @@ class GradientCalculator:
                     parsed = [self._parse_score(v) for v in vals]
                     parsed = [v for v in parsed if v is not None]
                     eq = self._eq_for_year(student_rank, exam_type, ct, t, student_score, gap_mode,
-                                           from_year=year, manual_eq=ve_manual_eq)
+                                           from_year=year, manual_eq=ve_manual_eq,
+                                           province=getattr(student, 'exam_province', None) or 'FJ')
                     if not parsed or eq is None:
                         skipped_years.append(t)
                         continue

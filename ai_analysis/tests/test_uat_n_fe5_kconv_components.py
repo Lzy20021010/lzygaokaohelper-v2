@@ -31,7 +31,7 @@ BENKE, ZHUANKE = 0.049543, 0.080086
 def _fake_convert(stats_payload):
     def _inner(rank, exam_type, candidate_type, from_year, to_year,
                stats=None, k_override=None, dep_overrides=None,
-               plan_delta_override=None):
+               plan_delta_override=None, province='FJ'):
         if stats is not None:
             stats.update(stats_payload)
         return 1
@@ -126,7 +126,7 @@ class UatNFe5KconvComponentsTest(TestCase):
     # ---------- T5 审定分量触发联动（验 _LINK_DEPS） ----------
     def test_t5_review_component_triggers_linkage(self):
         ScoreRankTable.objects.create(
-            province='福建', exam_type=EXAM, candidate_type=CT, admission_year=REF,
+            province='FJ', exam_type=EXAM, candidate_type=CT, admission_year=REF,
             score=200, count=None, cumulative=100000, source='official',
             remark='_TMP_FE5 联动种子', batch_line='')
         ScoreRankConverter.clear_cache()

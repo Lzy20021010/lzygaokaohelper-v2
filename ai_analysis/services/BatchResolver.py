@@ -17,8 +17,9 @@ UG_GAP = 20            # 本科线下 20 分以内仍具本科批资格
 def _benke_line(student):
     """当年该科类本科批控制线（分）。查不到 ⇒ None（绝不就近取年、绝不猜）。"""
     from core_data.models import ScoreRankTable
+    p = getattr(student, 'exam_province', None) or 'FJ'
     return (ScoreRankTable.objects
-            .filter(province='福建', exam_type='GK',
+            .filter(province=p, exam_type='GK',
                     candidate_type=student.candidate_type,
                     admission_year=student.admission_year,
                     batch_line='benke')

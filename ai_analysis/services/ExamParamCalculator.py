@@ -120,10 +120,10 @@ class ExamParamCalculator:
         return int(round(lows_sorted[0])), [], None
 
     @classmethod
-    def _benke_row(cls, exam_type, candidate_type, year):
+    def _benke_row(cls, exam_type, candidate_type, year, province='FJ'):
         """本科线标记行 (score, cumulative)；未标记返回 None。"""
         return (ScoreRankTable.objects
-                .filter(exam_type=exam_type, candidate_type=candidate_type,
+                .filter(province=province, exam_type=exam_type, candidate_type=candidate_type,
                         admission_year=year, batch_line='benke')
                 .values_list('score', 'cumulative').first())
 
@@ -166,7 +166,7 @@ class ExamParamCalculator:
         return sum(vals), len(vals), skipped
 
     @classmethod
-    def _pub_regular(cls, exam_type, candidate_type, year):
+    def _pub_regular(cls, exam_type, candidate_type, year, province='FJ'):
         """公办常规线位次 = 本科线位次 + 省内公办计划 − 前一年度本科批第二次征求志愿计划。
 
         🔴 UAT-N（Lzy 2026-11-08）：二征参数为本年度参数，本年度常规线消费的是 year-1 那一行；
@@ -175,7 +175,7 @@ class ExamParamCalculator:
         """
         benke = cls._eff(exam_type, candidate_type, year, 'benke_line_rank')
         if benke is None:
-            benke = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year)
+            benke = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year, province=province)
         plan, nrow, _sk = cls._fj_pu_plan(exam_type, candidate_type, year)
         plan_src = '省内公办计划 %d（AdmissionData %d 行）' % (int(round(plan)), nrow) if plan else ''
         if not plan:
@@ -195,7 +195,7 @@ class ExamParamCalculator:
         return int(round(benke + plan - sec_used)), src, S_COMPUTED
 
     @classmethod
-    def _pub_actual_low(cls, exam_type, candidate_type, year):
+    def _pub_actual_low(cls, exam_type, candidate_type, year, province='FJ'):
         """实际录取最低位次：省内公办专科(PU+福建+JC) 剔 target_region 非空后的最低分 → 位次。
 
         返回 (value, source, status)。分数低于表内最低段 ⇒ 位次 None ⇒ unavailable（不编造）。
@@ -214,7 +214,7 @@ class ExamParamCalculator:
         if not lows:
             return None, ('AdmissionData 命中 0 行 / 跳过 %d 行' % skipped), S_UNAVAILABLE
         score = int(round(min(lows)))
-        rank = ScoreRankConverter.score_to_rank(score, exam_type, candidate_type, year)
+        rank = ScoreRankConverter.score_to_rank(score, exam_type, candidate_type, year, province=province)
         if rank is None:
             return None, ('最低分 %d 低于该年一分一段表最低段，无官方位次' % score), S_UNAVAILABLE
         src = ('省内公办专科 %d 行（剔定向 %d 行跳过）最低分 %d → 位次 %d'
@@ -225,7 +225,7 @@ class ExamParamCalculator:
 
     @classmethod
     def derive(cls, exam_type: str, candidate_type: str, year: int, ref_year: int = None,
-           ) -> dict:
+               province: str = 'FJ') -> dict:
         """算一份考情参数 JSON 报告（词 §3.1 derive 返回结构，键名固定）。
 
         返回：
@@ -273,12 +273,12 @@ class ExamParamCalculator:
             if skipped > 0:
                 diag['notes']['%s_skipped' % tag] = skipped
 
-        has_cur = ScoreRankConverter.has_table(exam_type, candidate_type, year)
-        has_ref = ScoreRankConverter.has_table(exam_type, candidate_type, ref_year)
+        has_cur = ScoreRankConverter.has_table(exam_type, candidate_type, year, province=province)
+        has_ref = ScoreRankConverter.has_table(exam_type, candidate_type, ref_year, province=province)
 
         # ---------- #1 考生总人数 ----------
         if has_cur:
-            put('total_candidates', ScoreRankConverter._total(exam_type, candidate_type, year),
+            put('total_candidates', ScoreRankConverter._total(exam_type, candidate_type, year, province=province),
                 S_COMPUTED, 'ScoreRankTable 一分一段表（同源同表）')
         elif is_ve:
             put_na('total_candidates')
@@ -286,7 +286,7 @@ class ExamParamCalculator:
             put('total_candidates', None, S_UNAVAILABLE, 'ScoreRankTable 无该组数据')
 
         # ---------- #2/#3 本科线分数/位次（同源同表） ----------
-        benke_row_cur = cls._benke_row(exam_type, candidate_type, year) if has_cur else None
+        benke_row_cur = cls._benke_row(exam_type, candidate_type, year, province=province) if has_cur else None
         if not is_gk:
             put_na('benke_line_score')
             put_na('benke_line_rank')
@@ -306,8 +306,8 @@ class ExamParamCalculator:
         elif not has_cur or not has_ref:
             put('benke_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._batch_line_rank')
         else:
-            r_year = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year)
-            r_ref = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, ref_year)
+            r_year = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year, province=province)
+            r_ref = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, ref_year, province=province)
             if r_year is not None and r_ref is not None:
                 put('benke_plan_delta', r_year - r_ref, S_COMPUTED,
                     'ScoreRankConverter._batch_line_rank（OC-8 同源同表）')
@@ -370,7 +370,8 @@ class ExamParamCalculator:
         st = {}
         ScoreRankConverter.convert_rank(1, exam_type, candidate_type, year, ref_year, stats=st,
                                         dep_overrides=dep_overrides,
-                                        plan_delta_override=_jc_delta_eff)
+                                        plan_delta_override=_jc_delta_eff,
+                                        province=province)
         dg = st.get('diag') or {}
         k_used = dg.get('k_used')
         degenerate = bool(st.get('no_batch_line')) and bool(st.get('no_plan'))
@@ -453,14 +454,14 @@ class ExamParamCalculator:
         if not is_gk:
             put_na('pub_regular_rank')
         else:
-            _reg_v, _reg_src, _reg_st = cls._pub_regular(exam_type, candidate_type, year)
+            _reg_v, _reg_src, _reg_st = cls._pub_regular(exam_type, candidate_type, year, province=province)
             put('pub_regular_rank', _reg_v, _reg_st, _reg_src)
 
         # ---------- #9b 实际录取最低位次（UAT-M 新键，自动算） ----------
         if not is_gk:
             put_na('pub_actual_low_rank')
         else:
-            _act_v, _act_src, _act_st = cls._pub_actual_low(exam_type, candidate_type, year)
+            _act_v, _act_src, _act_st = cls._pub_actual_low(exam_type, candidate_type, year, province=province)
             put('pub_actual_low_rank', _act_v, _act_st, _act_src)
 
         # ---------- #9c 历史最低参考位次 = 当年常规(生效值) + (上年实际最低 − 上年常规) ----------
@@ -474,10 +475,10 @@ class ExamParamCalculator:
                 _reg_cur = params['pub_regular_rank']['value']
             _reg_prev = cls._eff_reviewed(exam_type, candidate_type, year - 1, 'pub_regular_rank')
             if _reg_prev is None:
-                _reg_prev = cls._pub_regular(exam_type, candidate_type, year - 1)[0]
+                _reg_prev = cls._pub_regular(exam_type, candidate_type, year - 1, province=province)[0]
             _act_prev = cls._eff_reviewed(exam_type, candidate_type, year - 1, 'pub_actual_low_rank')
             if _act_prev is None:
-                _act_prev = cls._pub_actual_low(exam_type, candidate_type, year - 1)[0]
+                _act_prev = cls._pub_actual_low(exam_type, candidate_type, year - 1, province=province)[0]
             if _reg_cur is None or _reg_prev is None or _act_prev is None:
                 put('pub_low_rank', None, S_NEEDS_MARK,
                     '缺当年常规位次或上年(常规/实际最低)位次，无法递推')

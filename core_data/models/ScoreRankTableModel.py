@@ -1,5 +1,7 @@
 ﻿from django.db import models
 
+from common.province import PROVINCE_CHOICES
+
 
 class ScoreRankTable(models.Model):
     """
@@ -10,7 +12,7 @@ class ScoreRankTable(models.Model):
     - CF-1：VE 民间位次数据系统内全禁，不得导入本表。
     - R16：无外键、无隐式默认外键。
     """
-    PROVINCE_DEFAULT = '福建'
+    PROVINCE_DEFAULT = 'FJ'
     SOURCE_CHOICES = [
         ('wps_kb', 'WPS知识库'),
         ('official', '官方公布'),
@@ -23,7 +25,7 @@ class ScoreRankTable(models.Model):
         ('zhuanke', '专科批控制线'),
     ]
 
-    province = models.CharField(max_length=20, default='福建', verbose_name="省份")
+    province = models.CharField(max_length=2, choices=PROVINCE_CHOICES, default='FJ', verbose_name="省份")
     exam_type = models.CharField(max_length=10, verbose_name="考试类型")            # GK（本次只导 GK）
     candidate_type = models.CharField(max_length=20, verbose_name="考生类别")      # 与 AdmissionMajorCode.candidate_type 同口径
     admission_year = models.PositiveIntegerField(verbose_name="年份")

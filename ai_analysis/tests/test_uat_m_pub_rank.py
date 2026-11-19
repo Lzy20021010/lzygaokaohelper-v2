@@ -49,7 +49,7 @@ class UatMPubRankTest(TestCase):
             (2026, 445, 120000, 'benke'),   # 有本科线、无招生计划 ⇒ T4 降级
         ]
         ScoreRankTable.objects.bulk_create([
-            ScoreRankTable(province='福建', exam_type=E, candidate_type=C,
+            ScoreRankTable(province='FJ', exam_type=E, candidate_type=C,
                            admission_year=y, score=s, count=None, cumulative=cum,
                            source='official', remark='_TMP_UAT-M 三线测试种子', batch_line=bl)
             for (y, s, cum, bl) in rows

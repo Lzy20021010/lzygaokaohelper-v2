@@ -27,7 +27,6 @@ from django.core.management.base import BaseCommand, CommandError
 
 from core_data.models import AdmissionMajorCode
 from core_data.services.ref_data import load_year_totals
-from common.province import province_label
 from workflow.models import Plan
 
 
@@ -88,8 +87,8 @@ class Command(BaseCommand):
             rows = content.get('optimal_plan') or []
             student = p.student
             exam_type = (getattr(student, 'exam_type', '') or '').strip()
-            # 考生省份存 FJ/JS，而 ScoreRankTable.province 存中文 ⇒ 查表前单点转换
-            province = province_label(getattr(student, 'exam_province', '')) or None
+            # ScoreRankTable.province 与考生省份同为两位缩略名（BE-W21-43 统一），直接透传
+            province = getattr(student, 'exam_province', '') or None
             stu_ct = (getattr(student, 'candidate_type', '') or '').strip()
 
             rep = {'rows': len(rows), 'points': 0, 'written': 0,

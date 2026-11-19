@@ -47,7 +47,7 @@ class RankConversionTest(TestCase):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
-        rows = [ScoreRankTable(province='福建', exam_type='GK', candidate_type='WL',
+        rows = [ScoreRankTable(province='FJ', exam_type='GK', candidate_type='WL',
                                admission_year=y, score=s, count=None, cumulative=c,
                                source='official', remark='M4-3-OC-8 生产库锚点种子',
                                batch_line=bl)

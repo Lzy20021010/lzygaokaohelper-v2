@@ -19,8 +19,8 @@ class ScoreRankConverter:
     _lock = threading.Lock()
 
     @classmethod
-    def _load_group(cls, exam_type: str, candidate_type: str, year: int):
-        key = (exam_type, candidate_type, year)
+    def _load_group(cls, exam_type: str, candidate_type: str, year: int, province: str = 'FJ'):
+        key = (province, exam_type, candidate_type, year)
         if key in cls._cache:
             return cls._cache[key]
         with cls._lock:
@@ -28,13 +28,14 @@ class ScoreRankConverter:
                 return cls._cache[key]
             rows = list(
                 ScoreRankTable.objects.filter(
+                    province=province,
                     exam_type=exam_type, candidate_type=candidate_type, admission_year=year
                 ).order_by('score').values_list('score', 'cumulative')
             )
             if not rows:
                 data = None
                 logger.debug("一分一段表无该组数据，返回 None",
-                             extra={'exam_type': exam_type, 'candidate_type': candidate_type, 'year': year})
+                             extra={'province': province, 'exam_type': exam_type, 'candidate_type': candidate_type, 'year': year})
             else:
                 asc = sorted(rows, key=lambda r: r[0])            # 分数升序
                 data = {'asc': asc,
@@ -45,17 +46,18 @@ class ScoreRankConverter:
             return data
 
     @classmethod
-    def has_table(cls, exam_type: str, candidate_type: str, year: int) -> bool:
-        return cls._load_group(exam_type, candidate_type, year) is not None
+    def has_table(cls, exam_type: str, candidate_type: str, year: int, province: str = 'FJ') -> bool:
+        return cls._load_group(exam_type, candidate_type, year, province=province) is not None
 
     @classmethod
-    def score_to_rank(cls, score: int, exam_type: str, candidate_type: str, year: int):
+    def score_to_rank(cls, score: int, exam_type: str, candidate_type: str, year: int,
+                      province: str = 'FJ'):
         """
         分数 -> 代表性位次（= 该分数段 cumulative，即该分的最低位次 / 位次上限）。
         低于表内最低分 -> 表内最大累计人数（兜底为"全省尾部"，仍为官方口径数值，非编造）。
         表不存在 -> None。
         """
-        data = cls._load_group(exam_type, candidate_type, year)
+        data = cls._load_group(exam_type, candidate_type, year, province=province)
         if data is None or score is None:
             return None
         asc = data['asc']
@@ -110,7 +112,7 @@ class ScoreRankConverter:
         return out
 
     @classmethod
-    def _batch_line_rank(cls, exam_type: str, candidate_type: str, year: int):
+    def _batch_line_rank(cls, exam_type: str, candidate_type: str, year: int, province: str = 'FJ'):
         """本科线位次 = 该年「本科批控制线」标记行在一分一段表中的 cumulative。
 
         🔴 本科线分数【不落 settings、不落常量】（词 v2 修订）：它由省考试院公布，导入/标记时写在
@@ -118,25 +120,25 @@ class ScoreRankConverter:
         未标记 ⇒ None（调用方降级为「仅专科计划增量」并记 stats['no_batch_line']）。
         """
         from core_data.models import ScoreRankTable as _SRT
-        key = ('bl', exam_type, candidate_type, year)
+        key = ('bl', province, exam_type, candidate_type, year)
         if key in cls._plan_cache:
             return cls._plan_cache[key]
         row = (_SRT.objects
-               .filter(exam_type=exam_type, candidate_type=candidate_type,
+               .filter(province=province, exam_type=exam_type, candidate_type=candidate_type,
                        admission_year=year, batch_line='benke')
                .values_list('score', 'cumulative')
                .first())
         out = row[1] if row else None
         if row is None:
             logger.debug("该年未标记本科线，换算降级为仅专科计划增量",
-                         extra={'exam_type': exam_type, 'candidate_type': candidate_type, 'year': year})
+                         extra={'province': province, 'exam_type': exam_type, 'candidate_type': candidate_type, 'year': year})
         cls._plan_cache[key] = out
         return out
 
     @classmethod
     def convert_rank(cls, rank, exam_type, candidate_type, from_year, to_year,
                      stats=None, k_override=None, dep_overrides=None,
-                     plan_delta_override=None):
+                     plan_delta_override=None, province: str = 'FJ'):
         """相邻年位次换算（M4-3-OC-8）。
 
         from_year（报考年）位次 → to_year（参考年）参考位次。
@@ -181,15 +183,15 @@ class ScoreRankConverter:
             v = _dep.get((key, int(y)))
             return fallback if v is None else v
 
-        t_to = _rv('total_candidates', to_year, cls._total(exam_type, candidate_type, to_year))
+        t_to = _rv('total_candidates', to_year, cls._total(exam_type, candidate_type, to_year, province=province))
         if not t_to:
             cls._note(stats, 'no_table')           # 判据 8：无表 ⇒ None，绝不插值
             return None
 
         delta = 0.0
         # ① 本科批扩招量 = 本科线位次(from) − 本科线位次(to)
-        r_from = _rv('benke_line_rank', from_year, cls._batch_line_rank(exam_type, candidate_type, from_year))
-        r_to = _rv('benke_line_rank', to_year, cls._batch_line_rank(exam_type, candidate_type, to_year))
+        r_from = _rv('benke_line_rank', from_year, cls._batch_line_rank(exam_type, candidate_type, from_year, province=province))
+        r_to = _rv('benke_line_rank', to_year, cls._batch_line_rank(exam_type, candidate_type, to_year, province=province))
         if r_from is not None and r_to is not None:
             delta += (r_from - r_to)
         else:
@@ -214,7 +216,7 @@ class ScoreRankConverter:
         k_benke = ((r_from - r_to) / float(t_to)) if (r_from is not None and r_to is not None) else None
         k_zhuanke = (d_zhuanke / float(t_to)) if d_zhuanke is not None else None
         # ②b 考生人数变化项：只算出来给顾问审定当依据，🔴 默认不并入 k（词 §5-5）
-        t_from = _rv('total_candidates', from_year, cls._total(exam_type, candidate_type, from_year))
+        t_from = _rv('total_candidates', from_year, cls._total(exam_type, candidate_type, from_year, province=province))
         k_pop = ((t_from - t_to) / float(t_to)) if t_from else None
 
         k = k_override if k_override is not None else k_plan
@@ -234,8 +236,8 @@ class ScoreRankConverter:
         return int(round(rank / (1.0 + k)))
 
     @classmethod
-    def _total(cls, exam_type, candidate_type, year):
-        data = cls._load_group(exam_type, candidate_type, year)
+    def _total(cls, exam_type, candidate_type, year, province: str = 'FJ'):
+        data = cls._load_group(exam_type, candidate_type, year, province=province)
         return data['max_cum'] if data else None
 
     @staticmethod
@@ -245,7 +247,7 @@ class ScoreRankConverter:
 
     @classmethod
     def rank_to_score(cls, rank: int, exam_type: str, candidate_type: str, year: int,
-                      from_year=None, stats=None, k_override=None):
+                      from_year=None, stats=None, k_override=None, province: str = 'FJ'):
         """
         位次 -> 分数：官方一分一段的 cumulative 随分数降低而增大，
         故取【满足 cumulative >= rank 的最高 score】＝该位次所在的分数段（向下取整到分段线）。
@@ -260,10 +262,10 @@ class ScoreRankConverter:
         """
         if from_year is not None:
             converted = cls.convert_rank(rank, exam_type, candidate_type, from_year, year, stats,
-                                         k_override=k_override)
+                                         k_override=k_override, province=province)
             if converted is not None:
                 rank = converted
-        data = cls._load_group(exam_type, candidate_type, year)
+        data = cls._load_group(exam_type, candidate_type, year, province=province)
         if data is None or rank is None:
             return None
         if rank > data['max_cum']:

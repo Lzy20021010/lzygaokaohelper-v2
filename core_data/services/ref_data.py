@@ -47,7 +47,7 @@ def calc_ref_rank(prev_rank, exam_type, candidate_type, data_year, mode='rank', 
     return int(round(float(prev_rank) * (1.0 + float(k_used))))
 
 
-def calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
+def calc_ref_score(ref_rank, exam_type, candidate_type, data_year, province='FJ'):
     """{Y} 参考最低分 = 把「{Y} 参考位次」按 {Y}（报考当年）一分一段表反查分数。
 
     🔴 只查表、不换算：ref_rank 已是折算后的等效位次，**禁止传 from_year**（会二次换算）。
@@ -62,7 +62,7 @@ def calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
     try:
         from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
         val = ScoreRankConverter.rank_to_score(
-            int(ref_rank), exam_type, candidate_type, data_year)
+            int(ref_rank), exam_type, candidate_type, data_year, province=province)
     except Exception:
         return None
     if val is not None:
@@ -70,7 +70,7 @@ def calc_ref_score(ref_rank, exam_type, candidate_type, data_year):
     try:
         from core_data.models import ScoreRankTable
         line = (ScoreRankTable.objects
-                .filter(exam_type=exam_type, candidate_type=candidate_type,
+                .filter(province=province, exam_type=exam_type, candidate_type=candidate_type,
                         admission_year=data_year, batch_line='zhuanke')
                 .values_list('score', flat=True)
                 .first())

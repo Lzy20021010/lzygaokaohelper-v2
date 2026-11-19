@@ -3,6 +3,7 @@ import csv
 from django.core.management.base import BaseCommand, CommandError
 
 from core_data.models import ScoreRankTable
+from common.province import normalize_province
 
 REQUIRED_HEADERS = {'province', 'exam_type', 'candidate_type', 'admission_year', 'score', 'count', 'cumulative'}
 
@@ -28,7 +29,10 @@ class Command(BaseCommand):
                 raise CommandError(f'CSV 表头缺列，需要 {sorted(REQUIRED_HEADERS)}，实际 {reader.fieldnames}')
 
             for idx, row in enumerate(reader, start=2):
-                province = (row['province'] or '').strip()
+                province = normalize_province((row['province'] or '').strip())
+                if province is None:
+                    skip(f"L{idx}: 省份非法（须为两位缩略名 FJ／JS，实际 {(row['province'] or '').strip()!r}）")
+                    continue
                 exam_type = (row['exam_type'] or '').strip()
                 candidate_type = (row['candidate_type'] or '').strip()
                 year_raw = (row['admission_year'] or '').strip()

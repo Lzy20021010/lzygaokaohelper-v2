@@ -11,7 +11,7 @@ def seed_score_rank_table(years=(2021, 2022, 2023, 2024, 2025), candidate_types=
         for ct in candidate_types:
             for score in range(150, 751, 5):
                 rows.append(ScoreRankTable(
-                    province='福建', exam_type='GK', candidate_type=ct,
+                    province='FJ', exam_type='GK', candidate_type=ct,
                     admission_year=year, score=score, count=250,
                     cumulative=int((750 - score) * 250) + 1000,
                     source='wps_kb', remark='test-seed',
