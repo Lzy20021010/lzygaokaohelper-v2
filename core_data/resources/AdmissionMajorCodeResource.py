@@ -143,19 +143,29 @@ class AdmissionMajorCodeResource(resources.ModelResource):
         # 处理专业代码字段：数字转字符串并补零
         self._format_major_code(row)
         
-        # 处理专业名称字段
+        # 处理专业名称字段：只在本批次的目录集合内匹配（口径⑥⑨），禁跨目录兜底
         try:
             if major_name:
-                major = MajorCatalog.objects.filter(major_name=major_name).first()
-                row['major'] = major.id
-                logger.debug(f"专业名称映射: {major_name} -> ID={major.id}")
+                levels = ('OG', 'VG') if batch == 'BK' else ('JC',)
+                rows = list(MajorCatalog.objects
+                            .filter(major_name=major_name, education_level__in=levels)
+                            .values('major_code', 'education_level'))
+                if batch == 'BK':
+                    rank = {lv: i for i, lv in enumerate(levels)}
+                    rows.sort(key=lambda r: rank.get(r['education_level'], 99))
+                    major = MajorCatalog.objects.filter(major_code=rows[0]['major_code']).first() if rows else None
+                else:
+                    major = (MajorCatalog.objects.filter(major_code=rows[0]['major_code']).first()
+                             if len(rows) == 1 else None)
+                row['major'] = major.id if major else None
+                if major:
+                    logger.debug(f"专业名称映射: {major_name} -> ID={major.id}（批次 {batch}）")
+                else:
+                    logger.warning(
+                        f"专业名称在本批次目录内未唯一匹配或不存在: {major_name}（批次 {batch}，候选 {len(rows)} 条）")
             else:
                 row['major'] = None  # 招生专业名称为空时也允许为空
                 logger.debug("专业名称为空，设置为None")
-        except MajorCatalog.DoesNotExist:
-            logger.warning(
-                f"未找到匹配的专业名称: {major_name}, 招生年份: {row.get('招生年份')}, 招生项目代码: {row.get('招生项目代码')}")
-            row['major'] = None
         except Exception as e:
             logger.error(f"处理专业名称时发生未知错误: {e}")
             row['major'] = None

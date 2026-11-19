@@ -3,7 +3,7 @@ from common.province import province_label
 from dashscope import MultiModalConversation
 from .dashscope_setup import setup_dashscope
 from .llm_usage import extract_usage, record   # M4-5：用量观测唯一收口（旁路，绝不影响业务）
-from .MajorCatalogIndex import absorb_child_majors, get_major_index
+from .MajorCatalogIndex import absorb_child_majors, get_major_index, levels_for_batch, resolve_major_name
 from ..prompts import render   # M4-4：prompt 注册表唯一读取口
 setup_dashscope()  # M2-4：统一设置专属域名 base_http_api_url
 from datetime import datetime
@@ -569,13 +569,14 @@ class QwenDemandAnalyzer:
         # —— 专业偏好：闭集归位（CA/SC/EX，KY 取消；1 条不再变 3 条）——
         validated_majors, dropped = [], []
         idx = self.major_index
+        levels = levels_for_batch(batch)
         for item in (preferences.get('major_preference') or []):
             raw = (item.get('name') or '').strip()
             if not raw:
                 continue
             pri = item.get('pri', 99)
             conf = item.get('conf', 0.5)
-            hit = idx['names'].get(raw)
+            hit = resolve_major_name(raw, levels=levels)
             if hit:
                 validated_majors.append({'name': raw, 'cat': hit[0], 'sub': hit[1],
                                          'lvl': 'EX', 'pri': pri, 'conf': conf})

@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 MAX_TOOL_SPECS = 7
 
-MAJOR_CACHE_KEY = "agent:major_route:v1"
+MAJOR_CACHE_KEY = "agent:major_route:v2"
 REGION_CACHE_KEY = "agent:region_list:v1"
 _ROUTE_TTL = 86400   # 1 天
 
@@ -96,7 +96,6 @@ class MajorRouter:
                     name2cat[sub] = cat
                 if mname:
                     names.add(mname)
-                    name2cat.setdefault(mname, cat)
             data = {"categories": sorted(categories), "subs": sorted(subs),
                     "names": sorted(names), "name2category": name2cat}
             try:

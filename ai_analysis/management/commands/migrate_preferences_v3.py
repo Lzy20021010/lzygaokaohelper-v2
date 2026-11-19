@@ -16,7 +16,7 @@ from datetime import datetime
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from ai_analysis.services.MajorCatalogIndex import get_major_index
+from ai_analysis.services.MajorCatalogIndex import get_major_index, levels_for_batch, resolve_major_name
 from workflow.models import StudentProfile
 
 NATURE_MAP = {'GA': 'PU', 'PR': 'PR', 'ZF': 'SF', 'HM': 'HM', 'OB': 'OB'}
@@ -32,7 +32,7 @@ LEGACY_KEYS = ('sch_type', 'score_req', 'exam_category', 'constraint_req',
 V3_TOP = {'major_preference', 'region_preference', 'dim_pref', 'metadata'}
 
 
-def _place_majors(raw_rows, idx):
+def _place_majors(raw_rows, idx, levels=None):
     """专业偏好闭集归位（EX/SC/CA）＋按 name 去重。对不上 ⇒ dropped。"""
     placed, dropped, seen = [], [], set()
     for row in raw_rows or []:
@@ -44,7 +44,7 @@ def _place_majors(raw_rows, idx):
             continue
         pri = row.get('pri', 99)
         conf = row.get('conf', 0.5)
-        hit = idx['names'].get(name)
+        hit = resolve_major_name(name, levels=levels)
         if hit:
             item = {'name': name, 'cat': hit[0], 'sub': hit[1], 'lvl': 'EX',
                     'pri': pri, 'conf': conf}
@@ -126,7 +126,8 @@ def migrate_one(pref, idx):
         _legacy = pref.get('career_goal')
         career = [_legacy] if _legacy in CAREER_SET else []
 
-    majors, drop_majors = _place_majors(pref.get('major_preference'), idx)
+    majors, drop_majors = _place_majors(pref.get('major_preference'), idx,
+                                        levels=levels_for_batch((pref.get('metadata') or {}).get('batch')))
     dropped.extend(drop_majors)
 
     new_pref = {

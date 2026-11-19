@@ -21,10 +21,18 @@ class DemandAnalysisRequestSerializer(serializers.Serializer):
     force = serializers.BooleanField(required=False, default=False,
                                      help_text="主动重跑：跳过需求分析结果缓存")
 
-    def validate_batch(self, value):
-        if value != 'ZK':
-            raise serializers.ValidationError('本科批暂未开放，当前仅支持专科批')
-        return value
+    def validate(self, attrs):
+        from workflow.models import Student
+        from ai_analysis.services.BatchResolver import assert_batch_allowed
+
+        batch = attrs.get('batch') or 'ZK'
+        student = Student.objects.filter(pk=attrs.get('student_id')).first()
+        if student is not None:
+            try:
+                assert_batch_allowed(student, batch)
+            except ValueError as exc:
+                raise serializers.ValidationError({'batch': [str(exc)]})
+        return attrs
 
     def validate_text(self, value):
         # 验证文本内容

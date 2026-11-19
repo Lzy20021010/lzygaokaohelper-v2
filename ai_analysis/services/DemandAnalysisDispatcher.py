@@ -249,7 +249,7 @@ class DemandAnalysisDispatcher:
         logger.info("使用规则引擎分析")
         
         preferences = {
-            'major_preference': self._extract_major_by_rule(text),
+            'major_preference': self._extract_major_by_rule(text, batch=batch),
             'region_preference': self._extract_region_by_rule(text),
             'dim_pref': {
                 'school_nature': self._extract_school_nature_by_rule(text),
@@ -284,17 +284,21 @@ class DemandAnalysisDispatcher:
         return preferences
 
     # 规则引擎：提取专业偏好
-    def _extract_major_by_rule(self, text: str) -> list:
-        from .MajorCatalogIndex import get_major_index
+    def _extract_major_by_rule(self, text: str, batch='ZK') -> list:
+        from .MajorCatalogIndex import get_major_index, levels_for_batch, resolve_major_name
         idx = get_major_index()
+        levels = levels_for_batch(batch)
         out = []
         for kw in ('计算机', '软件', '护理', '临床', '机械', '数控',
                    '电子商务', '学前教育', '会计', '铁道'):
             if kw not in text:
                 continue
-            for name, (cat, sub) in idx['names'].items():
+            for name in idx['by_name']:
                 if kw in name:
-                    out.append({'name': name, 'cat': cat, 'sub': sub,
+                    hit = resolve_major_name(name, levels=levels)
+                    if hit is None:
+                        continue
+                    out.append({'name': name, 'cat': hit[0], 'sub': hit[1],
                                 'lvl': 'EX', 'pri': len(out) + 1, 'conf': 0.5})
                     break
         return out
