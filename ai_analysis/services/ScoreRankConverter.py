@@ -80,22 +80,23 @@ class ScoreRankConverter:
     _plan_cache = {}
 
     @classmethod
-    def _jc_plan_total(cls, exam_type: str, candidate_type: str, year: int):
+    def _jc_plan_total(cls, exam_type: str, candidate_type: str, year: int, province: str = 'FJ'):
         """该年专科批计划总数。取不到 ⇒ None。
 
-        🔴 口径（BE-W21-45）：按 AdmissionCode.batch 的专科批（ZK）单值汇总，
+        🔴 口径（BE-W21-45/BE-W21-46）：按招生省份与批次圈定；专科批（ZK）单值汇总，
            专科提前批不并入专科批计划；仅在该年该类别没有任何专科批行时，退回
            「排除本科批与专科提前批」口径（历史脏数据兜底，正常路径恒命中专科批）。
            实测基准：2025 LS 17213 / WL 61713。
         """
-        key = ('jc2', exam_type, candidate_type, year)      # 口径版本位
+        key = ('jc2', province, exam_type, candidate_type, year)      # 口径版本位（含招生省份）
         if key in cls._plan_cache:
             return cls._plan_cache[key]
         from core_data.models import AdmissionData
         base = (AdmissionData.objects
                 .filter(admission_major__admission_code__exam_type=exam_type,
                         admission_major__candidate_type=candidate_type,
-                        admission_major__admission_code__admission_year=year))
+                        admission_major__admission_code__admission_year=year,
+                        admission_major__admission_code__province=province))
         qs = base.filter(admission_major__admission_code__batch='ZK')
         if not qs.exists():
             qs = base.exclude(admission_major__admission_code__batch__in=('BK', 'ZT'))
@@ -204,9 +205,9 @@ class ScoreRankConverter:
             delta += d_zhuanke
         else:
             p_from = _rv('jc_plan_total', from_year,
-                         cls._jc_plan_total(exam_type, candidate_type, from_year))
+                         cls._jc_plan_total(exam_type, candidate_type, from_year, province=province))
             p_to = _rv('jc_plan_total', to_year,
-                       cls._jc_plan_total(exam_type, candidate_type, to_year))
+                       cls._jc_plan_total(exam_type, candidate_type, to_year, province=province))
             if p_from is not None and p_to is not None:
                 d_zhuanke = p_from - p_to
                 delta += d_zhuanke

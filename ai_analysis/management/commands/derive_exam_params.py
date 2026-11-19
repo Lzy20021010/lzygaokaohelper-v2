@@ -67,6 +67,8 @@ class Command(BaseCommand):
                             help='只删除「不适用」键的存量记录，不写任何值（清理空壳用）')
         parser.add_argument('--param-key', default=None,
                             help='只落库该参数键（UAT-N 单参数重算）；缺省落全量')
+        parser.add_argument('--province', choices=['FJ', 'JS'], default='FJ',
+                            help='招生省份（默认 FJ）')
 
     def handle(self, *args, **options):
         exam_type = options['exam_type']
@@ -76,6 +78,7 @@ class Command(BaseCommand):
         dry_run = options['dry_run']
         prune_only = options['prune_only']
         param_key = options['param_key']
+        province = options['province']
 
         if exam_type and candidate_type:
             combos = [(exam_type, candidate_type)]
@@ -89,12 +92,13 @@ class Command(BaseCommand):
 
         for et, ct in combos:
             for y in years:
-                self._run_combo(et, ct, y, ref_year, dry_run, prune_only, param_key=param_key)
+                self._run_combo(et, ct, y, ref_year, dry_run, prune_only, param_key=param_key,
+                                province=province)
 
     def _run_combo(self, exam_type, candidate_type, year, ref_year, dry_run, prune_only=False,
-                   param_key=None):
+                   param_key=None, province='FJ'):
         report = ExamParamCalculator.derive(exam_type, candidate_type, year,
-                                            ref_year=ref_year)
+                                            ref_year=ref_year, province=province)
 
         stats = {'created': 0, 'updated': 0, 'protected': 0, 'dry_run': 0, 'deleted': 0}
 

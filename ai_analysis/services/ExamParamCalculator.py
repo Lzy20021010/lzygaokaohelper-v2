@@ -7,6 +7,8 @@
 - 复用 OC-8 的 ScoreRankConverter._total/_jc_plan_total/_batch_line_rank（禁止重写）。
 """
 import logging
+
+from common.province import province_label
 from datetime import datetime, timezone
 
 from django.db.models import Count, Avg  # noqa: F401（词 §3.1 模板 import，聚合走 Python 侧）
@@ -152,14 +154,21 @@ class ExamParamCalculator:
         return None
 
     @classmethod
-    def _fj_pu_plan(cls, exam_type, candidate_type, year):
-        """省内公办计划（PU + 福建，**不限学历层次**）。返回 (值, 命中行数, 跳过行数)。"""
+    @staticmethod
+    def _region_label(province):
+        """省份缩略名 → 院校所在地中文（仅 University.region 维度使用）。"""
+        return province_label(province) or '福建'
+
+    @classmethod
+    def _fj_pu_plan(cls, exam_type, candidate_type, year, province='FJ'):
+        """省内公办计划（PU ＋ 本省院校，**不限学历层次**）。返回 (值, 命中行数, 跳过行数)。"""
         qs = (AdmissionData.objects
               .filter(admission_major__admission_code__exam_type=exam_type,
                       admission_major__candidate_type=candidate_type,
                       admission_major__admission_code__admission_year=year,
+                      admission_major__admission_code__province=province,
                       admission_major__admission_code__university__school_nature='PU',
-                      admission_major__admission_code__university__region='福建'))
+                      admission_major__admission_code__university__region=cls._region_label(province)))
         vals, skipped = cls._collect(qs, 'planned_enrollment', positive=False)
         if not vals:
             return None, 0, skipped
@@ -176,7 +185,7 @@ class ExamParamCalculator:
         benke = cls._eff(exam_type, candidate_type, year, 'benke_line_rank')
         if benke is None:
             benke = ScoreRankConverter._batch_line_rank(exam_type, candidate_type, year, province=province)
-        plan, nrow, _sk = cls._fj_pu_plan(exam_type, candidate_type, year)
+        plan, nrow, _sk = cls._fj_pu_plan(exam_type, candidate_type, year, province=province)
         plan_src = '省内公办计划 %d（AdmissionData %d 行）' % (int(round(plan)), nrow) if plan else ''
         if not plan:
             # 🔴 UAT-N：当年录取/计划明细未导入时，回退已审定的 fj_pu_plan（建议值不再是空）
@@ -196,7 +205,7 @@ class ExamParamCalculator:
 
     @classmethod
     def _pub_actual_low(cls, exam_type, candidate_type, year, province='FJ'):
-        """实际录取最低位次：省内公办专科(PU+福建+JC) 剔 target_region 非空后的最低分 → 位次。
+        """实际录取最低位次：省内公办专科(PU＋本省院校+JC) 剔 target_region 非空后的最低分 → 位次。
 
         返回 (value, source, status)。分数低于表内最低段 ⇒ 位次 None ⇒ unavailable（不编造）。
         """
@@ -205,8 +214,9 @@ class ExamParamCalculator:
               .filter(admission_major__admission_code__exam_type=exam_type,
                       admission_major__candidate_type=candidate_type,
                       admission_major__admission_code__admission_year=year,
+                      admission_major__admission_code__province=province,
                       admission_major__admission_code__university__school_nature='PU',
-                      admission_major__admission_code__university__region='福建',
+                      admission_major__admission_code__university__region=cls._region_label(province),
                       admission_major__admission_code__university__education_level='JC')
               .filter(Q(admission_major__target_region='') |
                       Q(admission_major__target_region__isnull=True)))
@@ -322,8 +332,9 @@ class ExamParamCalculator:
                      .filter(admission_major__admission_code__exam_type=exam_type,
                              admission_major__candidate_type=candidate_type,
                              admission_major__admission_code__admission_year=year,
+                             admission_major__admission_code__province=province,
                              admission_major__admission_code__university__school_nature='PU',
-                             admission_major__admission_code__university__region='福建'))
+                             admission_major__admission_code__university__region=cls._region_label(province)))
             vals, skipped = cls._collect(qs_fj, 'planned_enrollment', positive=False)
             note_skips('fj_pu_plan', skipped)
             src = 'AdmissionData 聚合（命中 %d 行 / 跳过 %d 行）' % (len(vals), skipped)
@@ -337,8 +348,8 @@ class ExamParamCalculator:
             put_na('jc_plan_total')
             put_na('jc_plan_delta')
         else:
-            v_year = ScoreRankConverter._jc_plan_total(exam_type, candidate_type, year)
-            v_ref = ScoreRankConverter._jc_plan_total(exam_type, candidate_type, ref_year)
+            v_year = ScoreRankConverter._jc_plan_total(exam_type, candidate_type, year, province=province)
+            v_ref = ScoreRankConverter._jc_plan_total(exam_type, candidate_type, ref_year, province=province)
             if v_year is not None:
                 put('jc_plan_total', int(round(v_year)), S_COMPUTED,
                     'ScoreRankConverter._jc_plan_total（按招生批次汇总）')
@@ -497,7 +508,8 @@ class ExamParamCalculator:
             ve_base = (AdmissionData.objects
                        .filter(admission_major__admission_code__exam_type='VE',
                                admission_major__candidate_type=candidate_type,
-                               admission_major__admission_code__admission_year=year))
+                               admission_major__admission_code__admission_year=year,
+                               admission_major__admission_code__province=province))
 
         # 🔴 消费侧红线（Lzy 2026-11-07）：平均/最低投档分两行只有录取结束后才有 AdmissionData 可算，
         #    报考当年消费锚点必须取上一年审定值＋等位分换算，禁直取当年行。

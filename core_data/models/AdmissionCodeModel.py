@@ -95,12 +95,12 @@ class AdmissionCode(models.Model):
 
     # 按年份和考试类型获取招生代码（带缓存）
     @classmethod
-    def get_by_year_exam_cached(cls, admission_year: int, exam_type: str):
+    def get_by_year_exam_cached(cls, admission_year: int, exam_type: str, province=None):
         # 生成缓存键
         cache_key = CacheManager.get_key(
             'core_data',
             'admission_code',
-            f'list:{admission_year}:{exam_type}'
+            f'list:{admission_year}:{exam_type}:{province or "ALL"}'
         )
         
         # 尝试缓存
@@ -118,12 +118,16 @@ class AdmissionCode(models.Model):
             admission_year=admission_year,
             exam_type=exam_type
         )
+        if province:
+            admission_codes = admission_codes.filter(province=province)
         
         data = [{
             'id': ac.id,
             'project_code': ac.project_code,
             'project_name': ac.project_name,
-            'university_id': ac.university_id
+            'university_id': ac.university_id,
+            'province': ac.province,
+            'batch': ac.batch
         } for ac in admission_codes]
         
         # 使用模块默认超时时间
