@@ -1,7 +1,9 @@
 from import_export import resources
 from import_export.fields import Field
 from import_export.widgets import ForeignKeyWidget
-from core_data.models import AdmissionMajorCode, AdmissionCode, MajorCatalog
+from core_data.models import AdmissionMajorCode, AdmissionCode, MajorCatalog, University
+from common.province import normalize_province
+from core_data.resources.AdmissionCodeResource import PROVINCE_CODE_MAP, _resolve_batch
 import logging
 
 logger = logging.getLogger(__name__)
@@ -25,6 +27,9 @@ class AdmissionMajorCodeResource(resources.ModelResource):
     project_name = Field(column_name='招生项目名称')
     major_code = Field(attribute='major_code', column_name='招生专业代码')
     major = Field(attribute='major', column_name='招生专业名称', widget=SafeForeignKeyWidget(MajorCatalog, 'major_name'))
+    group_code = Field(attribute='group_code', column_name='专业组代号')
+    subject_requirement = Field(attribute='subject_requirement', column_name='再选科目')
+    group_remark = Field(attribute='group_remark', column_name='专业组备注')
     major_direction = Field(attribute='major_direction', column_name='招生专业方向')
     target_region = Field(attribute='target_region',column_name='面向（定向）地区')
 
@@ -39,6 +44,9 @@ class AdmissionMajorCodeResource(resources.ModelResource):
             'candidate_type',
             'major_code',
             'major',
+            'group_code',
+            'subject_requirement',
+            'group_remark',
             'major_direction',
             'target_region'
         )
@@ -85,12 +93,24 @@ class AdmissionMajorCodeResource(resources.ModelResource):
                 row[field_name] = new_value
 
         try:
-            # 查找或创建对应的 AdmissionCode 实例
-            logger.debug(f"查找或创建 AdmissionCode: 年份={admission_year}, 类型={row['考试类型']}, 项目代码={project_code}")
+            # 查找或创建对应的 AdmissionCode 实例（先按院校名显式定位，避免 default='1' 静默挂错）
+            university_name = row.get('招生院校')
+            if not university_name:
+                raise ValueError("缺少招生院校列：导入 CSV 必须提供「招生院校」")
+            university = University.objects.filter(name=university_name).first()
+            if university is None:
+                raise ValueError(f"院校不存在，请先在院校库维护：{university_name}")
+            province_raw = (row.get('招生省份') or '').strip()
+            province = normalize_province(PROVINCE_CODE_MAP.get(province_raw, province_raw)) or 'FJ'
+            batch = _resolve_batch(row, row.get('考试类型'), province)
+            logger.debug(f"查找或创建 AdmissionCode: 年份={admission_year}, 类型={row['考试类型']}, 项目代码={project_code}, 省={province}, 批={batch}")
             admission_code, created = AdmissionCode.objects.get_or_create(
                 admission_year=admission_year,
                 exam_type=row['考试类型'],  # 使用映射后的值
+                university=university,
                 project_code=project_code,
+                province=province,
+                batch=batch,
                 defaults={'project_name': project_name}
             )
             logger.info(f"{'创建' if created else '找到'} AdmissionCode: ID={admission_code.id}")
@@ -126,7 +146,7 @@ class AdmissionMajorCodeResource(resources.ModelResource):
         # 处理专业名称字段
         try:
             if major_name:
-                major = MajorCatalog.objects.get(major_name=major_name)
+                major = MajorCatalog.objects.filter(major_name=major_name).first()
                 row['major'] = major.id
                 logger.debug(f"专业名称映射: {major_name} -> ID={major.id}")
             else:

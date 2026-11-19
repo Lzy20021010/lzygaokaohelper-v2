@@ -13,6 +13,9 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         'project_code_display',
         'project_name_display',
         'major_code',
+        'group_code',
+        'subject_requirement',
+        'group_remark',
         'major',
         'major_direction',
         'target_region'
@@ -27,7 +30,8 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         UniversityRegionTypeFilter,
         UniversityCityTypeFilter,
         MajorCategoryFilter,
-        SubCategoryFilter
+        SubCategoryFilter,
+        'group_code'
     ]
     search_fields = [
         'candidate_type',
@@ -36,7 +40,8 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         'major_direction',
         'target_region',
         'admission_code__project_code',
-        'major_code'
+        'major_code',
+        'group_code'
     ]
 
     # 排除虚拟字段
@@ -103,6 +108,9 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
             'project_code_display',
             'project_name_display',
             'major_code',
+            'group_code',
+            'subject_requirement',
+            'group_remark',
             'major',
             'major_direction',
             'target_region'
@@ -199,6 +207,9 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
                         'admission_code',
                         'candidate_type_display',  # 使用显示字段
                         'major_code',
+                        'group_code',
+                        'subject_requirement',
+                        'group_remark',
                         'major',
                         'major_direction',
                         'target_region'
@@ -215,6 +226,9 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
                         'admission_code',
                         'candidate_type',
                         'major_code',
+                        'group_code',
+                        'subject_requirement',
+                        'group_remark',
                         'major',
                         'major_direction',
                         'target_region'

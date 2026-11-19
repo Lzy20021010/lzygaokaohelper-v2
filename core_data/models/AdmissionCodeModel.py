@@ -2,6 +2,8 @@ from common.utils.CacheManager import CacheManager
 from datetime import datetime
 from django.db import models
 from django.core.validators import RegexValidator
+from django.core.exceptions import ValidationError
+from common.province import PROVINCE_CHOICES
 import logging
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,18 @@ class AdmissionCode(models.Model):
         verbose_name="考试类型"
     )
 
+    BATCH_CHOICES = [('BK', '本科批'), ('ZK', '专科批'), ('ZT', '专科提前批')]
+
+    province = models.CharField(
+        max_length=2, choices=PROVINCE_CHOICES,
+        default='FJ', blank=True, verbose_name="招生省份"
+    )
+
+    batch = models.CharField(
+        max_length=2, choices=BATCH_CHOICES,
+        default='', blank=True, verbose_name="招生批次"
+    )
+
     # 招生院校
     university = models.ForeignKey(
         'University',
@@ -47,6 +61,11 @@ class AdmissionCode(models.Model):
 
     def __str__(self):
         return f"[{self.admission_year}]({self.project_code}){self.project_name}"
+
+    def clean(self):
+        super().clean()
+        if (self.exam_type or '').strip() == 'GK' and not (self.batch or '').strip():
+            raise ValidationError({'batch': '普通高考（GK）项目必须标注招生批次'})
     
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
@@ -128,7 +147,7 @@ class AdmissionCode(models.Model):
         # 添加唯一约束
         constraints = [
             models.UniqueConstraint(
-                fields=['admission_year', 'exam_type', 'university','project_code'],
+                fields=['admission_year', 'exam_type', 'university', 'project_code', 'province', 'batch'],
                 name='unique_admission_code'
             )
         ]

@@ -1,6 +1,8 @@
 from import_export import resources
 from import_export.fields import Field
-from core_data.models import AdmissionData, AdmissionMajorCode, AdmissionCode
+from core_data.models import AdmissionData, AdmissionMajorCode, AdmissionCode, University
+from common.province import normalize_province
+from core_data.resources.AdmissionCodeResource import PROVINCE_CODE_MAP, _resolve_batch
 import logging
 
 logger = logging.getLogger(__name__)
@@ -83,12 +85,24 @@ class AdmissionDataResource(resources.ModelResource):
                 row[field_name] = new_value
 
         try:
-            # 查找或创建对应的 AdmissionCode 实例
-            logger.debug(f"查找或创建 AdmissionCode: 年份={admission_year}, 类型={row['考试类型']}, 项目代码={project_code}")
+            # 查找或创建对应的 AdmissionCode 实例（先按院校名显式定位，避免 default='1' 静默挂错）
+            university_name = row.get('招生院校')
+            if not university_name:
+                raise ValueError("缺少招生院校列：导入 CSV 必须提供「招生院校」")
+            university = University.objects.filter(name=university_name).first()
+            if university is None:
+                raise ValueError(f"院校不存在，请先在院校库维护：{university_name}")
+            province_raw = (row.get('招生省份') or '').strip()
+            province = normalize_province(PROVINCE_CODE_MAP.get(province_raw, province_raw)) or 'FJ'
+            batch = _resolve_batch(row, row.get('考试类型'), province)
+            logger.debug(f"查找或创建 AdmissionCode: 年份={admission_year}, 类型={row['考试类型']}, 项目代码={project_code}, 省={province}, 批={batch}")
             admission_code, created = AdmissionCode.objects.get_or_create(
                 admission_year=admission_year,
                 exam_type=row['考试类型'],  # 使用映射后的值
+                university=university,
                 project_code=project_code,
+                province=province,
+                batch=batch,
                 defaults={'project_name': row.get('招生项目名称')}
             )
             logger.info(f"{'创建' if created else '找到'} AdmissionCode: ID={admission_code.id}")
@@ -118,6 +132,7 @@ class AdmissionDataResource(resources.ModelResource):
                 admission_code=admission_code,
                 candidate_type=row['candidate_type'],
                 major_code=major_code,
+                group_code=row.get('专业组代号') or '',
                 defaults={
                     'major_direction': row.get('招生专业方向'),
                     'target_region': row.get('面向（定向）地区')
@@ -149,6 +164,12 @@ class AdmissionDataResource(resources.ModelResource):
         del row['考生类别']
         del row['招生项目代码']
         del row['招生专业代码']
+        row.pop('招生院校', None)
+        row.pop('招生省份', None)
+        row.pop('招生批次', None)
+        row.pop('专业组代号', None)
+        row.pop('再选科目', None)
+        row.pop('专业组备注', None)
     
     def _format_major_code(self, row):
         """

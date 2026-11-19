@@ -38,10 +38,12 @@ class AdmissionCodeAdminForm(forms.ModelForm):
         return [(level, EDUCATION_LEVEL_MAP.get(level, level)) for level in unique_levels if level]
 
 class AdmissionCodeAdmin(BaseImportAdmin):
-    list_display = ['admission_year','exam_type','project_code','project_name']
+    list_display = ['admission_year','exam_type','province','batch','project_code','project_name']
     list_filter = [
         'admission_year',
         'exam_type',
+        'province',
+        'batch',
         UniversitySchoolNatureFilter,
         UniversityEducationLevelFilter,
         UniversityRegionFilter,
@@ -87,6 +89,8 @@ class AdmissionCodeAdmin(BaseImportAdmin):
                 'fields': (
                     'admission_year',
                     'exam_type',
+                    'province',
+                    'batch',
                     'university_region',
                     'university_level',
                     'university',
