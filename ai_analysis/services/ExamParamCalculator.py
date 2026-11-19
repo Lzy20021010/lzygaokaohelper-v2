@@ -341,12 +341,12 @@ class ExamParamCalculator:
             v_ref = ScoreRankConverter._jc_plan_total(exam_type, candidate_type, ref_year)
             if v_year is not None:
                 put('jc_plan_total', int(round(v_year)), S_COMPUTED,
-                    'ScoreRankConverter._jc_plan_total（OC-8）')
+                    'ScoreRankConverter._jc_plan_total（按招生批次汇总）')
             else:
                 put('jc_plan_total', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total')
             if v_year is not None and v_ref is not None:
                 put('jc_plan_delta', int(round(v_year - v_ref)), S_COMPUTED,
-                    'ScoreRankConverter._jc_plan_total（OC-8）')
+                    'ScoreRankConverter._jc_plan_total（按招生批次汇总）')
             else:
                 put('jc_plan_delta', None, S_UNAVAILABLE, 'ScoreRankConverter._jc_plan_total')
 
