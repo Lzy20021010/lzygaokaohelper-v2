@@ -99,6 +99,7 @@ class Command(BaseCommand):
                 'university',
                 'majorcatalog',
                 'admissiondata',
+                'scoreranktable',
             ],
             'workflow': [
                 'student',
@@ -174,6 +175,7 @@ class Command(BaseCommand):
             ('import_majorcatalog', 'core_data'),
             ('import_admissionmajorcode', 'core_data'),
             ('import_admissiondata', 'core_data'),
+            ('import_scoreranktable', 'core_data'),
             ('export_student', 'workflow'),
             ('export_plan', 'workflow'),
             ('view_analysisrequest', 'ai_analysis'),
