@@ -49,7 +49,7 @@ def _empty_payload():
         },
         'stage_overview': [
             {'key': key, 'label': label, 'count': 0} for key, label in STAGE_DEFS
-        ] + [{'key': 'completed', 'label': '已完成', 'count': 0}],
+        ] + [{'key': 'completed', 'label': '完成', 'count': 0}],
         'students': [],
         'revenue': None,
         'admissions': [],
@@ -250,7 +250,7 @@ class DashboardSummaryView(APIView):
             'stage_overview': [
                 {'key': key, 'label': label, 'count': stage_b_counts[key]}
                 for key, label in STAGE_DEFS
-            ] + [{'key': 'completed', 'label': '已完成',
+            ] + [{'key': 'completed', 'label': '完成',
                   'count': stage_b_counts['completed']}],
             'students': students_payload,
             'revenue': revenue,
