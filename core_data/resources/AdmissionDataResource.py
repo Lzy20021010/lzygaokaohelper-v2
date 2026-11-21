@@ -132,7 +132,6 @@ class AdmissionDataResource(resources.ModelResource):
                 admission_code=admission_code,
                 candidate_type=row['candidate_type'],
                 major_code=major_code,
-                group_code=row.get('专业组代号') or '',
                 defaults={
                     'major_direction': row.get('招生专业方向'),
                     'target_region': row.get('面向（定向）地区')

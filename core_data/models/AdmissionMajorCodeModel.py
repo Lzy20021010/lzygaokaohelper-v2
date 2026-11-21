@@ -121,10 +121,15 @@ class AdmissionMajorCode(models.Model):
         verbose_name="招生专业名称"
     )
 
-    # 专业组
-    group_code = models.CharField(max_length=10, blank=True, default='', verbose_name="专业组代号")
-    subject_requirement = models.CharField(max_length=100, blank=True, default='', verbose_name="再选科目")
-    group_remark = models.CharField(max_length=100, blank=True, default='', verbose_name="专业组备注")
+    # 所属专业组（BE-W21-52：三字段拆分为独立模型）
+    major_group = models.ForeignKey(
+        'AdmissionMajorGroup',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='admission_major_codes',
+        verbose_name="所属专业组"
+    )
 
     #专业方向
     major_direction = models.CharField(
@@ -274,7 +279,7 @@ class AdmissionMajorCode(models.Model):
         # 添加唯一约束
         constraints = [
             models.UniqueConstraint(
-                fields=['admission_code', 'candidate_type', 'major_code', 'group_code'],
+                fields=['admission_code', 'candidate_type', 'major_code'],
                 name='unique_admission_major_code'
             )
         ]

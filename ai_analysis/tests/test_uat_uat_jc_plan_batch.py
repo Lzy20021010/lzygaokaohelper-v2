@@ -24,7 +24,7 @@ class JcPlanBatchTest(TestCase):
             province='FJ', batch=batch,
         )
         amc = AdmissionMajorCode.objects.create(
-            admission_code=ac, candidate_type='WL', major_code='001', group_code='',
+            admission_code=ac, candidate_type='WL', major_code='001',
         )
         AdmissionData.objects.create(
             admission_major=amc, planned_enrollment=str(enrollment), tuition_fee='0',

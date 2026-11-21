@@ -58,18 +58,6 @@ class BatchGroupTest(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             self._ac()
 
-    def test_amc_different_group_code(self):
-        ac = self._ac()
-        AdmissionMajorCode.objects.create(admission_code=ac, candidate_type='WL', major_code='001', group_code='500')
-        AdmissionMajorCode.objects.create(admission_code=ac, candidate_type='WL', major_code='001', group_code='501')
-        self.assertEqual(AdmissionMajorCode.objects.count(), 2)
-
-    def test_amc_same_four_columns_raises(self):
-        ac = self._ac()
-        AdmissionMajorCode.objects.create(admission_code=ac, candidate_type='WL', major_code='001', group_code='500')
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            AdmissionMajorCode.objects.create(admission_code=ac, candidate_type='WL', major_code='001', group_code='500')
-
     def test_import_chain_three_states(self):
         res = AdmissionMajorCodeResource()
         row_fj = self._amc_row()
