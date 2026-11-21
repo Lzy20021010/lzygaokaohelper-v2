@@ -4,9 +4,11 @@ from core_data.admin import BaseImportAdmin
 from core_data.resources import AdmissionMajorCodeResource
 from core_data.filters import *
 from datetime import datetime
+from common.province import PROVINCE_CHOICES
 
 class AdmissionMajorCodeAdmin(BaseImportAdmin):
     list_display = [
+        'province_display',
         'admission_year_display',
         'exam_type_display',
         'candidate_type_display',
@@ -49,6 +51,17 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
     resource_classes = [AdmissionMajorCodeResource]
 
     # 定义显示字段的方法
+    def province_display(self, obj):
+        if obj and obj.admission_code:
+            return obj.admission_code.get_province_display()
+        return "-"
+    province_display.short_description = '招生省份'
+
+    # 只读模式下 readonly_fields 走 admin 方法（obj 无 province 属性）
+    def province(self, obj):
+        return self.province_display(obj)
+    province.short_description = '招生省份'
+
     def admission_year_display(self, obj):
         return obj.admission_code.admission_year
     admission_year_display.short_description = '招生年份'
@@ -99,6 +112,7 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
     # 使用自定义的显示方法替代模型字段
     def get_list_display(self, request):
         return [
+            'province_display',
             'admission_year_display',
             'exam_type_display',
             'get_candidate_type_display',
@@ -124,12 +138,42 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         return "-"
     get_candidate_type_display.short_description = '考生类别'
     
+    def get_exclude(self, request, obj=None):
+        # province 为不落库虚拟字段：仅从 modelform 工厂排除，类属性 exclude 保持原样
+        exclude = list(super().get_exclude(request, obj) or [])
+        if 'province' not in exclude:
+            exclude.append('province')
+        return exclude
+
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
         
         # 检查是否为只读模式
         is_readonly = obj and not self.has_change_permission(request, obj)
         
+        # 招生省份（不落库虚拟字段，联动最上游）
+        province_value = (
+            (request.POST.get('province') if request.method == 'POST' else None)
+            or (obj.admission_code.province if obj and obj.admission_code else None)
+            or 'FJ'
+        )
+        if is_readonly:
+            form.base_fields['province'] = forms.CharField(
+                label='招生省份',
+                initial=(obj.admission_code.get_province_display()
+                         if obj and obj.admission_code else ''),
+                widget=forms.TextInput(attrs={'readonly': 'readonly'}),
+                required=False
+            )
+        else:
+            form.base_fields['province'] = forms.ChoiceField(
+                label='招生省份',
+                choices=PROVINCE_CHOICES,
+                required=True,
+                widget=forms.Select()
+            )
+            form.base_fields['province'].initial = province_value
+
         # 添加虚拟字段并设置初始值
         form.base_fields['admission_year'] = forms.Field(
             label='招生年份',
@@ -148,9 +192,13 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
                 required=False
             )
         else:
+            exam_type_choices = (
+                [('GK', '普通高考')] if province_value == 'JS'
+                else [('GK', '普通高考'), ('VE', '高职分类考试')]
+            )
             form.base_fields['exam_type'] = forms.ChoiceField(
                 label='考试类型',
-                choices=[('GK', '普通高考'), ('VE', '高职分类考试')],
+                choices=exam_type_choices,
                 required=False,
                 widget=forms.Select()
             )
@@ -197,6 +245,7 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
             return [
                 (None, {
                     'fields': (
+                        'province',
                         'admission_year',
                         'exam_type',
                         'admission_code',
@@ -214,6 +263,7 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
             return [
                 (None, {
                     'fields': (
+                        'province',
                         'admission_year',
                         'exam_type',
                         'admission_code',
@@ -232,7 +282,7 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         readonly_fields = list(super().get_readonly_fields(request, obj))
         # 如果没有change权限，将虚拟字段设为只读
         if obj and not self.has_change_permission(request, obj):
-            readonly_fields.extend(['admission_year', 'exam_type', 'candidate_type'])
+            readonly_fields.extend(['province', 'admission_year', 'exam_type', 'candidate_type'])
         return readonly_fields
 
     class Media:

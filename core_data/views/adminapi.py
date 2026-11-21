@@ -176,12 +176,14 @@ def get_candidate_types(request):
 def get_admission_codes(request):
     admission_year = request.GET.get('admission_year')
     exam_type = request.GET.get('exam_type')
+    province = request.GET.get('province')
     
     logger.info("收到招生代码查询请求", extra={
         'client_ip': _get_client_ip(request),
         'user_agent': request.META.get('HTTP_USER_AGENT', '')[:100],
         'admission_year': admission_year,
-        'exam_type': exam_type
+        'exam_type': exam_type,
+        'province': province
     })
     
     if not admission_year or not exam_type:
@@ -191,11 +193,12 @@ def get_admission_codes(request):
         return JsonResponse({'error': '缺少 admission_year 或 exam_type 参数'}, status=400)
 
     # 使用缓存方法获取数据
-    admission_codes = AdmissionCode.get_by_year_exam_cached(admission_year, exam_type)
+    admission_codes = AdmissionCode.get_by_year_exam_cached(admission_year, exam_type, province)
     
     logger.info("成功获取招生代码列表", extra={
         'admission_year': admission_year,
         'exam_type': exam_type,
+        'province': province,
         'code_count': len(admission_codes)
     })
     
