@@ -3,13 +3,13 @@ from core_data.resources import MajorCatalogResource
 
 class MajorCatalogAdmin(BaseImportAdmin):
     list_display = [
-        'major_code',
         'education_level',
-        'major_name',
         'major_category',
-        'sub_category'
+        'sub_category',
+        'major_code',
+        'major_name'
     ]
-    list_filter = ('major_category', 'sub_category', 'education_level')
+    list_filter = ('education_level', 'major_category', 'sub_category')
     search_fields = ['major_code','major_name','major_category','sub_category','education_level']
     resource_classes = [MajorCatalogResource]
 

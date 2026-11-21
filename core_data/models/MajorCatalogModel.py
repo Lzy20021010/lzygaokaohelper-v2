@@ -19,10 +19,10 @@ class MajorCatalog(models.Model):
 
     EDUCATION_LEVEL_CHOICES = [('OG', '普通本科'), ('VG', '职业本科'), ('JC', '专科')]
     education_level = models.CharField(max_length=2, choices=EDUCATION_LEVEL_CHOICES,
-                                      blank=True, default='', verbose_name="学历层次")
+                                      blank=False, default='', verbose_name="学历层次")
 
     # 专业大类名称
-    major_category = models.CharField(max_length=100, verbose_name="专业大类名称")
+    major_category = models.CharField(max_length=100, verbose_name="学科门类（专业大类）名称")
 
     # 专业小类名称
     sub_category = models.CharField(max_length=100, verbose_name="专业小类名称")

@@ -11,11 +11,11 @@ class MajorCatalogResource(resources.ModelResource):
     class Meta:
         model = MajorCatalog
         fields = (
-            'major_code',
             'education_level',
-            'major_name',
             'major_category',
-            'sub_category'
+            'sub_category',
+            'major_code',
+            'major_name'
         )
         import_order = fields
         import_id_fields = ['major_code', 'education_level']
