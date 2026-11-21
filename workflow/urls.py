@@ -1,6 +1,7 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from . import views
+from .views.DashboardSummaryView import DashboardSummaryView
 
 # 创建路由器
 router = DefaultRouter()
@@ -45,6 +46,9 @@ urlpatterns = [
     # 服务产品API（产品管理立项 2026-11-16）
     path('api/products/', views.ProductListView.as_view(), name='product-list'),
     path('api/products/<int:pk>/', views.ProductDetailView.as_view(), name='product-detail'),
+
+    # 仪表盘只读聚合（BE-W21-59）
+    path('api/dashboard/summary/', DashboardSummaryView.as_view(), name='dashboard-summary'),
 
     # 测试API端点
     path('api/test/', views.TestWorkflowAPI.as_view(), name='test-api'),
