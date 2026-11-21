@@ -5,6 +5,7 @@ from core_data.filters import *
 class AdmissionDataAdmin(BaseImportAdmin):
     # 定义显示字段
     list_display = [
+        'province_display',
         'admission_year_display',
         'exam_type_display',
         'candidate_type_display',
@@ -60,6 +61,10 @@ class AdmissionDataAdmin(BaseImportAdmin):
         ]
 
     # 定义显示字段的方法
+    def province_display(self, obj):
+        return obj.admission_major.admission_code.get_province_display() if obj and obj.admission_major and obj.admission_major.admission_code else "-"
+    province_display.short_description = '招生省份'
+
     def admission_year_display(self, obj):
         return obj.admission_major.admission_code.admission_year
     admission_year_display.short_description = '招生年份'
