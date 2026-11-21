@@ -97,22 +97,55 @@ class UniversityRegionTypeFilter(GenericUniversityFilter):
     parameter_name = 'region_type'
 
     def lookups(self, request, model_admin):
-        logger.debug("获取地区类型选项")
-        return (
+        # cascade: region -> region_type
+        region = (request.GET.get('region') or '').strip()
+        cache_key = CacheManager.get_key(
+            'core_data', 'university', f'filter:region_types:{region or "ALL"}'
+        )
+        cached = CacheManager.get(cache_key)
+        if cached:
+            return cached
+        if not region:
+            return (
             ('EA', _('东部地区')),
             ('CE', _('中部地区')),
             ('WE', _('西部地区')),
             ('FC', _('福建沿海地区')),
             ('FI', _('福建内陆地区')),
         )
+        present = set(
+            University.objects.filter(region=region)
+            .values_list('region_type', flat=True).distinct()
+        )
+        options = [(code, label) for code, label in (
+            ('EA', _('东部地区')),
+            ('CE', _('中部地区')),
+            ('WE', _('西部地区')),
+            ('FC', _('福建沿海地区')),
+            ('FI', _('福建内陆地区')),
+        ) if code in present]
+        timeout = CacheManager.get_module_timeout('core_data')
+        CacheManager.set(cache_key, options, timeout=timeout)
+        return options
+
 
 class UniversityCityTypeFilter(GenericUniversityFilter):
     title = _('城市类型')
     parameter_name = 'city_type'
 
     def lookups(self, request, model_admin):
-        logger.debug("获取城市类型选项")
-        return (
+        # cascade: region -> region_type -> city_type
+        region = (request.GET.get('region') or '').strip()
+        region_type = (request.GET.get('region_type') or '').strip()
+        cache_key = CacheManager.get_key(
+            'core_data', 'university',
+            f'filter:city_types:{region or "ALL"}:{region_type or "ALL"}'
+        )
+        cached = CacheManager.get(cache_key)
+        if cached:
+            return cached
+        if not region and not region_type:
+            return (
             ('FT', _('一线城市')),
             ('NF', _('新一线城市')),
             ('ST', _('二线城市')),
@@ -120,3 +153,21 @@ class UniversityCityTypeFilter(GenericUniversityFilter):
             ('FO', _('四线城市')),
             ('FI', _('五线城市')),
         )
+        queryset = University.objects.all()
+        if region:
+            queryset = queryset.filter(region=region)
+        if region_type:
+            queryset = queryset.filter(region_type=region_type)
+        present = set(queryset.values_list('city_type', flat=True).distinct())
+        options = [(code, label) for code, label in (
+            ('FT', _('一线城市')),
+            ('NF', _('新一线城市')),
+            ('ST', _('二线城市')),
+            ('TT', _('三线城市')),
+            ('FO', _('四线城市')),
+            ('FI', _('五线城市')),
+        ) if code in present]
+        timeout = CacheManager.get_module_timeout('core_data')
+        CacheManager.set(cache_key, options, timeout=timeout)
+        return options
+

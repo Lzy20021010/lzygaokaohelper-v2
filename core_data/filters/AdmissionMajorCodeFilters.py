@@ -1,5 +1,7 @@
 from common.utils.CacheManager import CacheManager
 from django.contrib import admin
+from django.db.models import Max
+from types import SimpleNamespace
 from core_data.models import AdmissionCode, MajorCatalog, AdmissionMajorCode
 import logging
 
@@ -65,17 +67,41 @@ class ExamTypeFilter(GenericUniversityFilter):
     parameter_name = 'admission_code__exam_type'  # 保持不变
 
     def lookups(self, request, model_admin):
-        logger.debug("获取考试类型选项")
-        return [
-            ('GK', '普通高考'),
-            ('VE', '高职分类考试'),
-        ]
+        # cascade: province -> exam_type
+        province = (request.GET.get('province') or '').strip()
+        if province == 'JS':
+            return [('GK', '普通高考')]
+        return [('GK', '普通高考'), ('VE', '高职分类考试')]
+
 
 class CandidateTypeFilter(admin.SimpleListFilter):
     title = '考生类别'
     parameter_name = 'candidate_type'
 
     def lookups(self, request, model_admin):
+        # cascade: exam_type (+ year) -> candidate_type
+        exam_type = (request.GET.get('admission_code__exam_type') or '').strip()
+        year_raw = (request.GET.get('admission_code__admission_year') or '').strip()
+        if exam_type in ('GK', 'VE'):
+            cache_key = CacheManager.get_key(
+                'core_data', 'admission_major_code',
+                'filter:candidate_types:%s:%s' % (exam_type, year_raw or 'ALL')
+            )
+            cached_types = CacheManager.get(cache_key)
+            if cached_types:
+                return cached_types
+            year = year_raw
+            if exam_type == 'VE' and not year:
+                latest = AdmissionCode.objects.aggregate(y=Max('admission_year')).get('y')
+                year = latest or 2026
+            stub = SimpleNamespace(
+                exam_type=exam_type,
+                admission_year=int(year) if str(year).isdigit() else 2026
+            )
+            options = list(AdmissionMajorCode().get_candidate_type_choices(stub))
+            timeout = CacheManager.get_module_timeout('core_data')
+            CacheManager.set(cache_key, options, timeout=timeout)
+            return options
         # 使用缓存获取考生类别
         cache_key = CacheManager.get_key('core_data', 'admission_major_code', 'filter:candidate_types')
         
@@ -147,58 +173,47 @@ class MajorCategoryFilter(GenericUniversityFilter):
     parameter_name = 'major__major_category'
 
     def lookups(self, request, model_admin):
-        # 使用缓存获取专业大类列表
-        cache_key = CacheManager.get_key('core_data', 'major_catalog', 'filter:categories')
-        
-        # 尝试从缓存获取
-        categories = CacheManager.get(cache_key)
-        if categories:
-            logger.info("专业大类过滤器命中缓存", extra={'cache_key': cache_key})
-            return categories
-        
-        # 查询数据库
-        logger.debug("专业大类过滤器未命中缓存，查询数据库")
-        categories_query = MajorCatalog.objects.values_list('major_category', flat=True).distinct()
-        categories = [(category, category) for category in sorted(set(categories_query))]
-        
-        # 使用模块默认超时时间
+        # cascade: education_level -> major_category
+        level = (request.GET.get('major__education_level') or '').strip()
+        cache_key = CacheManager.get_key(
+            'core_data', 'major_catalog', 'filter:categories:%s' % (level or 'ALL')
+        )
+        cached = CacheManager.get(cache_key)
+        if cached:
+            return cached
+        queryset = MajorCatalog.objects.all()
+        if level:
+            queryset = queryset.filter(education_level=level)
+        categories_query = queryset.values_list('major_category', flat=True).distinct()
+        options = [(category, category) for category in sorted(set(categories_query))]
         timeout = CacheManager.get_module_timeout('core_data')
-        CacheManager.set(cache_key, categories, timeout=timeout)
-        logger.info("专业大类过滤器结果已写入缓存", extra={
-            'cache_key': cache_key,
-            'timeout': timeout,
-            'category_count': len(categories)
-        })
-        
-        return categories
+        CacheManager.set(cache_key, options, timeout=timeout)
+        return options
 
-# 专业小类过滤器
+
 class SubCategoryFilter(GenericUniversityFilter):
     title = '专业小类'
     parameter_name = 'major__sub_category'  # 保持不变
 
     def lookups(self, request, model_admin):
-        # 使用缓存获取专业小类列表
-        cache_key = CacheManager.get_key('core_data', 'major_catalog', 'filter:sub_categories')
-        
-        # 尝试从缓存获取
-        sub_categories = CacheManager.get(cache_key)
-        if sub_categories:
-            logger.info("专业小类过滤器命中缓存", extra={'cache_key': cache_key})
-            return sub_categories
-        
-        # 查询数据库
-        logger.debug("专业小类过滤器未命中缓存，查询数据库")
-        sub_categories_query = MajorCatalog.objects.values_list('sub_category', flat=True).distinct()
-        sub_categories = [(sub_category, sub_category) for sub_category in sorted(set(sub_categories_query))]
-        
-        # 使用模块默认超时时间
+        # cascade: education_level -> major_category -> sub_category
+        level = (request.GET.get('major__education_level') or '').strip()
+        category = (request.GET.get('major__major_category') or '').strip()
+        cache_key = CacheManager.get_key(
+            'core_data', 'major_catalog',
+            'filter:sub_categories:%s:%s' % (level or 'ALL', category or 'ALL')
+        )
+        cached = CacheManager.get(cache_key)
+        if cached:
+            return cached
+        queryset = MajorCatalog.objects.all()
+        if level:
+            queryset = queryset.filter(education_level=level)
+        if category:
+            queryset = queryset.filter(major_category=category)
+        sub_query = queryset.values_list('sub_category', flat=True).distinct()
+        options = [(sub, sub) for sub in sorted(set(sub_query))]
         timeout = CacheManager.get_module_timeout('core_data')
-        CacheManager.set(cache_key, sub_categories, timeout=timeout)
-        logger.info("专业小类过滤器结果已写入缓存", extra={
-            'cache_key': cache_key,
-            'timeout': timeout,
-            'subcategory_count': len(sub_categories)
-        })
-        
-        return sub_categories
+        CacheManager.set(cache_key, options, timeout=timeout)
+        return options
+

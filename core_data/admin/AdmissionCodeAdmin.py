@@ -65,9 +65,9 @@ class AdmissionCodeAdminForm(forms.ModelForm):
 class AdmissionCodeAdmin(BaseImportAdmin):
     list_display = ['province','admission_year','exam_type','batch','project_code','project_name']
     list_filter = [
+        'province',
         'admission_year',
         'exam_type',
-        'province',
         'batch',
         UniversitySchoolNatureFilter,
         UniversityEducationLevelFilter,
