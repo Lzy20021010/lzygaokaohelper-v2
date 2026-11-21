@@ -49,11 +49,26 @@ def _empty_payload():
         },
         'stage_overview': [
             {'key': key, 'label': label, 'count': 0} for key, label in STAGE_DEFS
-        ],
+        ] + [{'key': 'completed', 'label': '已完成', 'count': 0}],
         'students': [],
         'revenue': None,
         'admissions': [],
         'recent_plans': [],
+    }
+
+
+def _student_info(row):
+    """三个列表共用的考生信息字段（与工作台信息条一致）。"""
+    return {
+        'admission_year': row.get('admission_year'),
+        'exam_type': row.get('exam_type'),
+        'candidate_type': row.get('candidate_type'),
+        'optional_subjects': row.get('optional_subjects'),
+        'score': row.get('score'),
+        'rank': row.get('rank'),
+        'manual_eq_score': row.get('manual_eq_score'),
+        'consultant_name': row.get('consultant__username'),
+        'name': row.get('name'),
     }
 
 
@@ -90,8 +105,9 @@ class DashboardSummaryView(APIView):
             return Response(_empty_payload())
 
         student_rows = list(_visible_students(user).order_by('id').values(
-            'id', 'name', 'exam_type', 'candidate_type', 'score',
-            'manual_eq_score', 'final_admission_school', 'final_admission_major_name',
+            'id', 'name', 'admission_year', 'exam_type', 'candidate_type',
+            'optional_subjects', 'score', 'rank', 'manual_eq_score',
+            'consultant__username', 'final_admission_school', 'final_admission_major_name',
         ))
         student_ids = [row['id'] for row in student_rows]
 
@@ -135,6 +151,8 @@ class DashboardSummaryView(APIView):
 
         students_payload = []
         admissions_payload = []
+        stage_b_counts = {key: 0 for key, _ in STAGE_DEFS}
+        stage_b_counts['completed'] = 0
         for row in student_rows:
             student_id = row['id']
             enroll_done = (row['score'] is not None) or (
@@ -159,21 +177,27 @@ class DashboardSummaryView(APIView):
                 if not done and next_label is None:
                     next_label = label
 
-            students_payload.append({
-                'id': student_id,
-                'name': row['name'],
-                'exam_type': row['exam_type'],
-                'stages': stages,
-                'next_label': next_label,
-            })
+            students_payload.append(dict(
+                _student_info(row),
+                id=student_id,
+                stages=stages,
+                next_label=next_label,
+            ))
+
+            # 口径B：按第一个未完成的段归属，七段全完成归入 completed
+            first_pending = next(
+                (item['key'] for item in stages if not item['done']), 'completed'
+            )
+            stage_b_counts[first_pending] += 1
 
             if admission_done:
-                admissions_payload.append({
-                    'student_id': student_id,
-                    'student_name': row['name'],
-                    'school': (row['final_admission_school'] or '').strip(),
-                    'major': (row['final_admission_major_name'] or '').strip(),
-                })
+                admissions_payload.append(dict(
+                    _student_info(row),
+                    student_id=student_id,
+                    student_name=row['name'],
+                    school=(row['final_admission_school'] or '').strip(),
+                    major=(row['final_admission_major_name'] or '').strip(),
+                ))
 
         admissions_payload.sort(key=lambda item: item['student_id'], reverse=True)
         admissions_payload = admissions_payload[:10]
@@ -190,19 +214,26 @@ class DashboardSummaryView(APIView):
             }
 
         name_map = {row['id']: row['name'] for row in student_rows}
+        student_row_map = {row['id']: row for row in student_rows}
         recent_plans = []
         for plan in Plan.objects.filter(student_id__in=student_ids).order_by(
             '-created_at'
-        )[:5].values('id', 'student_id', 'type', 'is_final', 'last_exported_at', 'updated_at'):
-            recent_plans.append({
-                'id': plan['id'],
-                'student_id': plan['student_id'],
-                'student_name': name_map.get(plan['student_id']),
-                'type': plan['type'],
-                'is_final': plan['is_final'],
-                'exported': plan['last_exported_at'] is not None,
-                'updated_at': plan['updated_at'].isoformat() if plan['updated_at'] else None,
-            })
+        )[:5].values(
+            'id', 'student_id', 'name', 'type', 'is_final', 'last_exported_at', 'updated_at'
+        ):
+            row = student_row_map.get(plan['student_id'])
+            info = _student_info(row) if row else {}
+            recent_plans.append(dict(
+                info,
+                id=plan['id'],
+                student_id=plan['student_id'],
+                student_name=name_map.get(plan['student_id']),
+                type=plan['type'],
+                is_final=plan['is_final'],
+                exported=plan['last_exported_at'] is not None,
+                updated_at=plan['updated_at'].isoformat() if plan['updated_at'] else None,
+                name=plan['name'],
+            ))
 
         admission_ids = stage_hits['admission']
         return Response({
@@ -217,9 +248,10 @@ class DashboardSummaryView(APIView):
                 ).count(),
             },
             'stage_overview': [
-                {'key': key, 'label': label, 'count': len(stage_hits[key])}
+                {'key': key, 'label': label, 'count': stage_b_counts[key]}
                 for key, label in STAGE_DEFS
-            ],
+            ] + [{'key': 'completed', 'label': '已完成',
+                  'count': stage_b_counts['completed']}],
             'students': students_payload,
             'revenue': revenue,
             'admissions': admissions_payload,
