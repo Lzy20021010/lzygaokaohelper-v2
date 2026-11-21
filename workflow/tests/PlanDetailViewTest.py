@@ -18,13 +18,23 @@ from ..models import Plan, Student
 
 User = get_user_model()
 
+def _ensure_user(username, role):
+    """测试库由迁移新建、无种子账号；缺则就地创建，随用例事务回滚。"""
+    user, created = User.objects.get_or_create(
+        username=username, defaults={'role': role}
+    )
+    if created:
+        user.set_unusable_password()
+        user.save(update_fields=['password'])
+    return user
+
 class PlanDetailViewTest(APITestCase):
     # 测试前准备
     def setUp(self):
         # 使用现有用户进行测试
-        self.consultant = User.objects.get(username='testcs')
-        self.analyst = User.objects.get(username='testas')
-        self.admin = User.objects.get(username='testia')
+        self.consultant = _ensure_user('testcs', 'CS')
+        self.analyst = _ensure_user('testas', 'AS')
+        self.admin = _ensure_user('testia', 'IA')
 
         # 创建测试考生数据
         self.student1 = Student.objects.create(

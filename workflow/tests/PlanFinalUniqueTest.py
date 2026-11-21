@@ -17,12 +17,22 @@ from ..models import Plan, Student
 
 User = get_user_model()
 
+def _ensure_user(username, role):
+    """测试库由迁移新建、无种子账号；缺则就地创建，随用例事务回滚。"""
+    user, created = User.objects.get_or_create(
+        username=username, defaults={'role': role}
+    )
+    if created:
+        user.set_unusable_password()
+        user.save(update_fields=['password'])
+    return user
+
 
 class PlanFinalUniqueTest(APITestCase):
     """B4：is_final 每考生至多一条。6 例。"""
 
     def setUp(self):
-        self.consultant = User.objects.get(username='testcs')
+        self.consultant = _ensure_user('testcs', 'CS')
 
         self.student_a = self._make_student('B4 考生A', '13900000001', 'b4_wechat_a')
         self.student_b = self._make_student('B4 考生B', '13900000002', 'b4_wechat_b')

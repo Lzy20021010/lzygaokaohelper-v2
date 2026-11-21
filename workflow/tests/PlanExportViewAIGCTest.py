@@ -28,6 +28,16 @@ from ai_analysis.models import AnalysisRequest
 
 User = get_user_model()
 
+def _ensure_user(username, role):
+    """测试库由迁移新建、无种子账号；缺则就地创建，随用例事务回滚。"""
+    user, created = User.objects.get_or_create(
+        username=username, defaults={'role': role}
+    )
+    if created:
+        user.set_unusable_password()
+        user.save(update_fields=['password'])
+    return user
+
 class PlanExportViewAIGCTest(APITestCase):
     """
     PlanExportView AIGC 接入测试类
@@ -46,7 +56,7 @@ class PlanExportViewAIGCTest(APITestCase):
         注意：复用现有用户和计划数据
         """
         # 使用现有用户
-        cls.consultant = User.objects.get(username='testcs')
+        cls.consultant = _ensure_user('testcs', 'CS')
 
         # 查询或创建测试学生
         existing_student = Student.objects.filter(consultant=cls.consultant).first()
@@ -294,7 +304,7 @@ class PlanExportViewAIGCTest(APITestCase):
 
     # 测试权限验证
     def test_permission_check(self):
-        other_user = User.objects.get(username='testas')
+        other_user = _ensure_user('testas', 'AS')
 
         self.client.force_authenticate(user=other_user)
 

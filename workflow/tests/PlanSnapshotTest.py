@@ -13,10 +13,20 @@ from ..models import Plan, PlanSnapshot, Student
 
 User = get_user_model()
 
+def _ensure_user(username, role):
+    """测试库由迁移新建、无种子账号；缺则就地创建，随用例事务回滚。"""
+    user, created = User.objects.get_or_create(
+        username=username, defaults={'role': role}
+    )
+    if created:
+        user.set_unusable_password()
+        user.save(update_fields=['password'])
+    return user
+
 
 class PlanSnapshotTest(APITestCase):
     def setUp(self):
-        self.consultant = User.objects.get(username='testcs')
+        self.consultant = _ensure_user('testcs', 'CS')
 
         self.student = Student.objects.create(
             name='SNAP 考生', gender='M', mobile='13900000123',
