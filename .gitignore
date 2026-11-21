@@ -44,6 +44,8 @@ db.sqlite3-journal
 # Django collectstatic 产物（保留目录结构，忽略产物）
 staticfiles/
 static/admin/
+# static/admin/ 为 Django Admin 前端界面扩展源码，非 collectstatic 产物，纳入版本控制
+!static/admin/
 static/rest_framework/
 static/drf-yasg/
 

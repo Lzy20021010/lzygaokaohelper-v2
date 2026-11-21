@@ -1,0 +1,13 @@
+/* 隐藏密码字段的技术信息（算法、迭代次数、盐、哈希） */
+.field-password div[disabled] p:first-child {
+    display: none !important;
+}
+
+/* 保留帮助信息和重置密码按钮 */
+.field-password div[disabled] p:last-child {
+    display: block !important;
+}
+
+.field-password .help {
+    display: block !important;
+}
