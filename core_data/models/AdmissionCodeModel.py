@@ -32,7 +32,7 @@ class AdmissionCode(models.Model):
 
     province = models.CharField(
         max_length=2, choices=PROVINCE_CHOICES,
-        default='FJ', blank=True, verbose_name="招生省份"
+        default='FJ', blank=False, verbose_name="招生省份"
     )
 
     batch = models.CharField(

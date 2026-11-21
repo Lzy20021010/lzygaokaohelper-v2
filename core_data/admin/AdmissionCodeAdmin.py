@@ -24,6 +24,31 @@ class AdmissionCodeAdminForm(forms.ModelForm):
         if 'university_level' in self.fields:
             self.fields['university_level'].choices = self.get_level_choices()
 
+        # 省份→考试类型联动：江苏不设置高职分类考试（VE）
+        province = (
+            self.data.get('province')
+            or self.initial.get('province')
+            or getattr(self.instance, 'province', None)
+        )
+        if 'exam_type' in self.fields:
+            exam_choices = list(self.fields['exam_type'].choices)
+            if province == 'JS':
+                narrowed = [c for c in exam_choices if c[0] == 'GK']
+            else:
+                narrowed = [c for c in exam_choices if c[0] in ('GK', 'VE', '')]
+            if narrowed:
+                self.fields['exam_type'].choices = narrowed
+
+        # 考试类型→招生批次条件必填：GK 必填、VE 可空（语义由模型 clean() 兜底）
+        if 'batch' in self.fields:
+            exam_type = (
+                self.data.get('exam_type')
+                or self.initial.get('exam_type')
+                or getattr(self.instance, 'exam_type', None)
+                or 'GK'
+            )
+            self.fields['batch'].required = (exam_type == 'GK')
+
     def get_region_choices(self):
         # 从数据库获取所有地区并去重排序
         regions = University.objects.values_list('region', flat=True).distinct()
@@ -38,7 +63,7 @@ class AdmissionCodeAdminForm(forms.ModelForm):
         return [(level, EDUCATION_LEVEL_MAP.get(level, level)) for level in unique_levels if level]
 
 class AdmissionCodeAdmin(BaseImportAdmin):
-    list_display = ['admission_year','exam_type','province','batch','project_code','project_name']
+    list_display = ['province','admission_year','exam_type','batch','project_code','project_name']
     list_filter = [
         'admission_year',
         'exam_type',
@@ -87,9 +112,9 @@ class AdmissionCodeAdmin(BaseImportAdmin):
         fieldsets = [
             (None, {
                 'fields': (
+                    'province',
                     'admission_year',
                     'exam_type',
-                    'province',
                     'batch',
                     'university_region',
                     'university_level',

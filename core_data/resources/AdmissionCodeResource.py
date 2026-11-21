@@ -35,9 +35,9 @@ class AdmissionCodeResource(resources.ModelResource):
         model = AdmissionCode
         # 定义导入顺序
         fields = (
+            'province',
             'admission_year',
             'exam_type',
-            'province',
             'batch',
             'university',
             'project_code',
@@ -67,4 +67,16 @@ class AdmissionCodeResource(resources.ModelResource):
                 row[field_name] = mapping.get(row[field_name], row[field_name])
         row['招生省份'] = normalize_province(row.get('招生省份')) or 'FJ'
         row['招生批次'] = _resolve_batch(row, row.get('考试类型'), row['招生省份'])
+        if row['招生省份'] == 'JS' and str(row.get('考试类型') or '').strip() == 'VE':
+            raise ValueError('江苏省不设置高职分类考试（VE），请改普通高考')
+        missing = [label for label, value in (
+            ('招生省份', row.get('招生省份')),
+            ('招生年份', row.get('招生年份')),
+            ('考试类型', row.get('考试类型')),
+            ('招生院校', row.get('招生院校')),
+            ('招生项目代码', row.get('招生项目代码')),
+            ('招生项目名称', row.get('招生项目名称')),
+        ) if not str(value or '').strip()]
+        if missing:
+            raise ValueError('导入数据缺少必填列值：' + '、'.join(missing))
         return row
