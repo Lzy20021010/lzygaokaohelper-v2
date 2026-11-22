@@ -2,6 +2,17 @@ from django.core.validators import RegexValidator
 from django.db import models
 
 class MajorCatalog(models.Model):
+    EDUCATION_LEVEL_CHOICES = [('OG', '普通本科'), ('VG', '职业本科'), ('JC', '专科')]
+    # 学历层次
+    education_level = models.CharField(max_length=2, choices=EDUCATION_LEVEL_CHOICES,
+                                      blank=False, default='', verbose_name="学历层次")
+
+    # 专业大类名称
+    major_category = models.CharField(max_length=100, verbose_name="专业大类名称")
+
+    # 专业小类名称
+    sub_category = models.CharField(max_length=100, verbose_name="专业小类名称")
+
     # 专业代码
     major_code = models.CharField(
         max_length=8,
@@ -16,16 +27,6 @@ class MajorCatalog(models.Model):
 
     # 专业名称
     major_name = models.CharField(max_length=100, verbose_name="专业名称")
-
-    EDUCATION_LEVEL_CHOICES = [('OG', '普通本科'), ('VG', '职业本科'), ('JC', '专科')]
-    education_level = models.CharField(max_length=2, choices=EDUCATION_LEVEL_CHOICES,
-                                      blank=False, default='', verbose_name="学历层次")
-
-    # 专业大类名称
-    major_category = models.CharField(max_length=100, verbose_name="学科门类（专业大类）名称")
-
-    # 专业小类名称
-    sub_category = models.CharField(max_length=100, verbose_name="专业小类名称")
 
     def __str__(self):
         return f"({self.major_code}){self.major_name}"

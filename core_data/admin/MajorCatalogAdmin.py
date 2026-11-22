@@ -1,5 +1,10 @@
 from core_data.admin import BaseImportAdmin
 from core_data.resources import MajorCatalogResource
+from core_data.filters import (
+    MajorCatalogEducationLevelFilter,
+    MajorCatalogCategoryFilter,
+    MajorCatalogSubCategoryFilter,
+)
 
 class MajorCatalogAdmin(BaseImportAdmin):
     list_display = [
@@ -9,7 +14,11 @@ class MajorCatalogAdmin(BaseImportAdmin):
         'major_code',
         'major_name'
     ]
-    list_filter = ('education_level', 'major_category', 'sub_category')
+    list_filter = [
+        MajorCatalogEducationLevelFilter,
+        MajorCatalogCategoryFilter,
+        MajorCatalogSubCategoryFilter,
+    ]
     search_fields = ['major_code','major_name','major_category','sub_category','education_level']
     resource_classes = [MajorCatalogResource]
 

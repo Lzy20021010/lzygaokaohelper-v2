@@ -1,9 +1,13 @@
 from core_data.admin import BaseImportAdmin
 from core_data.resources import UniversityResource
 from core_data.filters import (
-    UniversityRegionFilter,
-    UniversityRegionTypeFilter,
-    UniversityCityTypeFilter,
+    UniversitySchoolNatureFilterEx,
+    UniversityEducationLevelFilterEx,
+    UniversityGoverningBodyFilter,
+    UniversityRegionFilterEx,
+    UniversityRegionTypeFilterEx,
+    UniversityCityFilter,
+    UniversityCityTypeFilterEx,
 )
 
 class UniversityAdmin(BaseImportAdmin):
@@ -17,11 +21,13 @@ class UniversityAdmin(BaseImportAdmin):
         'city'
     ]
     list_filter = (
-        'school_nature',
-        'education_level',
-        UniversityRegionFilter,
-        UniversityRegionTypeFilter,
-        UniversityCityTypeFilter,
+        UniversitySchoolNatureFilterEx,
+        UniversityEducationLevelFilterEx,
+        UniversityGoverningBodyFilter,
+        UniversityRegionFilterEx,
+        UniversityRegionTypeFilterEx,
+        UniversityCityFilter,
+        UniversityCityTypeFilterEx,
     )
     search_fields = ['school_code','name','region','city']
     resource_classes = [UniversityResource]
