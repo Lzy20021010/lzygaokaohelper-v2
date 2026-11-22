@@ -67,9 +67,14 @@ class AdminAccessTest(TestCase):
         self.assertEqual(admin_obj.import_permission_codename, 'core_data.change_scoreranktable')
 
         resource = ScoreRankTableResource()
+        # 省份口径（BE-W22-05 起）：中文省份名规范化为缩略名，非福建／江苏一律拒绝
         with self.assertRaises(ValueError):
-            resource.before_import_row({'province': '福建'})
-        resource.before_import_row({'province': 'FJ'})
+            resource.before_import_row({'province': '火星', 'count': 1})
+        normalized = resource.before_import_row({'province': '福建', 'count': 1})
+        self.assertEqual(normalized['province'], 'FJ')
+        # 本分数段人数必填（BE-W22-07B 起）
+        with self.assertRaises(ValueError):
+            resource.before_import_row({'province': 'FJ'})
 
     def test_unauthenticated_still_403(self):
         for url in self._urls().values():
