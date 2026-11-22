@@ -3,8 +3,17 @@ from django.templatetags.static import static
 from core_data.admin import BaseImportAdmin
 from core_data.resources import AdmissionCodeResource
 from core_data.filters import *
+from core_data.models import AdmissionCode
+from core_data.models.AdmissionCodeModel import split_batches
 
 class AdmissionCodeAdminForm(forms.ModelForm):
+    batch = forms.MultipleChoiceField(
+        label="招生批次",
+        choices=AdmissionCode.BATCH_CHOICES,
+        required=True,
+        widget=forms.CheckboxSelectMultiple,
+    )
+
     university_region = forms.ChoiceField(
         label="院校所在地区",
         required=True,  # 设置为必填
@@ -39,15 +48,39 @@ class AdmissionCodeAdminForm(forms.ModelForm):
             if narrowed:
                 self.fields['exam_type'].choices = narrowed
 
-        # 考试类型→招生批次条件必填：GK 必填、VE 可空（语义由模型 clean() 兜底）
+        # 省份/考试类型→批次联动：江苏不设专科提前批；高职分类考试只有专科批
+        province_code = (
+            self.data.get('province')
+            or self.initial.get('province')
+            or getattr(self.instance, 'province', None)
+        )
+        exam_type_code = (
+            self.data.get('exam_type')
+            or self.initial.get('exam_type')
+            or getattr(self.instance, 'exam_type', None)
+        )
         if 'batch' in self.fields:
-            exam_type = (
-                self.data.get('exam_type')
-                or self.initial.get('exam_type')
-                or getattr(self.instance, 'exam_type', None)
-                or 'GK'
-            )
-            self.fields['batch'].required = (exam_type == 'GK')
+            if exam_type_code == 'VE':
+                choices = [('ZK', '专科批')]
+            else:
+                choices = [
+                    (code, label) for code, label in AdmissionCode.BATCH_CHOICES
+                    if not (province_code == 'JS' and code == 'ZT')
+                ]
+            self.fields['batch'].choices = choices
+            if self.instance and self.instance.pk:
+                self.fields['batch'].initial = split_batches(self.instance.batch)
+            elif exam_type_code == 'VE':
+                self.fields['batch'].initial = ['ZK']
+
+    def clean_batch(self):
+        codes = split_batches(self.cleaned_data.get('batch'))
+        if not codes:
+            raise forms.ValidationError('招生批次不能为空')
+        province = (self.cleaned_data.get('province') or '').strip()
+        if province == 'JS' and 'ZT' in codes:
+            raise forms.ValidationError('江苏省不设置专科提前批')
+        return ','.join(codes)
 
     def get_region_choices(self):
         # 从数据库获取所有地区并去重排序
@@ -63,7 +96,7 @@ class AdmissionCodeAdminForm(forms.ModelForm):
         return [(level, EDUCATION_LEVEL_MAP.get(level, level)) for level in unique_levels if level]
 
 class AdmissionCodeAdmin(BaseImportAdmin):
-    list_display = ['province','admission_year','exam_type','batch','project_code','project_name']
+    list_display = ['province','admission_year','exam_type','batch_display','project_code','project_name']
     list_filter = [
         ACCodeProvinceFilter,
         ACCodeYearFilter,
@@ -80,6 +113,10 @@ class AdmissionCodeAdmin(BaseImportAdmin):
     form = AdmissionCodeAdminForm
 
     # 处理虚拟字段
+    def batch_display(self, obj):
+        return obj.batch_text or '-'
+    batch_display.short_description = "招生批次"
+
     def university_region(self, obj):
         """显示院校所在地区"""
         if obj.university:

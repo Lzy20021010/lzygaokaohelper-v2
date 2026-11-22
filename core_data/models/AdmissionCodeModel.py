@@ -73,7 +73,7 @@ class AdmissionCode(models.Model):
     BATCH_CHOICES = BATCH_CHOICES
 
     batch = models.CharField(
-        max_length=20, choices=BATCH_CHOICES,
+        max_length=20,
         default='', blank=False, verbose_name="招生批次"
     )
 
@@ -113,6 +113,8 @@ class AdmissionCode(models.Model):
         unknown = [code for code in codes if code not in BATCH_ORDER]
         if unknown:
             raise ValidationError({'batch': '招生批次取值非法：%s' % '、'.join(unknown)})
+        if (self.exam_type or '').strip() == 'VE' and set(codes) != {'ZK'}:
+            raise ValidationError({'batch': '高职分类考试的招生批次只能是专科批'})
         if (self.province or '').strip() == 'JS' and 'ZT' in codes:
             raise ValidationError({'batch': '江苏省不设置专科提前批'})
         self.batch = ','.join(codes)

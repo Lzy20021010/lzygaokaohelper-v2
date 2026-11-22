@@ -5,6 +5,9 @@ from core_data.resources import AdmissionMajorCodeResource
 from core_data.filters import *
 from datetime import datetime
 from common.province import PROVINCE_CHOICES
+from types import SimpleNamespace
+from core_data.models import AdmissionMajorCode, AdmissionMajorGroup
+from core_data.models.AdmissionCodeModel import BATCH_CHOICES
 
 class AdmissionMajorCodeAdmin(BaseImportAdmin):
     list_display = [
@@ -12,10 +15,11 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         'admission_year_display',
         'exam_type_display',
         'candidate_type_display',
+        'batch_display',
         'project_code_display',
         'project_name_display',
-        'major_code',
         'major_group',
+        'major_code',
         'major',
         'major_direction',
         'target_region'
@@ -95,6 +99,12 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         return self.get_candidate_type_display(obj)
     candidate_type.short_description = "考生类别"
 
+    def batch_display(self, obj):
+        if not obj:
+            return "-"
+        return dict(obj.BATCH_CHOICES).get(obj.batch, obj.batch or '-')
+    batch_display.short_description = '招生批次'
+
     def get_ordering(self, request):
         """
         自定义排序规则：
@@ -118,6 +128,7 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
             'admission_year_display',
             'exam_type_display',
             'get_candidate_type_display',
+            'batch_display',
             'project_code_display',
             'project_name_display',
             'major_code',
@@ -149,16 +160,29 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
-        
-        # 检查是否为只读模式
+
         is_readonly = obj and not self.has_change_permission(request, obj)
-        
-        # 招生省份（不落库虚拟字段，联动最上游）
+
         province_value = (
             (request.POST.get('province') if request.method == 'POST' else None)
             or (obj.admission_code.province if obj and obj.admission_code else None)
             or 'FJ'
         )
+        year_value = (
+            (request.POST.get('admission_year') if request.method == 'POST' else None)
+            or (obj.admission_code.admission_year if obj and obj.admission_code else datetime.now().year)
+        )
+        exam_type_value = (
+            (request.POST.get('exam_type') if request.method == 'POST' else None)
+            or (obj.admission_code.exam_type if obj and obj.admission_code else 'GK')
+        )
+        batch_value = (
+            (request.POST.get('batch') if request.method == 'POST' else None)
+            or (obj.batch if obj else '')
+            or 'ZK'
+        )
+
+        # 招生省份（虚拟字段）
         if is_readonly:
             form.base_fields['province'] = forms.CharField(
                 label='招生省份',
@@ -176,16 +200,15 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
             )
             form.base_fields['province'].initial = province_value
 
-        # 添加虚拟字段并设置初始值
-        form.base_fields['admission_year'] = forms.Field(
+        # 招生年份（虚拟字段，需求 [4](1)：必填）
+        form.base_fields['admission_year'] = forms.IntegerField(
             label='招生年份',
-            required=False,
-            widget=forms.NumberInput(attrs={
-                'min': 2022,
-                'max': datetime.now().year,
-                'value': obj.admission_code.admission_year if obj and obj.admission_code else datetime.now().year
-            })
+            required=not is_readonly,
+            initial=year_value,
+            widget=forms.NumberInput(attrs={'min': 2022, 'max': datetime.now().year}),
         )
+
+        # 考试类型（虚拟字段，需求 [4](1)：必填；江苏不设高职分类）
         if is_readonly:
             form.base_fields['exam_type'] = forms.CharField(
                 label='考试类型',
@@ -201,46 +224,72 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
             form.base_fields['exam_type'] = forms.ChoiceField(
                 label='考试类型',
                 choices=exam_type_choices,
-                required=False,
+                required=True,
                 widget=forms.Select()
             )
-            if obj and obj.admission_code:
-                form.base_fields['exam_type'].initial = obj.admission_code.exam_type
+            form.base_fields['exam_type'].initial = exam_type_value
 
-        # 考生类别字段处理
-        if obj:
-            try:
-                # 获取显示名称
-                choices = obj.get_candidate_type_choices()
-                choice_dict = dict(choices)
-                display_name = choice_dict.get(obj.candidate_type, obj.candidate_type)
-            except Exception as e:
-                display_name = obj.candidate_type
-            if is_readonly:
-                # 只读模式：创建新的显示字段
-                form.base_fields['candidate_type_display'] = forms.CharField(
-                    label='考生类别',
-                    initial=display_name,
-                    widget=forms.TextInput(attrs={'readonly': 'readonly'}),
-                    required=False
-                )
-                # 从表单中移除原始字段
-                if 'candidate_type' in form.base_fields:
-                    del form.base_fields['candidate_type']
-            else:
-                # 编辑模式：保持原有逻辑
-                if 'candidate_type' in form.base_fields:
-                    form.base_fields['candidate_type'].widget = forms.Select()
-                    form.base_fields['candidate_type'].widget.choices = choices
-                    form.base_fields['candidate_type'].initial = obj.candidate_type
-        
-        # 招生代码字段
+        # 考生类别（需求 [4](3)：与考试类型联动的下拉，不再依赖已选院校）
+        if is_readonly:
+            display_name = obj.candidate_type if obj else ''
+            if obj:
+                try:
+                    display_name = dict(obj.get_candidate_type_choices()).get(obj.candidate_type, obj.candidate_type)
+                except Exception:
+                    display_name = obj.candidate_type
+            form.base_fields['candidate_type_display'] = forms.CharField(
+                label='考生类别',
+                initial=display_name,
+                widget=forms.TextInput(attrs={'readonly': 'readonly'}),
+                required=False
+            )
+            if 'candidate_type' in form.base_fields:
+                del form.base_fields['candidate_type']
+        else:
+            stub = SimpleNamespace(
+                exam_type=exam_type_value,
+                admission_year=int(year_value) if str(year_value).isdigit() else datetime.now().year,
+            )
+            choices = list(AdmissionMajorCode().get_candidate_type_choices(stub))
+            form.base_fields['candidate_type'] = forms.ChoiceField(
+                label='考生类别',
+                choices=choices,
+                required=True,
+                widget=forms.Select(),
+                initial=obj.candidate_type if obj else '',
+            )
+
+        # 招生批次（落库字段：单选下拉；专科批/专科提前批/本科批按省份与考试类型收窄）
+        if 'batch' in form.base_fields and not is_readonly:
+            batch_choices = [('ZK', '专科批')] if exam_type_value == 'VE' else [
+                (code, label) for code, label in BATCH_CHOICES
+                if not (province_value == 'JS' and code == 'ZT')
+            ]
+            form.base_fields['batch'] = forms.ChoiceField(
+                label='招生批次',
+                choices=batch_choices,
+                required=True,
+                widget=forms.Select(),
+                initial=batch_value,
+            )
+
+        # 招生院校（项目）：下拉，由页面脚本按 省/年/考试类型/批次 重填
         if 'admission_code' in form.base_fields:
             form.base_fields['admission_code'].widget = forms.Select()
+            form.base_fields['admission_code'].required = True
+
+        # 所属专业组：仅本科批需要且必填，其余批次隐藏
+        if 'major_group' in form.base_fields:
+            form.base_fields['major_group'].widget = forms.Select()
+            form.base_fields['major_group'].required = (batch_value == 'BK')
+            if obj and obj.admission_code_id:
+                form.base_fields['major_group'].queryset = (
+                    AdmissionMajorGroup.objects.filter(admission_code_id=obj.admission_code_id)
+                    .order_by('candidate_type', 'group_code')
+                )
 
         return form
 
-    # 根据权限动态调整字段集
     def get_fieldsets(self, request, obj=None):
         if obj and not self.has_change_permission(request, obj):
             # 只读模式：使用显示字段
@@ -250,10 +299,11 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
                         'province',
                         'admission_year',
                         'exam_type',
+                        'candidate_type_display',
+                        'batch',
                         'admission_code',
-                        'candidate_type_display',  # 使用显示字段
-                        'major_code',
                         'major_group',
+                        'major_code',
                         'major',
                         'major_direction',
                         'target_region'
@@ -268,10 +318,11 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
                         'province',
                         'admission_year',
                         'exam_type',
-                        'admission_code',
                         'candidate_type',
-                        'major_code',
+                        'batch',
+                        'admission_code',
                         'major_group',
+                        'major_code',
                         'major',
                         'major_direction',
                         'target_region'

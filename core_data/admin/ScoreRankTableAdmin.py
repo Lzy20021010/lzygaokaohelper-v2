@@ -8,9 +8,9 @@ from core_data.filters import (
 class ScoreRankTableAdmin(BaseImportAdmin):
     list_display = [
         'province',
+        'admission_year',
         'exam_type',
         'candidate_type',
-        'admission_year',
         'score',
         'count',
         'cumulative',
@@ -23,7 +23,7 @@ class ScoreRankTableAdmin(BaseImportAdmin):
         SRCandidateTypeFilter,
         SRBatchLineFilter,
     ]
-    search_fields = ['province', 'exam_type', 'candidate_type']
+    search_fields = ['province', 'exam_type', 'candidate_type', 'admission_year']
     resource_classes = [ScoreRankTableResource]
     import_permission_codename = 'core_data.change_scoreranktable'
     ordering = ['-admission_year', 'exam_type', 'candidate_type', '-score']

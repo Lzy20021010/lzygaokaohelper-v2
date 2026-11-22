@@ -30,6 +30,55 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    // 江苏不设专科提前批：按省份裁剪招生批次候选（多选为若干复选框）
+    function applyProvinceBatchFilter() {
+        const boxes = document.querySelectorAll('input[name="batch"]');
+        if (!boxes.length) {
+            return;
+        }
+        const isJS = provinceSelect && provinceSelect.value === 'JS';
+        Array.prototype.forEach.call(boxes, function (box) {
+            if (box.value !== 'ZT') {
+                return;
+            }
+            box.disabled = isJS;
+            if (isJS && box.checked) {
+                box.checked = false;
+            }
+            const row = box.closest('label') || box.parentElement;
+            if (row) {
+                row.style.display = isJS ? 'none' : '';
+            }
+        });
+    }
+
+```js
+    // 高职分类考试只有专科批：锁定批次为专科批
+    function applyExamTypeBatchFilter() {
+        const boxes = document.querySelectorAll('input[name="batch"]');
+        if (!boxes.length || !examTypeSelect) {
+            return;
+        }
+        const isVE = examTypeSelect.value === 'VE';
+        Array.prototype.forEach.call(boxes, function (box) {
+            if (box.value === 'ZK') {
+                box.disabled = isVE;
+                if (isVE) {
+                    box.checked = true;
+                }
+                return;
+            }
+            box.disabled = isVE;
+            if (isVE) {
+                box.checked = false;
+            }
+            const row = box.closest('label') || box.parentElement;
+            if (row) {
+                row.style.display = isVE ? 'none' : '';
+            }
+        });
+    }
+
     // 检测是否为只读模式（仅针对无权限的只读，不包括联动禁用）
     function isReadOnlyMode() {
         // 只有在编辑模式下且字段被设置为 readOnly 时才视为只读模式
@@ -226,10 +275,15 @@ document.addEventListener('DOMContentLoaded', function () {
     // 页面加载完成后执行初始化
     initializeForm();
     applyProvinceExamTypeFilter();
+    applyProvinceBatchFilter();
+    applyExamTypeBatchFilter();
 
     // 事件监听器
     if (provinceSelect) {
-        provinceSelect.addEventListener('change', applyProvinceExamTypeFilter);
+        provinceSelect.addEventListener('change', function () {
+            applyProvinceExamTypeFilter();
+            applyProvinceBatchFilter();
+        });
     }
 
     examTypeSelect.addEventListener('change', function () {
@@ -246,6 +300,7 @@ document.addEventListener('DOMContentLoaded', function () {
         setDefaultValues(examType, true); // 强制设置默认值
         // 调用时传递正确的 region 和 level 值
         updateUniversityOptions(examType, '福建', examType === 'VE' ? 'JC' : 'UG');
+        applyExamTypeBatchFilter();
     });
 
     universityRegionSelect.addEventListener('change', function () {
