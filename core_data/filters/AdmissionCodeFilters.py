@@ -222,7 +222,7 @@ class MajorCatalogEducationLevelFilter(CascadingFilter):
 
 
 class MajorCatalogCategoryFilter(CascadingFilter):
-    title = '专业大类'
+    title = '学科门类（专业大类）'
     parameter_name = 'major_category'
     field = 'major_category'
     gbk_sort = True
@@ -281,4 +281,97 @@ class UniversityCityTypeFilterEx(CascadingFilter):
     title = '所在城市类型'
     parameter_name = 'city_type'
     field = 'city_type'
+    static_choices = CITY_TYPE_CHOICES
+
+# ============================================================
+# BE-W22-03 · 招生院校（项目）代码库（AC）联动收窄筛选器
+# ============================================================
+from common.province import PROVINCE_CHOICES
+from core_data.models.AdmissionCodeModel import split_batches
+
+AC_EXAM_TYPE_CHOICES = (
+    ('GK', '普通高考'),
+    ('VE', '高职分类考试'),
+)
+
+AC_BATCH_CHOICES = (
+    ('BK', '本科批'),
+    ('ZK', '专科批'),
+    ('ZT', '专科提前批'),
+)
+
+
+class ACCodeProvinceFilter(CascadingFilter):
+    title = '招生省份'
+    parameter_name = 'province'
+    field = 'province'
+    static_choices = PROVINCE_CHOICES
+
+
+class ACCodeYearFilter(CascadingFilter):
+    title = '招生年份'
+    parameter_name = 'admission_year'
+    field = 'admission_year'
+
+
+class ACCodeExamTypeFilter(CascadingFilter):
+    title = '考试类型'
+    parameter_name = 'exam_type'
+    field = 'exam_type'
+    static_choices = AC_EXAM_TYPE_CHOICES
+
+
+class ACCodeBatchFilter(CascadingFilter):
+    """批次为多值存储（'BK,ZK'），按码成员判定，不做等值匹配。"""
+    title = '招生批次'
+    parameter_name = 'batch'
+    field = 'batch'
+    static_choices = AC_BATCH_CHOICES
+
+    def lookups(self, request, model_admin):
+        present = set()
+        values = self._other_filters_qs(request, model_admin).values_list('batch', flat=True).distinct()
+        for value in values:
+            present.update(split_batches(value))
+        return [(code, label) for code, label in AC_BATCH_CHOICES if code in present]
+
+    def queryset(self, request, queryset):
+        value = (self.value() or '').strip().upper()
+        if not value:
+            return queryset
+        return queryset.filter(batch__regex=r'(^|,)%s(,|$)' % value)
+
+
+class ACUniversitySchoolNatureFilter(CascadingFilter):
+    title = '办学性质'
+    parameter_name = 'school_nature'
+    field = 'university__school_nature'
+    static_choices = SCHOOL_NATURE_CHOICES
+
+
+class ACUniversityEducationLevelFilter(CascadingFilter):
+    title = '办学层次'
+    parameter_name = 'education_level'
+    field = 'university__education_level'
+    static_choices = SCHOOL_EDUCATION_LEVEL_CHOICES
+
+
+class ACUniversityRegionFilter(CascadingFilter):
+    title = '所在地区'
+    parameter_name = 'region'
+    field = 'university__region'
+    gbk_sort = True
+
+
+class ACUniversityRegionTypeFilter(CascadingFilter):
+    title = '地区类型'
+    parameter_name = 'region_type'
+    field = 'university__region_type'
+    static_choices = REGION_TYPE_CHOICES
+
+
+class ACUniversityCityTypeFilter(CascadingFilter):
+    title = '城市类型'
+    parameter_name = 'city_type'
+    field = 'university__city_type'
     static_choices = CITY_TYPE_CHOICES

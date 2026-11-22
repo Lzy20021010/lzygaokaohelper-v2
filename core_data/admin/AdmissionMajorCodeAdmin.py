@@ -21,16 +21,18 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         'target_region'
     ]
     list_filter = [
-        AdmissionYearFilter,
-        ExamTypeFilter,
-        CandidateTypeFilter,
-        UniversitySchoolNatureFilter,
-        UniversityEducationLevelFilter,
-        UniversityRegionFilter,
-        UniversityRegionTypeFilter,
-        UniversityCityTypeFilter,
-        MajorCategoryFilter,
-        SubCategoryFilter
+        AMCProvinceFilter,
+        AMCYearFilter,
+        AMCExamTypeFilter,
+        AMCCandidateTypeFilter,
+        AMCBatchFilter,
+        AMCUniversitySchoolNatureFilter,
+        AMCUniversityEducationLevelFilter,
+        AMCUniversityRegionFilter,
+        AMCUniversityRegionTypeFilter,
+        AMCUniversityCityTypeFilter,
+        AMCMajorCategoryFilter,
+        AMCSubCategoryFilter,
     ]
     search_fields = [
         'candidate_type',

@@ -65,16 +65,16 @@ class AdmissionCodeAdminForm(forms.ModelForm):
 class AdmissionCodeAdmin(BaseImportAdmin):
     list_display = ['province','admission_year','exam_type','batch','project_code','project_name']
     list_filter = [
-        'province',
-        'admission_year',
-        'exam_type',
-        'batch',
-        UniversitySchoolNatureFilter,
-        UniversityEducationLevelFilter,
-        UniversityRegionFilter,
-        UniversityRegionTypeFilter,
-        UniversityCityTypeFilter
-        ]
+        ACCodeProvinceFilter,
+        ACCodeYearFilter,
+        ACCodeExamTypeFilter,
+        ACCodeBatchFilter,
+        ACUniversitySchoolNatureFilter,
+        ACUniversityEducationLevelFilter,
+        ACUniversityRegionFilter,
+        ACUniversityRegionTypeFilter,
+        ACUniversityCityTypeFilter,
+    ]
     search_fields = ['admission_year', 'exam_type', 'project_name']
     resource_classes = [AdmissionCodeResource]
     form = AdmissionCodeAdminForm

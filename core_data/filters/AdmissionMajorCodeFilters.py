@@ -1,6 +1,7 @@
 from common.utils.CacheManager import CacheManager
 from django.contrib import admin
 from django.db.models import Max
+from core_data.filters.CascadingFilter import CascadingFilter
 from types import SimpleNamespace
 from core_data.models import AdmissionCode, MajorCatalog, AdmissionMajorCode
 import logging
@@ -217,3 +218,200 @@ class SubCategoryFilter(GenericUniversityFilter):
         CacheManager.set(cache_key, options, timeout=timeout)
         return options
 
+
+# ============================================================
+# BE-W22-03 · 专业代码库（AMC）／专业数据库（AD）联动收窄筛选器
+# ============================================================
+
+from common.province import PROVINCE_CHOICES
+from core_data.filters.AdmissionCodeFilters import (
+    AC_BATCH_CHOICES, AC_EXAM_TYPE_CHOICES, CITY_TYPE_CHOICES, REGION_TYPE_CHOICES,
+    SCHOOL_EDUCATION_LEVEL_CHOICES, SCHOOL_NATURE_CHOICES,
+)
+from core_data.models.AdmissionCodeModel import split_batches
+
+
+def _candidate_type_labels():
+    """考生类别码表：由模型动态口径汇总（普通高考 + 高职分类新旧两版），不重复硬编码。"""
+    labels = {}
+    for stub in (
+        SimpleNamespace(exam_type='GK', admission_year=0),
+        SimpleNamespace(exam_type='VE', admission_year=2026),
+        SimpleNamespace(exam_type='VE', admission_year=2027),
+    ):
+        for code, name in AdmissionMajorCode().get_candidate_type_choices(stub):
+            labels.setdefault(code, name)
+    return tuple(labels.items())
+
+
+CANDIDATE_TYPE_LABELS = _candidate_type_labels()
+
+
+# ---------- 招生院校（项目）专业代码库（AMC） ----------
+
+class AMCProvinceFilter(CascadingFilter):
+    title = '招生省份'
+    parameter_name = 'province'
+    field = 'admission_code__province'
+    static_choices = PROVINCE_CHOICES
+
+
+class AMCYearFilter(CascadingFilter):
+    title = '招生年份'
+    parameter_name = 'admission_year'
+    field = 'admission_code__admission_year'
+
+
+class AMCExamTypeFilter(CascadingFilter):
+    title = '考试类型'
+    parameter_name = 'exam_type'
+    field = 'admission_code__exam_type'
+    static_choices = AC_EXAM_TYPE_CHOICES
+
+
+class AMCCandidateTypeFilter(CascadingFilter):
+    title = '考生类别'
+    parameter_name = 'candidate_type'
+    field = 'candidate_type'
+    static_choices = CANDIDATE_TYPE_LABELS
+
+
+class AMCBatchFilter(CascadingFilter):
+    title = '招生批次'
+    parameter_name = 'batch'
+    field = 'batch'
+    static_choices = AC_BATCH_CHOICES
+
+
+class AMCUniversitySchoolNatureFilter(CascadingFilter):
+    title = '办学性质'
+    parameter_name = 'school_nature'
+    field = 'admission_code__university__school_nature'
+    static_choices = SCHOOL_NATURE_CHOICES
+
+
+class AMCUniversityEducationLevelFilter(CascadingFilter):
+    title = '办学层次'
+    parameter_name = 'education_level'
+    field = 'admission_code__university__education_level'
+    static_choices = SCHOOL_EDUCATION_LEVEL_CHOICES
+
+
+class AMCUniversityRegionFilter(CascadingFilter):
+    title = '所在地区'
+    parameter_name = 'region'
+    field = 'admission_code__university__region'
+    gbk_sort = True
+
+
+class AMCUniversityRegionTypeFilter(CascadingFilter):
+    title = '地区类型'
+    parameter_name = 'region_type'
+    field = 'admission_code__university__region_type'
+    static_choices = REGION_TYPE_CHOICES
+
+
+class AMCUniversityCityTypeFilter(CascadingFilter):
+    title = '城市类型'
+    parameter_name = 'city_type'
+    field = 'admission_code__university__city_type'
+    static_choices = CITY_TYPE_CHOICES
+
+
+class AMCMajorCategoryFilter(CascadingFilter):
+    title = '学科门类（专业大类）'
+    parameter_name = 'major_category'
+    field = 'major__major_category'
+    gbk_sort = True
+
+
+class AMCSubCategoryFilter(CascadingFilter):
+    title = '专业小类'
+    parameter_name = 'sub_category'
+    field = 'major__sub_category'
+    gbk_sort = True
+
+
+# ---------- 招生院校（项目）专业数据库（AD） ----------
+
+class ADProvinceFilter(CascadingFilter):
+    title = '招生省份'
+    parameter_name = 'province'
+    field = 'admission_major__admission_code__province'
+    static_choices = PROVINCE_CHOICES
+
+
+class ADYearFilter(CascadingFilter):
+    title = '招生年份'
+    parameter_name = 'admission_year'
+    field = 'admission_major__admission_code__admission_year'
+
+
+class ADExamTypeFilter(CascadingFilter):
+    title = '考试类型'
+    parameter_name = 'exam_type'
+    field = 'admission_major__admission_code__exam_type'
+    static_choices = AC_EXAM_TYPE_CHOICES
+
+
+class ADCandidateTypeFilter(CascadingFilter):
+    title = '考生类别'
+    parameter_name = 'candidate_type'
+    field = 'admission_major__candidate_type'
+    static_choices = CANDIDATE_TYPE_LABELS
+
+
+class ADBatchFilter(CascadingFilter):
+    title = '招生批次'
+    parameter_name = 'batch'
+    field = 'admission_major__batch'
+    static_choices = AC_BATCH_CHOICES
+
+
+class ADUniversitySchoolNatureFilter(CascadingFilter):
+    title = '办学性质'
+    parameter_name = 'school_nature'
+    field = 'admission_major__admission_code__university__school_nature'
+    static_choices = SCHOOL_NATURE_CHOICES
+
+
+class ADUniversityEducationLevelFilter(CascadingFilter):
+    title = '办学层次'
+    parameter_name = 'education_level'
+    field = 'admission_major__admission_code__university__education_level'
+    static_choices = SCHOOL_EDUCATION_LEVEL_CHOICES
+
+
+class ADUniversityRegionFilter(CascadingFilter):
+    title = '所在地区'
+    parameter_name = 'region'
+    field = 'admission_major__admission_code__university__region'
+    gbk_sort = True
+
+
+class ADUniversityRegionTypeFilter(CascadingFilter):
+    title = '地区类型'
+    parameter_name = 'region_type'
+    field = 'admission_major__admission_code__university__region_type'
+    static_choices = REGION_TYPE_CHOICES
+
+
+class ADUniversityCityTypeFilter(CascadingFilter):
+    title = '城市类型'
+    parameter_name = 'city_type'
+    field = 'admission_major__admission_code__university__city_type'
+    static_choices = CITY_TYPE_CHOICES
+
+
+class ADMajorCategoryFilter(CascadingFilter):
+    title = '学科门类（专业大类）'
+    parameter_name = 'major_category'
+    field = 'admission_major__major__major_category'
+    gbk_sort = True
+
+
+class ADSubCategoryFilter(CascadingFilter):
+    title = '专业小类'
+    parameter_name = 'sub_category'
+    field = 'admission_major__major__sub_category'
+    gbk_sort = True

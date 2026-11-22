@@ -20,16 +20,18 @@ class AdmissionDataAdmin(BaseImportAdmin):
 
     # 定义过滤器
     list_filter = [
-        AdmissionYearFilter,
-        ExamTypeFilter,
-        CandidateTypeFilter,
-        UniversitySchoolNatureFilter,
-        UniversityEducationLevelFilter,
-        UniversityRegionFilter,
-        UniversityRegionTypeFilter,
-        UniversityCityTypeFilter,
-        MajorCategoryFilter,
-        SubCategoryFilter
+        ADProvinceFilter,
+        ADYearFilter,
+        ADExamTypeFilter,
+        ADCandidateTypeFilter,
+        ADBatchFilter,
+        ADUniversitySchoolNatureFilter,
+        ADUniversityEducationLevelFilter,
+        ADUniversityRegionFilter,
+        ADUniversityRegionTypeFilter,
+        ADUniversityCityTypeFilter,
+        ADMajorCategoryFilter,
+        ADSubCategoryFilter,
     ]
 
     # 定义搜索字段
