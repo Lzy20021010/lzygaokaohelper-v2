@@ -181,12 +181,17 @@
             if (!majorGroupField) {
                 return;
             }
-            const isBenke = batchField ? batchField.value === 'BK' : false;
-            if (!isBenke || !admissionCodeField.value) {
-                setOptions(majorGroupField, [], '本科批以外的批次不设专业组');
-                updateSubmitButtonState();
-                return;
-            }
+    const isBenke = batchField ? batchField.value === 'BK' : false;
+    if (!isBenke) {
+        setOptions(majorGroupField, [], '本科批以外的批次不设专业组');
+        updateSubmitButtonState();
+        return;
+    }
+    if (!admissionCodeField.value) {
+        setOptions(majorGroupField, [], '当前条件下暂无专业组');
+        updateSubmitButtonState();
+        return;
+    }
             let url = '/core_data/api/admission-major-groups/?admission_code_id='
                 + encodeURIComponent(admissionCodeField.value);
             if (candidateTypeField && candidateTypeField.value) {

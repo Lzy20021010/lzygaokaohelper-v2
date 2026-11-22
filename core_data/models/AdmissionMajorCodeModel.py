@@ -135,7 +135,7 @@ class AdmissionMajorCode(models.Model):
         null=True,
         blank=True,
         related_name='admission_major_codes',
-        verbose_name="所属专业组"
+        verbose_name="专业组代号"
     )
 
     #专业方向

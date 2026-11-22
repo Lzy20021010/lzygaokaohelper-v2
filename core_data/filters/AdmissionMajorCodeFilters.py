@@ -229,6 +229,7 @@ from core_data.filters.AdmissionCodeFilters import (
     SCHOOL_EDUCATION_LEVEL_CHOICES, SCHOOL_NATURE_CHOICES,
 )
 from core_data.models.AdmissionCodeModel import split_batches
+from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_ORDER, split_subjects
 
 
 def _candidate_type_labels():
@@ -282,6 +283,31 @@ class AMCBatchFilter(CascadingFilter):
     field = 'batch'
     static_choices = AC_BATCH_CHOICES
 
+
+class AMCMajorGroupCodeFilter(CascadingFilter):
+    title = '专业组代号'
+    parameter_name = 'group_code'
+    field = 'major_group__group_code'
+
+class AMCSubjectRequirementFilter(CascadingFilter):
+    """再选科目在专业组上按多值存储（'化学,生物'），按科目成员判定。"""
+    title = '再选科目'
+    parameter_name = 'subject_requirement'
+    field = 'major_group__subject_requirement'
+
+    def lookups(self, request, model_admin):
+        present = set()
+        values = self._other_filters_qs(request, model_admin).values_list(
+            'major_group__subject_requirement', flat=True).distinct()
+        for value in values:
+            present.update(split_subjects(value))
+        return [(subject, subject) for subject in RESELECT_SUBJECT_ORDER if subject in present]
+
+    def queryset(self, request, queryset):
+        value = (self.value() or '').strip()
+        if not value:
+            return queryset
+        return queryset.filter(major_group__subject_requirement__contains=value)
 
 class AMCUniversitySchoolNatureFilter(CascadingFilter):
     title = '办学性质'

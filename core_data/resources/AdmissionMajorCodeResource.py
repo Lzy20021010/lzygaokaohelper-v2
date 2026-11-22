@@ -1,7 +1,8 @@
 from import_export import resources
 from import_export.fields import Field
 from import_export.widgets import ForeignKeyWidget
-from core_data.models import AdmissionMajorCode, AdmissionCode, MajorCatalog, University
+from core_data.models import (AdmissionMajorCode, AdmissionCode, AdmissionMajorGroup,
+                              MajorCatalog, University)
 from common.province import normalize_province
 from core_data.resources.AdmissionCodeResource import PROVINCE_CODE_MAP, _resolve_batch
 import logging
@@ -29,6 +30,7 @@ class AdmissionMajorCodeResource(resources.ModelResource):
     major = Field(attribute='major', column_name='招生专业名称', widget=SafeForeignKeyWidget(MajorCatalog, 'major_name'))
     major_direction = Field(attribute='major_direction', column_name='招生专业方向')
     target_region = Field(attribute='target_region',column_name='面向（定向）地区')
+    group_code = Field(column_name='专业组代号')
 
     class Meta:
         model = AdmissionMajorCode
@@ -43,6 +45,7 @@ class AdmissionMajorCodeResource(resources.ModelResource):
             'admission_code',
             'major_code',
             'major',
+            'group_code',
             'major_direction',
             'target_region'
         )
@@ -139,6 +142,34 @@ class AdmissionMajorCodeResource(resources.ModelResource):
             raise ValueError("考生类别不能为空，请提供有效的考生类别")
 
         # 处理专业代码字段：数字转字符串并补零
+        # 专业组代号：本科批必填且必须能匹配到专业组；非本科批必须留空
+        raw_group_code = str(row.get('专业组代号') or '').strip()
+        if batch == 'BK':
+            if not raw_group_code:
+                raise ValueError('本科批专业代码必须填写专业组代号')
+            if not raw_group_code.isdigit():
+                raise ValueError('专业组代号必须为数字')
+            width = 3 if province == 'FJ' else (2 if province == 'JS' else None)
+            if width is None:
+                raise ValueError('未知招生省份，无法确定专业组代号位数')
+            if len(raw_group_code) > width:
+                raise ValueError('专业组代号超出位数：%s 省要求 %d 位' % (province, width))
+            row['专业组代号'] = raw_group_code.zfill(width)
+            group = AdmissionMajorGroup.objects.filter(
+                admission_code_id=admission_code.id,
+                candidate_type=row['candidate_type'],
+                group_code=row['专业组代号'],
+            ).first()
+            if group is None:
+                raise ValueError(
+                    '找不到对应的专业组：项目 %s／考生类别 %s／专业组代号 %s，请先在专业组库维护'
+                    % (admission_code.project_code, row['candidate_type'], row['专业组代号']))
+            row['major_group'] = group.id
+        else:
+            if raw_group_code:
+                raise ValueError('只有本科批可以填写专业组代号')
+            row['major_group'] = None
+
         self._format_major_code(row)
         
         # 处理专业名称字段：只在本批次的目录集合内匹配（口径⑥⑨），禁跨目录兜底

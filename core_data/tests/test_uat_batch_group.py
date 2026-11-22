@@ -87,14 +87,23 @@ class BatchGroupTest(TestCase):
         ac_ve = self._ac(exam_type='VE', project_code='0002',
                          project_name='VE项目', batch='ZK')
 
+        # 本科批导入必须能定位到专业组：先备好对应的物理组专业组
+        AdmissionMajorGroup.objects.create(
+            admission_code=ac_fj, candidate_type='WL',
+            group_code='500', subject_requirement='化学,生物')
+        AdmissionMajorGroup.objects.create(
+            admission_code=ac_js, candidate_type='WL',
+            group_code='50', subject_requirement='化学,生物')
+
         res = AdmissionMajorCodeResource()
 
-        row_fj = self._amc_row()
+        row_fj = self._amc_row(**{'专业组代号': '500'})
         res.before_import_row(row_fj)
         self.assertEqual(row_fj['admission_code'], ac_fj.pk)
         self.assertEqual(row_fj['招生批次'], 'BK')
 
-        row_js = self._amc_row(**{'招生省份': '江苏', '招生院校': '探针学院'})
+        row_js = self._amc_row(**{'招生省份': '江苏', '招生院校': '探针学院',
+                                      '专业组代号': '50'})
         res.before_import_row(row_js)
         self.assertEqual(row_js['admission_code'], ac_js.pk)
 

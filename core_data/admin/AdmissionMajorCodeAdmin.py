@@ -18,7 +18,8 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         'batch_display',
         'project_code_display',
         'project_name_display',
-        'major_group',
+        'major_group_display',
+        'subject_requirement_display',
         'major_code',
         'major',
         'major_direction',
@@ -30,6 +31,8 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         AMCExamTypeFilter,
         AMCCandidateTypeFilter,
         AMCBatchFilter,
+        AMCMajorGroupCodeFilter,
+        AMCSubjectRequirementFilter,
         AMCUniversitySchoolNatureFilter,
         AMCUniversityEducationLevelFilter,
         AMCUniversityRegionFilter,
@@ -105,6 +108,18 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         return dict(BATCH_CHOICES).get(obj.batch, obj.batch or '-')
     batch_display.short_description = '招生批次'
 
+    def major_group_display(self, obj):
+        if obj and obj.major_group_id:
+            return obj.major_group.group_code
+        return '-'
+    major_group_display.short_description = '专业组代号'
+
+    def subject_requirement_display(self, obj):
+        if obj and obj.major_group_id:
+            return obj.major_group.subject_requirement or '-'
+        return '-'
+    subject_requirement_display.short_description = '再选科目'
+
     def get_ordering(self, request):
         """
         自定义排序规则：
@@ -131,8 +146,9 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
             'batch_display',
             'project_code_display',
             'project_name_display',
+            'major_group_display',
+            'subject_requirement_display',
             'major_code',
-            'major_group',
             'major',
             'major_direction',
             'target_region'
