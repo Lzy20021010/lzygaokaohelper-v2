@@ -99,6 +99,8 @@ class AdmissionMajorGroup(models.Model):
         illegal = [s for s in subjects if s not in RESELECT_SUBJECT_ORDER]
         if illegal:
             raise ValidationError({'subject_requirement': '再选科目取值非法：%s' % '、'.join(illegal)})
+        if len(subjects) != 2:
+            raise ValidationError({'subject_requirement': '再选科目必须恰好选择两项'})
         self.subject_requirement = ','.join(subjects)
 
     def save(self, *args, **kwargs):

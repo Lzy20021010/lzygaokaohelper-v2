@@ -200,5 +200,6 @@ class AdmissionCodeAdmin(BaseImportAdmin):
 
     class Media:
         js = [
-            static('admin/js/university_filter.js')
+            static('admin/js/university_filter.js'),
+            static('admin/js/jiangsu_rules.js'),
         ]

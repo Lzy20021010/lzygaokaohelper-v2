@@ -342,4 +342,5 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
         # 引入自定义 JS 文件
         js = [
             static('admin/js/update_admission_codes.js'),
+            static('admin/js/jiangsu_rules.js'),
         ]

@@ -35,6 +35,8 @@ class AdmissionMajorGroupAdminForm(forms.ModelForm):
         subjects = split_subjects(self.cleaned_data.get('subject_requirement') or [])
         if not subjects:
             raise forms.ValidationError('再选科目不能为空')
+        if len(subjects) != 2:
+            raise forms.ValidationError('再选科目必须恰好选择两项')
         return ','.join(subjects)
 
 
