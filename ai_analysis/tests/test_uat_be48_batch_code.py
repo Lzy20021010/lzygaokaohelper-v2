@@ -30,7 +30,7 @@ class BatchCodeTest(TestCase):
     def _seed(self, score, cumulative, batch_line, year=2025):
         return ScoreRankTable.objects.create(
             province='FJ', exam_type='GK', candidate_type='WL', admission_year=year,
-            score=score, cumulative=cumulative, batch_line=batch_line,
+            score=score, count=1, cumulative=cumulative, batch_line=batch_line,
         )
 
     def test_constants_closed_set(self):
@@ -58,7 +58,7 @@ class BatchCodeTest(TestCase):
 
     def test_batch_line_rejects_zt(self):
         bad = ScoreRankTable(province='FJ', exam_type='GK', candidate_type='WL',
-                             admission_year=2025, score=1, cumulative=1, batch_line='ZT')
+                             admission_year=2025, score=1, count=1, cumulative=1, batch_line='ZT')
         with self.assertRaises(ValidationError):
             bad.full_clean()
 

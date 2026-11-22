@@ -39,20 +39,20 @@ class UatMPubRankTest(TestCase):
     def setUpTestData(cls):
         super().setUpTestData()
         rows = [
-            (2023, 200, 165202, ''),        # T(2023)
-            (2023, 351, RANK_351, ''),
-            (2023, 370, RANK_370, ''),
-            (2023, 431, BENKE_2023, 'BK'),
-            (2024, 200, 180574, ''),
-            (2024, 449, BENKE_2024, 'BK'),
-            (2026, 220, 200000, ''),
-            (2026, 445, 120000, 'BK'),   # 有本科线、无招生计划 ⇒ T4 降级
+            (2023, 200, 165202, 'NB', 7),        # T(2023)
+            (2023, 351, RANK_351, 'NB', 368),
+            (2023, 370, RANK_370, 'NB', 452),
+            (2023, 431, BENKE_2023, 'BK', 681),
+            (2024, 200, 180574, 'NB', 8),
+            (2024, 449, BENKE_2024, 'BK', 732),
+            (2026, 220, 200000, 'NB', 1),
+            (2026, 445, 120000, 'BK', 1),   # 有本科线、无招生计划 ⇒ T4 降级
         ]
         ScoreRankTable.objects.bulk_create([
             ScoreRankTable(province='FJ', exam_type=E, candidate_type=C,
-                           admission_year=y, score=s, count=None, cumulative=cum,
+                           admission_year=y, score=s, count=cnt, cumulative=cum,
                            remark='_TMP_UAT-M 三线测试种子', batch_line=bl)
-            for (y, s, cum, bl) in rows
+            for (y, s, cum, bl, cnt) in rows
         ])
         cls.major = MajorCatalog.objects.create(
             major_code='980003', major_name='_TMP 三线测试专业',

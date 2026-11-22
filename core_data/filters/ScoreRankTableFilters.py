@@ -7,7 +7,6 @@ BATCH_LINE_CHOICES = ScoreRankTable.BATCH_LINE_CHOICES
 EXAM_TYPE_CHOICES = ScoreRankTable.EXAM_TYPE_CHOICES
 CANDIDATE_TYPE_CHOICES = ScoreRankTable.CANDIDATE_TYPE_CHOICES
 
-SR_BATCH_LINE_NONE = 'NONE'
 
 
 class SRProvinceFilter(CascadingFilter):
@@ -36,9 +35,8 @@ class SRCandidateTypeFilter(CascadingFilter):
     field = 'candidate_type'
     static_choices = tuple(CANDIDATE_TYPE_CHOICES)
 
-
 class SRBatchLineFilter(CascadingFilter):
-    """批次线标记：'' 表示非批次线，用 NONE 作为可选值暴露（否则该档选不出来）。"""
+    """批次线标记：库内一律两字母缩略名（NB／BK／ZK）。"""
     title = '批次线标记'
     parameter_name = 'batch_line'
     field = 'batch_line'
@@ -46,18 +44,10 @@ class SRBatchLineFilter(CascadingFilter):
     def lookups(self, request, model_admin):
         present = set(self._other_filters_qs(request, model_admin)
                       .values_list('batch_line', flat=True).distinct())
-        options = []
-        if '' in present or None in present:
-            options.append((SR_BATCH_LINE_NONE, '非批次线'))
-        for code, label in BATCH_LINE_CHOICES:
-            if code and code in present:
-                options.append((code, label))
-        return options
+        return [(code, label) for code, label in BATCH_LINE_CHOICES if code in present]
 
     def queryset(self, request, queryset):
         value = (self.value() or '').strip()
         if not value:
             return queryset
-        if value == SR_BATCH_LINE_NONE:
-            return queryset.filter(batch_line='')
         return queryset.filter(batch_line=value)

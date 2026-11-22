@@ -8,7 +8,7 @@
 纪律（词 §2.3 五条，逐条实现）：
 1. 🔴 只在【既有行】上打标记：按 (province, exam_type, candidate_type, admission_year, score) 查行，
    查不到 ⇒ 该分数项报错并以非零码退出——绝不插行、绝不就近取分（不编造纪律）。
-2. 同组同类型唯一：置标记前先清除该组同类旧标记（排除本次行），防止一年出现两条 'BK'。
+2. 同组同类型唯一：置标记前先清除该组同类旧标记（排除本次行），防止一年出现两条 'BK'（清除＝重置为本批次线之外的默认值 NB）。
 3. --dry-run 只打印将要标记的行（分数 / cumulative / 原 batch_line 值），不写库。
 4. 逐项打印 score → cumulative，供 PM 核对真值（词 §2.4 表）。
 5. 不改 import_score_rank：其 update_or_create 的 defaults 不含 batch_line ⇒ 重导表不抹标记。
@@ -21,6 +21,7 @@ from common.province import PROVINCE_CODES
 PROVINCE_DEFAULT = ScoreRankTable.PROVINCE_DEFAULT
 EXAM_TYPE_DEFAULT = 'GK'          # BC-1：VE 官方不提供一分一段表
 KINDS = (('BK', '本科批控制线'), ('ZK', '专科批控制线'))
+ARG_NAME = {'BK': 'benke', 'ZK': 'zhuanke'}   # KINDS 的批次线类型 → 命令行参数 dest
 
 
 class Command(BaseCommand):
@@ -36,7 +37,8 @@ class Command(BaseCommand):
         parser.add_argument('--dry-run', action='store_true', help='只打印将要标记的行，不写库')
 
     def handle(self, *args, **opts):
-        targets = [(kind, label, opts.get(kind)) for kind, label in KINDS if opts.get(kind) is not None]
+        targets = [(kind, label, opts.get(ARG_NAME[kind])) for kind, label in KINDS
+                   if opts.get(ARG_NAME[kind]) is not None]
         if not targets:
             raise CommandError('至少需要 --benke 或 --zhuanke 之一，否则本次无任何事可做')
 
@@ -66,7 +68,7 @@ class Command(BaseCommand):
             cleared = 0
             if not opts['dry_run']:
                 cleared = (ScoreRankTable.objects.filter(**base, batch_line=kind)
-                           .exclude(pk=row.pk).update(batch_line=''))
+                           .exclude(pk=row.pk).update(batch_line=ScoreRankTable.BATCH_LINE_NONE))
                 row.batch_line = kind
                 row.save(update_fields=['batch_line'])
             w('  %-8s %-10s score=%-4s -> cumulative=%-8s 原标记=%r 清除旧同类标记=%d 行 pk=%s'
@@ -74,7 +76,8 @@ class Command(BaseCommand):
 
         w('本次%s项: %d' % ('将标记' if opts['dry_run'] else '已标记', len(resolved)))
         if not opts['dry_run']:
-            w('全库计数: BK=%d ZK=%d 表总行数=%d（标记不新增行）'
-              % (ScoreRankTable.objects.filter(batch_line='BK').count(),
+            w('全库计数: NB=%d BK=%d ZK=%d 表总行数=%d（标记不新增行）'
+              % (ScoreRankTable.objects.filter(batch_line=ScoreRankTable.BATCH_LINE_NONE).count(),
+                 ScoreRankTable.objects.filter(batch_line='BK').count(),
                  ScoreRankTable.objects.filter(batch_line='ZK').count(),
                  ScoreRankTable.objects.count()))

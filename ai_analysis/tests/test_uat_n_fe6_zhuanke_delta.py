@@ -48,8 +48,8 @@ class UatNFe6ZhuankeDeltaTest(TestCase):
     def _seed_rank(self, year, score, cumulative, benke=False):
         ScoreRankTable.objects.create(
             province='FJ', exam_type=E, candidate_type=C, admission_year=year,
-            score=score, count=None, cumulative=cumulative,
-            remark='_TMP_FE6', batch_line='BK' if benke else '')
+            score=score, count=1, cumulative=cumulative,
+            remark='_TMP_FE6', batch_line='BK' if benke else 'NB')
         ScoreRankConverter.clear_cache()
 
     def _seed_plan(self, year, total):

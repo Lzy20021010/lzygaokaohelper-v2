@@ -81,15 +81,26 @@ class ScoreRankTableResource(resources.ModelResource):
             row['招生年份'] = int(text)
 
         # import_export 不调 full_clean，choices 不生效 ⇒ 标签映射 + 闭集校验
+        # 列不存在 ⇒ 不动（保住已有标记）；列存在但为空 ⇒ 按业务默认写 NB
         batch_raw = row.get('batch_line')
-        if batch_raw is None or batch_raw == '':
+        if batch_raw is None:
             batch_raw = row.get('批次线标记')
-        if batch_raw:
-            mapped = {'本科批控制线': 'BK', '专科批控制线': 'ZK'}.get(batch_raw, batch_raw)
-            if mapped not in ('', 'BK', 'ZK'):
-                raise ValueError('批次线标记须为 BK／ZK 或空')
+        if batch_raw is not None:
+            text = str(batch_raw).strip()
+            mapped = {
+                '': 'NB', 'NB': 'NB', '非批次线': 'NB',
+                'BK': 'BK', '本科批控制线': 'BK',
+                'ZK': 'ZK', '专科批控制线': 'ZK',
+            }.get(text, text)
+            if mapped not in ('NB', 'BK', 'ZK'):
+                raise ValueError('批次线标记须为「非批次线」「本科批控制线」「专科批控制线」之一')
             row['batch_line'] = mapped
-            if '批次线标记' in row:
-                row['批次线标记'] = mapped
+            row['批次线标记'] = mapped
+
+        count_raw = row.get('count')
+        if count_raw in (None, ''):
+            count_raw = row.get('本分数段人数')
+        if count_raw in (None, ''):
+            raise ValueError('本分数段人数必填')
 
         return row

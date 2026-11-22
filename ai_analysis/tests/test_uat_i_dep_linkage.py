@@ -56,14 +56,16 @@ class UatIDepLinkageTest(TestCase):
     def setUpTestData(cls):
         super().setUpTestData()
         rows = [
-            (2025, 215, T_SRC_2025, ''), (2025, 441, BENKE_2025, 'BK'), (2025, 688, 58, ''),
-            (2026, 220, T_2026, ''), (2026, 445, BENKE_2026, 'BK'), (2026, 690, 55, ''),
+            (2025, 215, T_SRC_2025, 'NB', 14), (2025, 441, BENKE_2025, 'BK', 857),
+            (2025, 688, 58, 'NB', 12),
+            (2026, 220, T_2026, 'NB', 1), (2026, 445, BENKE_2026, 'BK', 1),
+            (2026, 690, 55, 'NB', 1),
         ]
         ScoreRankTable.objects.bulk_create([
             ScoreRankTable(province='FJ', exam_type=EXAM, candidate_type=CT,
-                           admission_year=y, score=s, count=None, cumulative=c,
+                           admission_year=y, score=s, count=cnt, cumulative=c,
                            remark='_TMP_UAT-I 联动测试种子', batch_line=bl)
-            for (y, s, c, bl) in rows
+            for (y, s, c, bl, cnt) in rows
         ])
 
         major = MajorCatalog.objects.create(major_code='980002', major_name='_TMP 联动测试专业',

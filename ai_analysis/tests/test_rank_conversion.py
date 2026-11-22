@@ -25,17 +25,17 @@ from core_data.models import (AdmissionCode, AdmissionData, AdmissionMajorCode,
 # ---------- 生产库逐字锚点（GK／WL，2026-10-24 实测）----------
 # (year, score, cumulative, batch_line)：min/max 行定 `max_cum`（＝分母 T），benke 行定「本科线位次」
 _RANK_ROWS = (
-    (2022, 200, 138789, ''),      # 该年最低分行（T=138,789）；683→51 为最高分行
-    (2022, 683, 51, ''),
-    (2023, 200, 165202, ''),      # T=165,202（词 §1.1 表）
-    (2023, 431, 101225, 'BK'),   # 2023 本科批控制线 431 分 ⇒ 位次 101,225（词 §2.4 真值表）
-    (2023, 692, 52, ''),
-    (2024, 200, 180574, ''),      # T=180,574
-    (2024, 449, 111573, 'BK'),   # 2024 本科线 449 ⇒ 111,573
-    (2024, 696, 51, ''),
-    (2025, 215, 192096, ''),      # T=192,096（2025 表截断在 215 分）
-    (2025, 441, 119155, 'BK'),   # 2025 本科线 441 ⇒ 119,155
-    (2025, 688, 58, ''),
+    (2022, 200, 138789, 'NB', 6),      # 该年最低分行（T=138,789）；683→51 为最高分行
+    (2022, 683, 51, 'NB', 8),
+    (2023, 200, 165202, 'NB', 7),      # T=165,202（词 §1.1 表）
+    (2023, 431, 101225, 'BK', 681),    # 2023 本科批控制线 431 分 ⇒ 位次 101,225（词 §2.4 真值表）
+    (2023, 692, 52, 'NB', 10),
+    (2024, 200, 180574, 'NB', 8),      # T=180,574
+    (2024, 449, 111573, 'BK', 732),    # 2024 本科线 449 ⇒ 111,573
+    (2024, 696, 51, 'NB', 6),
+    (2025, 215, 192096, 'NB', 14),     # T=192,096（2025 表截断在 215 分）
+    (2025, 441, 119155, 'BK', 857),    # 2025 本科线 441 ⇒ 119,155
+    (2025, 688, 58, 'NB', 12),
 )
 # 专科批（education_level='JC'）计划总数——生产库同口径 SUM 实测值（词 §3.1 的 Δ专科来源）
 _JC_PLAN_TOTALS = {2023: '41717', 2024: '47349', 2025: '59360'}   # 2022 库内无录取数据 ⇒ 不种（判据 5 走降级）
@@ -48,10 +48,10 @@ class RankConversionTest(TestCase):
     def setUpTestData(cls):
         super().setUpTestData()
         rows = [ScoreRankTable(province='FJ', exam_type='GK', candidate_type='WL',
-                               admission_year=y, score=s, count=None, cumulative=c,
+                               admission_year=y, score=s, count=cnt, cumulative=c,
                                remark='M4-3-OC-8 生产库锚点种子',
                                batch_line=bl)
-                for (y, s, c, bl) in _RANK_ROWS]
+                for (y, s, c, bl, cnt) in _RANK_ROWS]
         ScoreRankTable.objects.bulk_create(rows)
         # 专科批计划总数：每 (年) 一条 JC 行，planned_enrollment 用生产库实测合计
         major = MajorCatalog.objects.create(major_code='9800001', major_name='换算测试专业',
@@ -103,7 +103,7 @@ class RankConversionTest(TestCase):
            ⇒ 本用例内临时置空 2022 年的 benke 标记（种子与生产库此处一致：2022 无标记），
               TestCase 事务回滚，不污染任何库。
         """
-        ScoreRankTable.objects.filter(admission_year=2022, batch_line='BK').update(batch_line='')
+        ScoreRankTable.objects.filter(admission_year=2022, batch_line='BK').update(batch_line='NB')
         ScoreRankConverter.clear_cache()      # 标记变了 ⇒ 必须重读（_plan_cache 按年缓存本科线位次）
         st = {}
         out = ScoreRankConverter.convert_rank(1000, 'GK', 'WL', 2023, 2022, stats=st)

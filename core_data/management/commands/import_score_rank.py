@@ -58,13 +58,17 @@ class Command(BaseCommand):
                 if score <= 0 or cumulative <= 0:
                     skip(f'L{idx}: score/cumulative 须为正整数')
                     continue
-                count = None
-                if count_raw:
-                    try:
-                        count = int(count_raw)
-                    except ValueError:
-                        skip(f'L{idx}: count 非整数')
-                        continue
+                if not count_raw:
+                    skip(f'L{idx}: count 为空（本分数段人数必填）')
+                    continue
+                try:
+                    count = int(count_raw)
+                except ValueError:
+                    skip(f'L{idx}: count 非整数')
+                    continue
+                if count < 0:
+                    skip(f'L{idx}: count 须为非负整数')
+                    continue
                 if opts['year'] and year != opts['year']:
                     continue
 

@@ -15,23 +15,22 @@ class ProvinceCodeTest(TestCase):
     @classmethod
     def setUpTestData(cls):
         rows = [
-            # 福建 WL 2025：600 分累计 1000，500 分累计 5000
-            ('FJ', 2025, 600, 1000, ''),
-            ('FJ', 2025, 500, 5000, ''),
+            ('FJ', 2025, 600, 1000, 'NB', 1),
+            ('FJ', 2025, 500, 5000, 'NB', 1),
             # 江苏 WL 2025：同分不同累计
-            ('JS', 2025, 600, 800, ''),
-            ('JS', 2025, 500, 4000, ''),
+            ('JS', 2025, 600, 800, 'NB', 1),
+            ('JS', 2025, 500, 4000, 'NB', 1),
             # 本科线标记（两省分数不同）
-            ('FJ', 2025, 450, 6000, 'BK'),
-            ('JS', 2025, 460, 4500, 'BK'),
+            ('FJ', 2025, 450, 6000, 'BK', 1),
+            ('JS', 2025, 460, 4500, 'BK', 1),
             # load_year_totals 用 2024 FJ
-            ('FJ', 2024, 600, 100, ''),
-            ('FJ', 2024, 500, 9000, ''),
+            ('FJ', 2024, 600, 100, 'NB', 1),
+            ('FJ', 2024, 500, 9000, 'NB', 1),
         ]
-        for prov, year, score, cum, bl in rows:
+        for prov, year, score, cum, bl, cnt in rows:
             ScoreRankTable.objects.create(
                 province=prov, exam_type='GK', candidate_type='WL',
-                admission_year=year, score=score, cumulative=cum, batch_line=bl,
+                admission_year=year, score=score, count=cnt, cumulative=cum, batch_line=bl,
             )
 
     def setUp(self):
@@ -56,11 +55,11 @@ class ProvinceCodeTest(TestCase):
 
     def test_province_choices_closed_set(self):
         bad = ScoreRankTable(province='福建', exam_type='GK', candidate_type='WL',
-                             admission_year=2025, score=1, cumulative=1)
+                             admission_year=2025, score=1, count=1, cumulative=1)
         with self.assertRaises(ValidationError):
             bad.full_clean()
         ok = ScoreRankTable(province='FJ', exam_type='GK', candidate_type='WL',
-                            admission_year=2025, score=2, cumulative=2)
+                            admission_year=2025, score=2, count=1, cumulative=2)
         ok.full_clean()
 
     def test_batch_resolver_uses_student_province(self):
