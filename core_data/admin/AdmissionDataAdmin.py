@@ -1,6 +1,7 @@
 from core_data.admin import BaseImportAdmin
 from core_data.resources import AdmissionDataResource
 from core_data.filters import *
+from core_data.models.AdmissionCodeModel import BATCH_CHOICES
 
 class AdmissionDataAdmin(BaseImportAdmin):
     # 定义显示字段
@@ -9,7 +10,10 @@ class AdmissionDataAdmin(BaseImportAdmin):
         'admission_year_display',
         'exam_type_display',
         'candidate_type_display',
+        'batch_display',
         'project_name_display',
+        'major_group_display',
+        'subject_requirement_display',
         'major_name_display',
         'major_direction_display',
         'target_region_display',
@@ -25,6 +29,8 @@ class AdmissionDataAdmin(BaseImportAdmin):
         ADExamTypeFilter,
         ADCandidateTypeFilter,
         ADBatchFilter,
+        ADMajorGroupCodeFilter,
+        ADSubjectRequirementFilter,
         ADUniversitySchoolNatureFilter,
         ADUniversityEducationLevelFilter,
         ADUniversityRegionFilter,
@@ -81,9 +87,28 @@ class AdmissionDataAdmin(BaseImportAdmin):
         return choice_dict.get(obj.admission_major.candidate_type, "未知类别")
     candidate_type_display.short_description = '考生类别'
 
+    def batch_display(self, obj):
+        if not obj or not obj.admission_major_id:
+            return '-'
+        code = obj.admission_major.batch
+        return dict(BATCH_CHOICES).get(code, code or '-')
+    batch_display.short_description = '招生批次'
+
     def project_name_display(self, obj):
         return obj.admission_major.admission_code.project_name
     project_name_display.short_description = '招生院校（项目）名称'
+
+    def major_group_display(self, obj):
+        if obj and obj.admission_major_id and obj.admission_major.major_group_id:
+            return obj.admission_major.major_group.group_code
+        return '-'
+    major_group_display.short_description = '专业组代号'
+
+    def subject_requirement_display(self, obj):
+        if obj and obj.admission_major_id and obj.admission_major.major_group_id:
+            return obj.admission_major.major_group.subject_requirement or '-'
+        return '-'
+    subject_requirement_display.short_description = '再选科目'
 
     def major_name_display(self, obj):
         return obj.admission_major.major.major_name if obj.admission_major and obj.admission_major.major else "未指定"

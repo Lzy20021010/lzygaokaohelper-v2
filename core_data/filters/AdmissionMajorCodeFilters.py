@@ -394,6 +394,31 @@ class ADBatchFilter(CascadingFilter):
     static_choices = AC_BATCH_CHOICES
 
 
+class ADMajorGroupCodeFilter(CascadingFilter):
+    title = '专业组代号'
+    parameter_name = 'group_code'
+    field = 'admission_major__major_group__group_code'
+
+class ADSubjectRequirementFilter(CascadingFilter):
+    """再选科目在专业组上按多值存储（'化学,生物'），按科目成员判定。"""
+    title = '再选科目'
+    parameter_name = 'subject_requirement'
+    field = 'admission_major__major_group__subject_requirement'
+
+    def lookups(self, request, model_admin):
+        present = set()
+        values = self._other_filters_qs(request, model_admin).values_list(
+            'admission_major__major_group__subject_requirement', flat=True).distinct()
+        for value in values:
+            present.update(split_subjects(value))
+        return [(subject, subject) for subject in RESELECT_SUBJECT_ORDER if subject in present]
+
+    def queryset(self, request, queryset):
+        value = (self.value() or '').strip()
+        if not value:
+            return queryset
+        return queryset.filter(admission_major__major_group__subject_requirement__contains=value)
+
 class ADUniversitySchoolNatureFilter(CascadingFilter):
     title = '办学性质'
     parameter_name = 'school_nature'
