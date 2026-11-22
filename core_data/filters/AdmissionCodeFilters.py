@@ -171,3 +171,114 @@ class UniversityCityTypeFilter(GenericUniversityFilter):
         CacheManager.set(cache_key, options, timeout=timeout)
         return options
 
+
+# ============================================================
+# BE-W22-01 · 专业目录 / 院校信息库 的联动收窄筛选器
+# ============================================================
+from core_data.filters.CascadingFilter import CascadingFilter
+
+MAJOR_EDUCATION_LEVEL_CHOICES = (
+    ('OG', '普通本科'),
+    ('VG', '职业本科'),
+    ('JC', '专科'),
+)
+
+SCHOOL_NATURE_CHOICES = (
+    ('PU', '公办'),
+    ('PR', '民办'),
+    ('SF', '中外合作'),
+    ('HM', '港澳合作'),
+    ('OB', '境外分校'),
+)
+
+SCHOOL_EDUCATION_LEVEL_CHOICES = (
+    ('UG', '本科'),
+    ('JC', '专科'),
+)
+
+REGION_TYPE_CHOICES = (
+    ('EA', '东部地区'),
+    ('CE', '中部地区'),
+    ('WE', '西部地区'),
+    ('FC', '福建沿海地区'),
+    ('FI', '福建内陆地区'),
+)
+
+CITY_TYPE_CHOICES = (
+    ('FT', '一线城市'),
+    ('NF', '新一线城市'),
+    ('ST', '二线城市'),
+    ('TT', '三线城市'),
+    ('FO', '四线城市'),
+    ('FI', '五线城市'),
+)
+
+
+class MajorCatalogEducationLevelFilter(CascadingFilter):
+    title = '学历层次'
+    parameter_name = 'education_level'
+    field = 'education_level'
+    static_choices = MAJOR_EDUCATION_LEVEL_CHOICES
+
+
+class MajorCatalogCategoryFilter(CascadingFilter):
+    title = '专业大类'
+    parameter_name = 'major_category'
+    field = 'major_category'
+    gbk_sort = True
+
+
+class MajorCatalogSubCategoryFilter(CascadingFilter):
+    title = '专业小类'
+    parameter_name = 'sub_category'
+    field = 'sub_category'
+    gbk_sort = True
+
+
+class UniversitySchoolNatureFilterEx(CascadingFilter):
+    title = '办学性质'
+    parameter_name = 'school_nature'
+    field = 'school_nature'
+    static_choices = SCHOOL_NATURE_CHOICES
+
+
+class UniversityEducationLevelFilterEx(CascadingFilter):
+    title = '办学层次'
+    parameter_name = 'education_level'
+    field = 'education_level'
+    static_choices = SCHOOL_EDUCATION_LEVEL_CHOICES
+
+
+class UniversityGoverningBodyFilter(CascadingFilter):
+    title = '主管部门'
+    parameter_name = 'governing_body'
+    field = 'governing_body'
+    gbk_sort = True
+
+
+class UniversityRegionFilterEx(CascadingFilter):
+    title = '所在地区'
+    parameter_name = 'region'
+    field = 'region'
+    gbk_sort = True
+
+
+class UniversityRegionTypeFilterEx(CascadingFilter):
+    title = '所在地区类型'
+    parameter_name = 'region_type'
+    field = 'region_type'
+    static_choices = REGION_TYPE_CHOICES
+
+
+class UniversityCityFilter(CascadingFilter):
+    title = '所在城市'
+    parameter_name = 'city'
+    field = 'city'
+    gbk_sort = True
+
+
+class UniversityCityTypeFilterEx(CascadingFilter):
+    title = '所在城市类型'
+    parameter_name = 'city_type'
+    field = 'city_type'
+    static_choices = CITY_TYPE_CHOICES
