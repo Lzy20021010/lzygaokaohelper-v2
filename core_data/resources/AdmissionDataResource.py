@@ -12,6 +12,7 @@ class AdmissionDataResource(resources.ModelResource):
     admission_year = Field(column_name='招生年份')
     exam_type = Field(column_name='考试类型')
     candidate_type = Field(column_name='考生类别')
+    batch = Field(column_name='招生批次')
     project_code = Field(column_name='招生项目代码')
     major_code = Field(column_name='招生专业代码')
     planned_enrollment = Field(attribute='planned_enrollment', column_name='计划人数')
@@ -29,6 +30,7 @@ class AdmissionDataResource(resources.ModelResource):
             'admission_year',
             'exam_type',
             'candidate_type',
+            'batch',
             'project_code',
             'major_code',
             'admission_major',
@@ -128,16 +130,21 @@ class AdmissionDataResource(resources.ModelResource):
 
             # 查找或创建对应的 AdmissionMajorCode 实例
             logger.debug(f"查找或创建 AdmissionMajorCode: 代码={admission_code.id}, 类别={row['candidate_type']}, 专业代码={major_code}")
-            admission_major, created = AdmissionMajorCode.objects.get_or_create(
-                admission_code=admission_code,
-                candidate_type=row['candidate_type'],
-                major_code=major_code,
-                defaults={
-                    'major_direction': row.get('招生专业方向'),
-                    'target_region': row.get('面向（定向）地区')
-                }
-            )
-            logger.info(f"{'创建' if created else '找到'} AdmissionMajorCode: ID={admission_major.id}")
+            batch_raw = (row.get('招生批次') or '').strip()
+            batch = _resolve_batch(row, row.get('考试类型'), province) if batch_raw else ''
+            filters = dict(admission_code=admission_code,
+                           candidate_type=row['candidate_type'],
+                           major_code=major_code)
+            queryset = AdmissionMajorCode.objects.filter(**filters)
+            if batch:
+                queryset = queryset.filter(batch=batch)
+            admission_major = queryset.first()
+            if admission_major is None:
+                hint = '' if batch else '（未提供招生批次，若同专业存在多批次请补该列）'
+                raise ValueError(
+                    '找不到对应的专业代码记录：%s／%s／%s %s'
+                    % (admission_code.project_code, row['candidate_type'], major_code, hint))
+            logger.info(f"命中 AdmissionMajorCode: ID={admission_major.id}")
 
             # 将 AdmissionMajorCode 实例绑定到 admission_major 字段
             row['admission_major'] = admission_major.id

@@ -81,6 +81,7 @@ class Command(BaseCommand):
                     'university',
                     'majorcatalog',
                     'admissiondata',
+                    'admissionmajorgroup',
                     'scoreranktable',
                     # user_role 模块 - 用户管理
                     'systemuser',
@@ -104,6 +105,7 @@ class Command(BaseCommand):
                     'university',
                     'majorcatalog',
                     'admissiondata',
+                    'admissionmajorgroup',
                     'scoreranktable'
                 ],
                 'actions': ['add', 'change', 'delete', 'view', 'import']

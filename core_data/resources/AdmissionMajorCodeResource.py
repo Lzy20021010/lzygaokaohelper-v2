@@ -33,12 +33,14 @@ class AdmissionMajorCodeResource(resources.ModelResource):
     class Meta:
         model = AdmissionMajorCode
         fields = (
+            'province',
             'admission_year',
             'exam_type',
+            'candidate_type',
+            'batch',
             'project_code',
             'project_name',
             'admission_code',
-            'candidate_type',
             'major_code',
             'major',
             'major_direction',
@@ -46,7 +48,7 @@ class AdmissionMajorCodeResource(resources.ModelResource):
         )
         import_order = fields
         exclude = ['id']
-        import_id_fields = []
+        import_id_fields = ['admission_code', 'batch', 'candidate_type', 'major_code']
 
     # 统一映射规则
     FIELD_MAPPINGS = {
@@ -97,17 +99,19 @@ class AdmissionMajorCodeResource(resources.ModelResource):
             province_raw = (row.get('招生省份') or '').strip()
             province = normalize_province(PROVINCE_CODE_MAP.get(province_raw, province_raw)) or 'FJ'
             batch = _resolve_batch(row, row.get('考试类型'), province)
-            logger.debug(f"查找或创建 AdmissionCode: 年份={admission_year}, 类型={row['考试类型']}, 项目代码={project_code}, 省={province}, 批={batch}")
-            admission_code, created = AdmissionCode.objects.get_or_create(
-                admission_year=admission_year,
-                exam_type=row['考试类型'],  # 使用映射后的值
-                university=university,
-                project_code=project_code,
-                province=province,
-                batch=batch,
-                defaults={'project_name': project_name}
+            row['招生批次'] = batch
+            admission_code = (
+                AdmissionCode.objects
+                .filter(admission_year=admission_year, exam_type=row['考试类型'],
+                        university=university, project_code=project_code, province=province)
+                .filter(batch__regex=r'(^|,)%s(,|$)' % batch)
+                .first()
             )
-            logger.info(f"{'创建' if created else '找到'} AdmissionCode: ID={admission_code.id}")
+            if admission_code is None:
+                raise ValueError(
+                    '找不到对应的招生项目：%s／%s／%s／%s 不含批次 %s，请先在招生院校（项目）代码库维护'
+                    % (admission_year, row['考试类型'], project_code, province, batch))
+            logger.info(f"命中 AdmissionCode: ID={admission_code.id}（批次 {batch}）")
         except Exception as e:
             logger.error(f"查找或创建 AdmissionCode 实例失败: {e}")
             raise ValueError(f"查找或创建 AdmissionCode 实例失败: {e}")
@@ -163,6 +167,10 @@ class AdmissionMajorCodeResource(resources.ModelResource):
         except Exception as e:
             logger.error(f"处理专业名称时发生未知错误: {e}")
             row['major'] = None
+
+        # 招生省份只用于定位招生项目，本模型无该字段
+        row.pop('招生省份', None)
+        return row
 
     def after_import_row(self, row, row_result, **kwargs):
         instance = row_result.instance
