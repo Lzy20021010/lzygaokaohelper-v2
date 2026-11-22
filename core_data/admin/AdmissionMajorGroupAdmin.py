@@ -58,6 +58,7 @@ class AdmissionMajorGroupAdmin(BaseImportAdmin):
         MGSubjectFilter,
     ]
     search_fields = ['group_code', 'admission_code__project_name', 'admission_code__project_code']
+    raw_id_fields = ['admission_code']
     form = AdmissionMajorGroupAdminForm
     resource_classes = [AdmissionMajorGroupResource]
 

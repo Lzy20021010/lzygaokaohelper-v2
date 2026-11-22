@@ -39,12 +39,13 @@ def normalize_subjects(value):
 class AdmissionMajorGroup(models.Model):
     """专业组（BE-W21-52：由 AdmissionMajorCode 三字段拆出单设模型）。"""
 
-    # 招生院校代码
+    # 招生院校代码（BE-W23-03：候选限普通高考且含本科批）
     admission_code = models.ForeignKey(
         'AdmissionCode',
         on_delete=models.CASCADE,
         related_name='major_groups',
-        verbose_name="招生院校（项目）代码和名称"
+        verbose_name="招生院校（项目）代码和名称",
+        limit_choices_to={'exam_type': 'GK', 'batch__contains': 'BK'},
     )
 
     CANDIDATE_TYPE_CHOICES = [('WL', '物理组'), ('LS', '历史组')]

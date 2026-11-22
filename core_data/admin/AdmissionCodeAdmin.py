@@ -117,6 +117,17 @@ class AdmissionCodeAdmin(BaseImportAdmin):
         return obj.batch_text or '-'
     batch_display.short_description = "招生批次"
 
+    def get_queryset(self, request):
+        """弹窗候选收窄：URL 带 batch__contains=BK 时只给含本科批的项目。
+
+        参数由 AdmissionMajorGroup.admission_code 的 limit_choices_to 生成，
+        仅专业组表单的 raw_id 弹窗会带上；本页自身筛选器不受影响。
+        """
+        qs = super().get_queryset(request)
+        if (request.GET.get('batch__contains') or '').strip().upper() == 'BK':
+            qs = qs.filter(batch__regex=r'(^|,)BK(,|$)')
+        return qs
+
     def university_region(self, obj):
         """显示院校所在地区"""
         if obj.university:
