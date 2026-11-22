@@ -109,7 +109,7 @@ class GradientScoreGapTest(TestCase):
         self.assertEqual(a, b)
 
     def test_student_style_and_kwarg_style_agree(self):
-        student = MagicMock(id=1, rank='30000', score='600')
+        student = MagicMock(id=1, rank='30000', score='600', exam_province='FJ')
         r1 = self.entry.predict(student, self.majors[2025], 2025)
         r2 = self.entry.predict(score=None, rank='30000',
                                  admission_major=self.majors[2025], year=2025)
