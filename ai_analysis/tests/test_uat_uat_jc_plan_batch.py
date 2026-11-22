@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""BE-W21-45：专科批计划按招生批次（ZK）统计，ZT 不并入，空批次走排除退路。"""
+"""W22 回归：专科批计划按专业代码批次（AMC.batch）统计，ZT 不并入，空批次走排除退路。"""
 from django.test import TestCase
 
 from ai_analysis.services.ScoreRankConverter import ScoreRankConverter
@@ -24,7 +24,7 @@ class JcPlanBatchTest(TestCase):
             province='FJ', batch=batch,
         )
         amc = AdmissionMajorCode.objects.create(
-            admission_code=ac, candidate_type='WL', major_code='001',
+            admission_code=ac, candidate_type='WL', major_code='001', batch=batch,
         )
         AdmissionData.objects.create(
             admission_major=amc, planned_enrollment=str(enrollment), tuition_fee='0',
