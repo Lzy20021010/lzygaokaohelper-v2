@@ -52,7 +52,6 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-```js
     // 高职分类考试只有专科批：锁定批次为专科批
     function applyExamTypeBatchFilter() {
         const boxes = document.querySelectorAll('input[name="batch"]');

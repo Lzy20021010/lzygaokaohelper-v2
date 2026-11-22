@@ -102,7 +102,7 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
     def batch_display(self, obj):
         if not obj:
             return "-"
-        return dict(obj.BATCH_CHOICES).get(obj.batch, obj.batch or '-')
+        return dict(BATCH_CHOICES).get(obj.batch, obj.batch or '-')
     batch_display.short_description = '招生批次'
 
     def get_ordering(self, request):
