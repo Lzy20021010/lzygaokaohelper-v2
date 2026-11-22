@@ -8,6 +8,10 @@ from user_role.authentication import BearerTokenAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from django.db.models import Q
+from types import SimpleNamespace
+from datetime import datetime
+
+from core_data.models.AdmissionCodeModel import split_batches
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +154,16 @@ def get_candidate_types(request):
         'admission_code_id': admission_code_id
     })
     
+    exam_type = (request.GET.get('exam_type') or '').strip().upper()
+    year_raw = (request.GET.get('admission_year') or '').strip()
+    if not admission_code_id and exam_type in ('GK', 'VE'):
+        stub = SimpleNamespace(
+            exam_type=exam_type,
+            admission_year=int(year_raw) if year_raw.isdigit() else datetime.now().year,
+        )
+        choices = list(AdmissionMajorCode().get_candidate_type_choices(stub))
+        return JsonResponse({'choices': choices})
+
     if not admission_code_id:
         logger.warning("缺少必要参数", extra={'missing_param': 'admission_code_id'})
         return JsonResponse({'error': '缺少 admission_code_id 参数'}, status=400)
@@ -194,11 +208,17 @@ def get_admission_codes(request):
 
     # 使用缓存方法获取数据
     admission_codes = AdmissionCode.get_by_year_exam_cached(admission_year, exam_type, province)
+
+    batch = (request.GET.get('batch') or '').strip().upper()
+    if batch:
+        admission_codes = [row for row in admission_codes
+                           if batch in split_batches(row.get('batch'))]
     
     logger.info("成功获取招生代码列表", extra={
         'admission_year': admission_year,
         'exam_type': exam_type,
         'province': province,
+        'batch': batch,
         'code_count': len(admission_codes)
     })
     
@@ -346,6 +366,46 @@ def admission_majors_api(request):
         for mc in queryset
     ]
 
+    return Response({"success": True, "count": len(data), "data": data}, status=200)
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+@authentication_classes([BearerTokenAuthentication, SessionAuthentication])
+def admission_major_groups_api(request):
+    """专业组候选：按招生院校（项目）+ 考生类别收窄。
+
+    仅普通高考且含本科批的项目有专业组；其余情况返回空列表（不报错）。
+    """
+    raw = request.GET.get('admission_code_id')
+    if raw is None or raw == '':
+        return Response({"success": False, "message": "缺少必要参数：admission_code_id"}, status=400)
+    try:
+        admission_code_id = int(raw)
+    except (TypeError, ValueError):
+        return Response({"success": False, "message": "admission_code_id 必须为整数"}, status=400)
+
+    admission_code = AdmissionCode.objects.filter(pk=admission_code_id).first()
+    if admission_code is None:
+        return Response({"success": False, "message": "招生院校（项目）不存在"}, status=404)
+
+    if (admission_code.exam_type or '') != 'GK' or 'BK' not in split_batches(admission_code.batch):
+        return Response({"success": True, "count": 0, "data": []}, status=200)
+
+    queryset = AdmissionMajorGroup.objects.filter(admission_code_id=admission_code_id)
+    candidate_type = (request.GET.get('candidate_type') or '').strip().upper()
+    if candidate_type:
+        queryset = queryset.filter(candidate_type=candidate_type)
+
+    data = [
+        {
+            'id': group.id,
+            'group_code': group.group_code,
+            'subject_requirement': group.subject_requirement,
+            'candidate_type': group.candidate_type,
+            'candidate_type_display': group.get_candidate_type_display(),
+        }
+        for group in queryset.order_by('group_code')
+    ]
     return Response({"success": True, "count": len(data), "data": data}, status=200)
 
 # ============================================================

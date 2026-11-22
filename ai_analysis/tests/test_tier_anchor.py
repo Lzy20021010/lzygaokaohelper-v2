@@ -83,7 +83,7 @@ def seed_tables(candidate_types=('WL', 'GS')):
                 rows.append(ScoreRankTable(
                     province='FJ', exam_type='GK', candidate_type=ct, admission_year=y,
                     score=score, count=100, cumulative=(700 - score) * 100 + (y - 2020) * 800,
-                    source='test-seed', remark='M4-3-OC-2 等位分错位表'))
+                    remark='M4-3-OC-2 等位分错位表'))
     ScoreRankConverter.clear_cache()
     ScoreRankTable.objects.bulk_create(rows, ignore_conflicts=True)
 

@@ -1,6 +1,7 @@
 from common.utils.CacheManager import CacheManager
 from django.db import models
 from django.core.validators import RegexValidator,ValidationError
+from core_data.models.AdmissionCodeModel import BATCH_CHOICES
 import logging
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,12 @@ class AdmissionMajorCode(models.Model):
     candidate_type = models.CharField(
         max_length=2,
         verbose_name="考生类别"
+    )
+
+    # 招生批次（BE-W22-02：AC 改多值后，专业代码行需自持批次）
+    batch = models.CharField(
+        max_length=2, choices=BATCH_CHOICES,
+        default='', blank=False, verbose_name="招生批次"
     )
 
     # 招生专业代码（动态验证）
@@ -279,7 +286,7 @@ class AdmissionMajorCode(models.Model):
         # 添加唯一约束
         constraints = [
             models.UniqueConstraint(
-                fields=['admission_code', 'candidate_type', 'major_code'],
+                fields=['admission_code', 'batch', 'candidate_type', 'major_code'],
                 name='unique_admission_major_code'
             )
         ]

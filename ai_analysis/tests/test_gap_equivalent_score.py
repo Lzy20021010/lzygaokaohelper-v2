@@ -46,7 +46,7 @@ def seed_shifted_tables(candidate_types=('WL', 'GS')):
                 rows.append(ScoreRankTable(
                     province='FJ', exam_type='GK', candidate_type=ct, admission_year=y,
                     score=score, count=100, cumulative=_cum(score, y),
-                    source='test-seed', remark='M4-GAP-1 等位分错位表'))
+                    remark='M4-GAP-1 等位分错位表'))
     ScoreRankConverter.clear_cache()
     ScoreRankTable.objects.bulk_create(rows, ignore_conflicts=True)
 

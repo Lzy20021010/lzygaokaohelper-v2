@@ -87,7 +87,7 @@ class Command(BaseCommand):
                 _, is_new = ScoreRankTable.objects.update_or_create(
                     province=province, exam_type=exam_type, candidate_type=candidate_type,
                     admission_year=year, score=score,
-                    defaults={'count': count, 'cumulative': cumulative, 'source': 'wps_kb'},
+                    defaults={'count': count, 'cumulative': cumulative},
                 )
                 if is_new:
                     created += 1

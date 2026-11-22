@@ -19,7 +19,6 @@ class ScoreRankTableResource(resources.ModelResource):
     score = Field(attribute='score', column_name='分数')
     count = Field(attribute='count', column_name='本分数段人数')
     cumulative = Field(attribute='cumulative', column_name='累计人数')
-    source = Field(attribute='source', column_name='数据来源')
     remark = Field(attribute='remark', column_name='备注')
     batch_line = Field(attribute='batch_line', column_name='批次线标记')
 
@@ -33,7 +32,6 @@ class ScoreRankTableResource(resources.ModelResource):
             'score',
             'count',
             'cumulative',
-            'source',
             'remark',
             'batch_line',
         )

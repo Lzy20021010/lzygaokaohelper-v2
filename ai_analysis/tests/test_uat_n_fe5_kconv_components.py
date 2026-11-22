@@ -127,7 +127,7 @@ class UatNFe5KconvComponentsTest(TestCase):
     def test_t5_review_component_triggers_linkage(self):
         ScoreRankTable.objects.create(
             province='FJ', exam_type=EXAM, candidate_type=CT, admission_year=REF,
-            score=200, count=None, cumulative=100000, source='official',
+            score=200, count=None, cumulative=100000,
             remark='_TMP_FE5 联动种子', batch_line='')
         ScoreRankConverter.clear_cache()
 

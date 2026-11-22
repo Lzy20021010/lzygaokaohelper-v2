@@ -54,7 +54,7 @@ class UatNParamBasisTest(TestCase):
     def _seed_rank(self, year, score, cumulative, benke=False):
         ScoreRankTable.objects.create(
             province='FJ', exam_type=E, candidate_type=C, admission_year=year,
-            score=score, count=None, cumulative=cumulative, source='official',
+            score=score, count=None, cumulative=cumulative,
             remark='__TMP_UAT-N', batch_line='BK' if benke else '')
         ScoreRankConverter.clear_cache()
 

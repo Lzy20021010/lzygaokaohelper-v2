@@ -1,5 +1,6 @@
 from common.utils.CacheManager import CacheManager
 from datetime import datetime
+import re
 from django.db import models
 from django.core.validators import RegexValidator
 from django.core.exceptions import ValidationError
@@ -7,6 +8,40 @@ from common.province import PROVINCE_CHOICES
 import logging
 
 logger = logging.getLogger(__name__)
+
+# 招生批次（BE-W22-02）：AC 改多值存储，逗号分隔、按固定序归一化
+BATCH_CHOICES = [('BK', '本科批'), ('ZK', '专科批'), ('ZT', '专科提前批')]
+BATCH_ORDER = ('BK', 'ZK', 'ZT')
+BATCH_LABEL_TO_CODE = {label: code for code, label in BATCH_CHOICES}
+
+
+def split_batches(value):
+    """多值批次 → 按固定序的码列表。
+
+    接受 'BK,ZK' / '本科批、专科批' / ['ZK', 'BK'] 三种输入形态；未知码原样保留，
+    由 clean() 负责报错（解析层不做静默丢弃）。
+    """
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(v) for v in value]
+    else:
+        parts = [p for p in re.split(r'[,，、/\s]+', str(value)) if p]
+    codes = []
+    for part in parts:
+        token = part.strip()
+        if not token:
+            continue
+        code = BATCH_LABEL_TO_CODE.get(token, token.upper())
+        if code not in codes:
+            codes.append(code)
+    order = {code: i for i, code in enumerate(BATCH_ORDER)}
+    return sorted(codes, key=lambda code: order.get(code, len(BATCH_ORDER)))
+
+
+def normalize_batches(value):
+    """归一化为存储形态 'BK,ZK'。"""
+    return ','.join(split_batches(value))
 
 class AdmissionCode(models.Model):
     # 招生年份
@@ -35,9 +70,11 @@ class AdmissionCode(models.Model):
         default='FJ', blank=False, verbose_name="招生省份"
     )
 
+    BATCH_CHOICES = BATCH_CHOICES
+
     batch = models.CharField(
-        max_length=2, choices=BATCH_CHOICES,
-        default='', blank=True, verbose_name="招生批次"
+        max_length=20, choices=BATCH_CHOICES,
+        default='', blank=False, verbose_name="招生批次"
     )
 
     # 招生院校
@@ -62,10 +99,23 @@ class AdmissionCode(models.Model):
     def __str__(self):
         return f"[{self.admission_year}]({self.project_code}){self.project_name}"
 
+    @property
+    def batch_text(self):
+        """列表与表单展示用：'本科批、专科批'。"""
+        labels = dict(BATCH_CHOICES)
+        return '、'.join(labels.get(code, code) for code in split_batches(self.batch))
+
     def clean(self):
         super().clean()
-        if (self.exam_type or '').strip() == 'GK' and not (self.batch or '').strip():
-            raise ValidationError({'batch': '普通高考（GK）项目必须标注招生批次'})
+        codes = split_batches(self.batch)
+        if not codes:
+            raise ValidationError({'batch': '招生批次不能为空'})
+        unknown = [code for code in codes if code not in BATCH_ORDER]
+        if unknown:
+            raise ValidationError({'batch': '招生批次取值非法：%s' % '、'.join(unknown)})
+        if (self.province or '').strip() == 'JS' and 'ZT' in codes:
+            raise ValidationError({'batch': '江苏省不设置专科提前批'})
+        self.batch = ','.join(codes)
     
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
@@ -151,7 +201,7 @@ class AdmissionCode(models.Model):
         # 添加唯一约束
         constraints = [
             models.UniqueConstraint(
-                fields=['admission_year', 'exam_type', 'university', 'project_code', 'province', 'batch'],
+                fields=['admission_year', 'exam_type', 'university', 'project_code', 'province'],
                 name='unique_admission_code'
             )
         ]

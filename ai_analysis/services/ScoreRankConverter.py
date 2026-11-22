@@ -87,6 +87,7 @@ class ScoreRankConverter:
            专科提前批不并入专科批计划；仅在该年该类别没有任何专科批行时，退回
            「排除本科批与专科提前批」口径（历史脏数据兜底，正常路径恒命中专科批）。
            实测基准：2025 LS 17213 / WL 61713。
+        BE-W22-02：批次条件改取 ``AdmissionMajorCode.batch``（AC 已改多值存储，不再作单值判据）。
         """
         key = ('jc2', province, exam_type, candidate_type, year)      # 口径版本位（含招生省份）
         if key in cls._plan_cache:
@@ -97,9 +98,9 @@ class ScoreRankConverter:
                         admission_major__candidate_type=candidate_type,
                         admission_major__admission_code__admission_year=year,
                         admission_major__admission_code__province=province))
-        qs = base.filter(admission_major__admission_code__batch='ZK')
+        qs = base.filter(admission_major__batch='ZK')
         if not qs.exists():
-            qs = base.exclude(admission_major__admission_code__batch__in=('BK', 'ZT'))
+            qs = base.exclude(admission_major__batch__in=('BK', 'ZT'))
             logger.debug("该年专科批计划未标注批次，退回排除本科批与专科提前批口径",
                          extra={'exam_type': exam_type, 'candidate_type': candidate_type, 'year': year})
         vals = qs.values_list('planned_enrollment', flat=True)

@@ -49,7 +49,7 @@ class RankConversionTest(TestCase):
         super().setUpTestData()
         rows = [ScoreRankTable(province='FJ', exam_type='GK', candidate_type='WL',
                                admission_year=y, score=s, count=None, cumulative=c,
-                               source='official', remark='M4-3-OC-8 生产库锚点种子',
+                               remark='M4-3-OC-8 生产库锚点种子',
                                batch_line=bl)
                 for (y, s, c, bl) in _RANK_ROWS]
         ScoreRankTable.objects.bulk_create(rows)

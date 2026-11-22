@@ -12,9 +12,8 @@ class ScoreRankTableAdmin(BaseImportAdmin):
         'count',
         'cumulative',
         'batch_line',
-        'source',
     ]
-    list_filter = ['province', 'exam_type', 'candidate_type', 'admission_year', 'batch_line', 'source']
+    list_filter = ['province', 'exam_type', 'candidate_type', 'admission_year', 'batch_line']
     search_fields = ['province', 'exam_type', 'candidate_type']
     resource_classes = [ScoreRankTableResource]
     import_permission_codename = 'core_data.change_scoreranktable'

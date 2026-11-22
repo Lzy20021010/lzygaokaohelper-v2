@@ -51,7 +51,7 @@ class UatMPubRankTest(TestCase):
         ScoreRankTable.objects.bulk_create([
             ScoreRankTable(province='FJ', exam_type=E, candidate_type=C,
                            admission_year=y, score=s, count=None, cumulative=cum,
-                           source='official', remark='_TMP_UAT-M 三线测试种子', batch_line=bl)
+                           remark='_TMP_UAT-M 三线测试种子', batch_line=bl)
             for (y, s, cum, bl) in rows
         ])
         cls.major = MajorCatalog.objects.create(

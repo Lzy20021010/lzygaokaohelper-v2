@@ -8,7 +8,7 @@ class MajorCatalog(models.Model):
                                       blank=False, default='', verbose_name="学历层次")
 
     # 专业大类名称
-    major_category = models.CharField(max_length=100, verbose_name="专业大类名称")
+    major_category = models.CharField(max_length=100, verbose_name="学科门类（专业大类）")
 
     # 专业小类名称
     sub_category = models.CharField(max_length=100, verbose_name="专业小类名称")
