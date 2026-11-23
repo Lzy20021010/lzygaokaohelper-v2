@@ -63,5 +63,5 @@ class ScoreRankTable(models.Model):
             raise ValidationError({'exam_type': msg})
 
     def __str__(self):
-        return (f"[{self.admission_year} - {province_label(self.province)} - "
+        return (f"[{province_label(self.province)} - {self.admission_year} - "
                 f"{self.get_exam_type_display()} - {self.get_candidate_type_display()}]{self.score}分")
