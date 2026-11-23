@@ -2,6 +2,7 @@ from common.utils.CacheManager import CacheManager
 from django.db import models
 from django.core.validators import RegexValidator,ValidationError
 from core_data.models.AdmissionCodeModel import BATCH_CHOICES
+from common.province import province_label
 import logging
 
 logger = logging.getLogger(__name__)
@@ -204,7 +205,8 @@ class AdmissionMajorCode(models.Model):
         # 获取面向（定向）地区
         target_region = " - "  + self.target_region if self.target_region else ""
 
-        return (f"[{self.admission_code.admission_year} - {exam_type} - {candidate_type_display}]"
+        return (f"[{province_label(self.admission_code.province)} - "
+                f"{self.admission_code.admission_year} - {exam_type} - {candidate_type_display}]"
                 f"({self.admission_code.project_code}){self.admission_code.project_name} - "
                 f"({self.major_code}){major_name}"
                 f"{target_region}")

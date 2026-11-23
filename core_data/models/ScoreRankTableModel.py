@@ -2,7 +2,7 @@
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 
-from common.province import PROVINCE_CHOICES, jiangsu_violation
+from common.province import PROVINCE_CHOICES, jiangsu_violation, province_label
 
 
 class ScoreRankTable(models.Model):
@@ -63,4 +63,5 @@ class ScoreRankTable(models.Model):
             raise ValidationError({'exam_type': msg})
 
     def __str__(self):
-        return f"{self.province}-{self.exam_type}-{self.candidate_type}-{self.admission_year}-{self.score}分"
+        return (f"[{self.admission_year} - {province_label(self.province)} - "
+                f"{self.get_exam_type_display()} - {self.get_candidate_type_display()}]{self.score}分")

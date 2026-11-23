@@ -4,7 +4,7 @@ import re
 from django.db import models
 from django.core.validators import RegexValidator
 from django.core.exceptions import ValidationError
-from common.province import PROVINCE_CHOICES
+from common.province import PROVINCE_CHOICES, province_label
 import logging
 
 logger = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ class AdmissionCode(models.Model):
     project_name = models.CharField(max_length=100, verbose_name="招生院校（项目）名称")
 
     def __str__(self):
-        return f"[{self.admission_year}]({self.project_code}){self.project_name}"
+        return f"[{province_label(self.province)} - {self.admission_year}]({self.project_code}){self.project_name}"
 
     @property
     def batch_text(self):
