@@ -5,7 +5,10 @@ from core_data.models import AdmissionMajorGroup, AdmissionCode
 from common.province import normalize_province
 from core_data.resources.AdmissionCodeResource import PROVINCE_CODE_MAP
 from core_data.models.AdmissionCodeModel import split_batches
-from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_ORDER, split_subjects
+from core_data.models.AdmissionMajorGroupModel import (
+    SUBJECT_CODE, SUBJECT_LABEL, raw_subject_tokens,
+    split_subjects, subjects_from_fujian_group_code,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -100,6 +103,8 @@ class AdmissionMajorGroupResource(resources.ModelResource):
         row['考生类别'] = candidate_code
 
         # 专业组代号：按项目所属省份补零到规定位数（福建3位、江苏2位）
+        # 代号始终是字符串：str() 读入 + zfill 补零；江苏2位、福建3位。
+        # 禁 int() 转换、禁改 IntegerField，否则 '01'/'001' 的前导零会丢失。
         province = admission_code.province
         raw_code = str(row.get('专业组代号') or '').strip()
         if not raw_code.isdigit():
@@ -111,12 +116,16 @@ class AdmissionMajorGroupResource(resources.ModelResource):
             raise ValueError('专业组代号超出位数：%s 省要求 %d 位' % (province, width))
         row['专业组代号'] = raw_code.zfill(width)
 
-        # 再选科目：分隔符统一 + 固定序
-        subjects = split_subjects(row.get('再选科目'))
-        if not subjects:
-            raise ValueError('再选科目不能为空')
-        illegal = [s for s in subjects if s not in RESELECT_SUBJECT_ORDER]
+        # 再选科目：允许空；福建代号命中映射时自动识别；非空最多两项；存缩略名串
+        tokens = raw_subject_tokens(row.get('再选科目'))
+        illegal = [t for t in tokens if t not in SUBJECT_CODE and t.upper() not in SUBJECT_LABEL]
         if illegal:
             raise ValueError('再选科目取值非法：%s' % '、'.join(illegal))
+        subjects = split_subjects(row.get('再选科目'))
+        auto = subjects_from_fujian_group_code(province, row['专业组代号'])
+        if auto is not None:
+            subjects = split_subjects(auto)
+        if len(subjects) > 2:
+            raise ValueError('再选科目最多选择两项')
         row['再选科目'] = ','.join(subjects)
         return row

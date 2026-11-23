@@ -4,36 +4,60 @@ from common.utils.CacheManager import CacheManager
 from core_data.models.AdmissionCodeModel import split_batches
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
+from common.province import province_label
 from django.db import models
 import logging
 
 logger = logging.getLogger(__name__)
 
-# 再选科目（BE-W22-02）：多选、必填，存储为按固定序的中文标签逗号串
-RESELECT_SUBJECT_CHOICES = (('化学', '化学'), ('生物', '生物'), ('政治', '政治'), ('地理', '地理'))
-RESELECT_SUBJECT_ORDER = ('化学', '生物', '政治', '地理')
+# 再选科目（BE-W24-01）：存储缩略名（口径同考生信息模型），显示中文；空串表示不限选考科目
+SUBJECT_CODE = {'化学': 'CH', '生物': 'BI', '政治': 'PO', '地理': 'GE'}
+SUBJECT_LABEL = {'CH': '化学', 'BI': '生物', 'PO': '政治', 'GE': '地理'}
+RESELECT_SUBJECT_CHOICES = (('CH', '化学'), ('BI', '生物'), ('PO', '政治'), ('GE', '地理'))
+RESELECT_SUBJECT_ORDER = ('CH', 'BI', 'PO', 'GE')
+# 福建专业组代号 → 再选科目（缩略名串；空串＝不限选考科目）
+FJ_GROUP_SUBJECTS = {
+    '500': 'CH', '516': 'CH,BI', '600': 'BI', '619': 'BI,GE',
+    '700': 'PO', '719': 'PO,GE', '900': 'GE', '999': '',
+}
 
 
-def split_subjects(value):
-    """'化学,生物' / '化学、生物' / ['生物', '化学'] → ['化学', '生物']（固定序在前）。"""
+def raw_subject_tokens(value):
+    """把中文逗号/顿号/斜杠/空白分隔的输入拆成原始 token（不做合法性判断）。"""
     if value is None:
         return []
     if isinstance(value, (list, tuple, set)):
-        parts = [str(v) for v in value]
-    else:
-        parts = [p for p in re.split(r'[,，、/\s]+', str(value)) if p]
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [p for p in re.split(r'[,，、/\s]+', str(value)) if p]
+
+
+def split_subjects(value):
+    """中文或缩略名混合输入 → 按固定序的缩略名列表（去空、去重、丢弃非法值）。
+
+    同时接受 '化学,生物' / 'CH,BI' / 'ch、bi' / ['CH','BI']。
+    """
     picked = []
-    for part in parts:
-        token = part.strip()
-        if token and token not in picked:
-            picked.append(token)
-    head = [s for s in RESELECT_SUBJECT_ORDER if s in picked]
-    tail = [s for s in picked if s not in RESELECT_SUBJECT_ORDER]
-    return head + tail
+    for token in raw_subject_tokens(value):
+        code = SUBJECT_CODE.get(token, token.upper())
+        if code in SUBJECT_LABEL and code not in picked:
+            picked.append(code)
+    return [code for code in RESELECT_SUBJECT_ORDER if code in picked]
 
 
 def normalize_subjects(value):
     return ','.join(split_subjects(value))
+
+
+def subject_display(value):
+    """缩略名串 → 中文顿号显示（如 'CH,BI' → '化学、生物'）；空 → ''。"""
+    return '、'.join(SUBJECT_LABEL[code] for code in split_subjects(value))
+
+
+def subjects_from_fujian_group_code(province, group_code):
+    """福建专业组代号自动识别再选科目；非福建或未命中返回 None。"""
+    if (province or '').strip().upper() != 'FJ':
+        return None
+    return FJ_GROUP_SUBJECTS.get(str(group_code or '').strip())
 
 
 class AdmissionMajorGroup(models.Model):
@@ -61,7 +85,7 @@ class AdmissionMajorGroup(models.Model):
 
     # 再选科目
     subject_requirement = models.CharField(
-        max_length=20, blank=False, default='', verbose_name="再选科目"
+        max_length=20, blank=True, default='', verbose_name="再选科目"
     )
 
     # 专业组备注
@@ -70,7 +94,11 @@ class AdmissionMajorGroup(models.Model):
     )
 
     def __str__(self):
-        return f"{self.admission_code} - {self.group_code}"
+        ac = self.admission_code
+        exam = {'GK': '普通高考', 'VE': '高职分类考试'}.get(ac.exam_type, ac.get_exam_type_display())
+        cand = dict(self.CANDIDATE_TYPE_CHOICES).get(self.candidate_type, self.candidate_type)
+        return (f"[{province_label(ac.province)} - {ac.admission_year} - {exam} - {cand}]"
+                f"({ac.project_code}){ac.project_name} - {self.group_code}")
 
     def clean(self):
         super().clean()
@@ -94,14 +122,16 @@ class AdmissionMajorGroup(models.Model):
         if not (self.candidate_type or '').strip():
             raise ValidationError({'candidate_type': '考生类别不能为空'})
 
-        subjects = split_subjects(self.subject_requirement)
-        if not subjects:
-            raise ValidationError({'subject_requirement': '再选科目不能为空'})
-        illegal = [s for s in subjects if s not in RESELECT_SUBJECT_ORDER]
+        tokens = raw_subject_tokens(self.subject_requirement)
+        illegal = [t for t in tokens if t not in SUBJECT_CODE and t.upper() not in SUBJECT_LABEL]
         if illegal:
             raise ValidationError({'subject_requirement': '再选科目取值非法：%s' % '、'.join(illegal)})
-        if len(subjects) != 2:
-            raise ValidationError({'subject_requirement': '再选科目必须恰好选择两项'})
+        subjects = split_subjects(self.subject_requirement)
+        auto = subjects_from_fujian_group_code(province, self.group_code)
+        if auto is not None:
+            subjects = split_subjects(auto)
+        if len(subjects) > 2:
+            raise ValidationError({'subject_requirement': '再选科目最多选择两项'})
         self.subject_requirement = ','.join(subjects)
 
     def save(self, *args, **kwargs):

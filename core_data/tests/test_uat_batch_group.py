@@ -6,6 +6,7 @@ from django.test import TestCase
 
 from core_data.models import AdmissionCode, AdmissionMajorGroup, University
 from core_data.resources.AdmissionMajorCodeResource import AdmissionMajorCodeResource
+from core_data.resources.AdmissionMajorGroupResource import AdmissionMajorGroupResource
 
 
 class BatchGroupTest(TestCase):
@@ -90,10 +91,10 @@ class BatchGroupTest(TestCase):
         # 本科批导入必须能定位到专业组：先备好对应的物理组专业组
         AdmissionMajorGroup.objects.create(
             admission_code=ac_fj, candidate_type='WL',
-            group_code='500', subject_requirement='化学,生物')
+            group_code='500', subject_requirement='CH,BI')
         AdmissionMajorGroup.objects.create(
             admission_code=ac_js, candidate_type='WL',
-            group_code='50', subject_requirement='化学,生物')
+            group_code='50', subject_requirement='CH,BI')
 
         res = AdmissionMajorCodeResource()
 
@@ -150,7 +151,7 @@ class MajorGroupValidationTest(TestCase):
 
     def _group(self, **over):
         data = dict(admission_code=self.ac_bk, candidate_type='WL',
-                    group_code='500', subject_requirement='化学,生物')
+                    group_code='500', subject_requirement='CH,BI')
         data.update(over)
         return AdmissionMajorGroup(**data)
 
@@ -166,16 +167,70 @@ class MajorGroupValidationTest(TestCase):
         with self.assertRaises(ValidationError):
             self._group(admission_code=self.ac_js, group_code='500').full_clean()
 
-    def test_subjects_required(self):
+    def test_subjects_illegal_rejected(self):
         with self.assertRaises(ValidationError):
-            self._group(subject_requirement='').full_clean()
-        with self.assertRaises(ValidationError):
-            self._group(subject_requirement='化学,物理').full_clean()
+            self._group(subject_requirement='CH,ZY', group_code='123').full_clean()
 
     def test_subjects_normalized(self):
-        group = self._group(subject_requirement='生物、化学')
+        group = self._group(subject_requirement='BI、CH', group_code='123')
         group.full_clean()
-        self.assertEqual(group.subject_requirement, '化学,生物')
+        self.assertEqual(group.subject_requirement, 'CH,BI')
+
+    def test_subjects_empty_allowed(self):
+        group = self._group(subject_requirement='', group_code='123')
+        group.full_clean()
+        self.assertEqual(group.subject_requirement, '')
+
+    def test_subjects_one_allowed(self):
+        group = self._group(subject_requirement='BI', group_code='123')
+        group.full_clean()
+        self.assertEqual(group.subject_requirement, 'BI')
+
+    def test_subjects_three_rejected(self):
+        with self.assertRaises(ValidationError):
+            self._group(subject_requirement='CH,BI,PO', group_code='123').full_clean()
+
+    def test_fj_group_code_auto_subjects(self):
+        expected = ['CH', 'CH,BI', 'BI', 'BI,GE', 'PO', 'PO,GE', 'GE', '']
+        for code, want in zip(('500', '516', '600', '619', '700', '719', '900', '999'), expected):
+            group = self._group(admission_code=self.ac_bk, group_code=code, subject_requirement='')
+            group.full_clean()
+            self.assertEqual(group.subject_requirement, want)
+
+    def test_js_group_code_no_auto(self):
+        group = self._group(admission_code=self.ac_js, group_code='50', subject_requirement='CH')
+        group.full_clean()
+        self.assertEqual(group.subject_requirement, 'CH')
+
+    def test_import_group_code_leading_zero_kept(self):
+        res = AdmissionMajorGroupResource()
+        row = dict(招生年份=2025, 考试类型='普通高考', 招生项目代码='0003',
+                   admission_code=self.ac_js.id, 考生类别='WL', 专业组代号='1',
+                   再选科目='', 专业组备注='')
+        res.before_import_row(row)
+        self.assertEqual(row['专业组代号'], '01')
+        self.assertIsInstance(row['专业组代号'], str)
+
+        row = dict(招生年份=2025, 考试类型='普通高考', 招生项目代码='0001',
+                   admission_code=self.ac_bk.id, 考生类别='WL', 专业组代号='1',
+                   再选科目='', 专业组备注='')
+        res.before_import_row(row)
+        self.assertEqual(row['专业组代号'], '001')
+        self.assertIsInstance(row['专业组代号'], str)
+
+    def test_import_empty_subject_and_fj_auto(self):
+        res = AdmissionMajorGroupResource()
+        row = dict(招生年份=2025, 考试类型='普通高考', 招生项目代码='0001',
+                   admission_code=self.ac_bk.id, 考生类别='WL', 专业组代号='500',
+                   再选科目='', 专业组备注='')
+        res.before_import_row(row)
+        self.assertEqual(row['再选科目'], 'CH')
+
+        row = dict(招生年份=2025, 考试类型='普通高考', 招生项目代码='0003',
+                   admission_code=self.ac_js.id, 考生类别='WL', 专业组代号='50',
+                   再选科目='', 专业组备注='')
+        res.before_import_row(row)
+        self.assertEqual(row['再选科目'], '')
 
     def test_candidate_type_required(self):
         with self.assertRaises(ValidationError):
