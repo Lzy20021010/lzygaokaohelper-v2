@@ -52,7 +52,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // 高职分类考试只有专科批：锁定批次为专科批
+    // 高职分类考试只有专科批：锁定为专科批，但保持该复选框可提交
     function applyExamTypeBatchFilter() {
         const boxes = document.querySelectorAll('input[name="batch"]');
         if (!boxes.length || !examTypeSelect) {
@@ -60,18 +60,23 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         const isVE = examTypeSelect.value === 'VE';
         Array.prototype.forEach.call(boxes, function (box) {
+            const row = box.closest('label') || box.parentElement;
             if (box.value === 'ZK') {
-                box.disabled = isVE;
+                // VE 下勾选专科批，且【不禁用】：disabled 的 checkbox 不会随表单提交
                 if (isVE) {
                     box.checked = true;
                 }
+                box.disabled = false;
+                if (row) {
+                    row.style.display = '';
+                }
                 return;
             }
+            // 非专科批：VE 下禁用并取消勾选，GK 下恢复
             box.disabled = isVE;
             if (isVE) {
                 box.checked = false;
             }
-            const row = box.closest('label') || box.parentElement;
             if (row) {
                 row.style.display = isVE ? 'none' : '';
             }
@@ -101,6 +106,34 @@ document.addEventListener('DOMContentLoaded', function () {
         // 仅在新增模式下设置默认值为当前年份，编辑模式下由 Django 表单自动填充
     }
 
+    // VE 下院校所在地区锁定为福建，同时用隐藏域保证必填字段能提交
+    function applyVERegionLock() {
+        if (!universityRegionSelect) {
+            return;
+        }
+        const isVE = examTypeSelect.value === 'VE';
+        let hidden = document.getElementById('id_university_region_ve');
+        if (isVE) {
+            universityRegionSelect.value = '福建';
+            universityRegionSelect.disabled = true;
+            universityRegionSelect.readOnly = true;
+            if (!hidden) {
+                hidden = document.createElement('input');
+                hidden.type = 'hidden';
+                hidden.id = 'id_university_region_ve';
+                hidden.name = 'university_region';
+                universityRegionSelect.parentNode.appendChild(hidden);
+            }
+            hidden.value = '福建';
+        } else {
+            universityRegionSelect.disabled = false;
+            universityRegionSelect.readOnly = false;
+            if (hidden && hidden.parentNode) {
+                hidden.parentNode.removeChild(hidden);
+            }
+        }
+    }
+
     // 分离默认值设置逻辑
     function setDefaultValues(examType, forceDefaults = false) {
         if (examType === 'GK') {
@@ -109,10 +142,8 @@ document.addEventListener('DOMContentLoaded', function () {
             universityRegionSelect.disabled = false;
             universityRegionSelect.readOnly = false;
         } else if (examType === 'VE') {
-            universityRegionSelect.value = '福建'; // VE 类型下始终为福建
             universityLevelSelect.value = forceDefaults ? 'JC' : universityLevelSelect.value || 'JC';
-            universityRegionSelect.disabled = true;
-            universityRegionSelect.readOnly = true;
+            applyVERegionLock();
         }
     }
 
@@ -264,11 +295,8 @@ document.addEventListener('DOMContentLoaded', function () {
             updateUniversityOptions(initialExamType, '福建', 'UG', null, false);
         }
 
-        // 特殊处理：锁定"高职分类考试"下的"院校所在地区"
-        if (initialExamType === 'VE') {
-            universityRegionSelect.disabled = true;
-            universityRegionSelect.readOnly = true;
-        }
+        // 特殊处理：锁定 VE 下的院校所在地区，并用隐藏域提交
+        applyVERegionLock();
     }
 
     // 页面加载完成后执行初始化
@@ -288,13 +316,7 @@ document.addEventListener('DOMContentLoaded', function () {
     examTypeSelect.addEventListener('change', function () {
         const examType = this.value;
         // 动态处理字段锁定状态
-        if (examType === 'GK') {
-            universityRegionSelect.disabled = false;
-            universityRegionSelect.readOnly = false;
-        } else if (examType === 'VE') {
-            universityRegionSelect.disabled = true;
-            universityRegionSelect.readOnly = true;
-        }
+        applyVERegionLock();
         // 统一调用默认值设置函数
         setDefaultValues(examType, true); // 强制设置默认值
         // 调用时传递正确的 region 和 level 值
