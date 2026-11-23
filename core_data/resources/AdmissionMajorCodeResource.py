@@ -26,11 +26,11 @@ class AdmissionMajorCodeResource(resources.ModelResource):
     exam_type = Field(column_name='考试类型')
     project_code = Field(column_name='招生项目代码')
     project_name = Field(column_name='招生项目名称')
+    group_code = Field(column_name='专业组代号')
     major_code = Field(attribute='major_code', column_name='招生专业代码')
     major = Field(attribute='major', column_name='招生专业名称', widget=SafeForeignKeyWidget(MajorCatalog, 'major_name'))
     major_direction = Field(attribute='major_direction', column_name='招生专业方向')
     target_region = Field(attribute='target_region',column_name='面向（定向）地区')
-    group_code = Field(column_name='专业组代号')
 
     class Meta:
         model = AdmissionMajorCode
@@ -43,9 +43,9 @@ class AdmissionMajorCodeResource(resources.ModelResource):
             'project_code',
             'project_name',
             'admission_code',
+            'group_code',
             'major_code',
             'major',
-            'group_code',
             'major_direction',
             'target_region'
         )
