@@ -2,7 +2,7 @@
 from common.province import PROVINCE_CHOICES
 from core_data.filters.AdmissionCodeFilters import AC_EXAM_TYPE_CHOICES
 from core_data.filters.CascadingFilter import CascadingFilter
-from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_ORDER, split_subjects
+from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_ORDER, SUBJECT_LABEL, split_subjects
 
 
 class MGProvinceFilter(CascadingFilter):
@@ -26,7 +26,7 @@ class MGExamTypeFilter(CascadingFilter):
 
 
 class MGSubjectFilter(CascadingFilter):
-    """再选科目为多选存储（'化学,生物'），按科目成员判定。"""
+    """再选科目为多选存储（'CH,BI'），按科目成员判定。"""
     title = '再选科目'
     parameter_name = 'subject_requirement'
     field = 'subject_requirement'
@@ -37,7 +37,7 @@ class MGSubjectFilter(CascadingFilter):
             .values_list('subject_requirement', flat=True).distinct()
         for value in values:
             present.update(split_subjects(value))
-        return [(subject, subject) for subject in RESELECT_SUBJECT_ORDER if subject in present]
+        return [(code, SUBJECT_LABEL.get(code, code)) for code in RESELECT_SUBJECT_ORDER if code in present]
 
     def queryset(self, request, queryset):
         value = (self.value() or '').strip()

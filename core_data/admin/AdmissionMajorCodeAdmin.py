@@ -8,6 +8,7 @@ from common.province import PROVINCE_CHOICES
 from types import SimpleNamespace
 from core_data.models import AdmissionMajorCode, AdmissionMajorGroup
 from core_data.models.AdmissionCodeModel import BATCH_CHOICES
+from core_data.models.AdmissionMajorGroupModel import subject_display
 
 class AdmissionMajorCodeAdmin(BaseImportAdmin):
     list_display = [
@@ -116,7 +117,7 @@ class AdmissionMajorCodeAdmin(BaseImportAdmin):
 
     def subject_requirement_display(self, obj):
         if obj and obj.major_group_id:
-            return obj.major_group.subject_requirement or '-'
+            return subject_display(obj.major_group.subject_requirement) or '-'
         return '-'
     subject_requirement_display.short_description = '再选科目'
 

@@ -3,7 +3,7 @@ from django import forms
 from core_data.admin import BaseImportAdmin
 from core_data.filters import MGExamTypeFilter, MGProvinceFilter, MGSubjectFilter, MGYearFilter
 from core_data.models import AdmissionCode, AdmissionMajorGroup
-from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_CHOICES, split_subjects
+from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_CHOICES, split_subjects, subject_display
 from core_data.resources import AdmissionMajorGroupResource
 
 
@@ -11,13 +11,13 @@ class AdmissionMajorGroupAdminForm(forms.ModelForm):
     subject_requirement = forms.MultipleChoiceField(
         label="再选科目",
         choices=RESELECT_SUBJECT_CHOICES,
-        required=True,
+        required=False,
         widget=forms.CheckboxSelectMultiple,
     )
 
     class Meta:
         model = AdmissionMajorGroup
-        fields = ['candidate_type', 'admission_code', 'group_code', 'subject_requirement', 'group_remark']
+        fields = ['admission_code', 'group_code', 'candidate_type', 'subject_requirement', 'group_remark']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -33,10 +33,8 @@ class AdmissionMajorGroupAdminForm(forms.ModelForm):
 
     def clean_subject_requirement(self):
         subjects = split_subjects(self.cleaned_data.get('subject_requirement') or [])
-        if not subjects:
-            raise forms.ValidationError('再选科目不能为空')
-        if len(subjects) != 2:
-            raise forms.ValidationError('再选科目必须恰好选择两项')
+        if len(subjects) > 2:
+            raise forms.ValidationError('再选科目最多选择两项')
         return ','.join(subjects)
 
 
@@ -48,7 +46,7 @@ class AdmissionMajorGroupAdmin(BaseImportAdmin):
         'candidate_type',
         'project_name_display',
         'group_code',
-        'subject_requirement',
+        'subject_requirement_display',
         'group_remark',
     ]
     list_filter = [
@@ -77,3 +75,7 @@ class AdmissionMajorGroupAdmin(BaseImportAdmin):
     def project_name_display(self, obj):
         return obj.admission_code.project_name if obj.admission_code_id else '-'
     project_name_display.short_description = '招生院校（项目）名称'
+
+    def subject_requirement_display(self, obj):
+        return subject_display(obj.subject_requirement) or '-'
+    subject_requirement_display.short_description = '再选科目'

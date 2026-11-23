@@ -201,8 +201,9 @@
                 .then(function (response) { return response.json(); })
                 .then(function (data) {
                     const items = (data.data || []).map(function (group) {
-                        const subjects = group.subject_requirement ? '（' + group.subject_requirement + '）' : '';
-                        return { value: String(group.id), label: group.group_code + subjects };
+                        const shown = group.subject_requirement_display || '';
+                        const label = shown ? (group.group_code + ' - ' + shown) : group.group_code;
+                        return { value: String(group.id), label: label };
                     });
                     setOptions(majorGroupField, items, '当前条件下暂无专业组');
                     if (pending.majorGroup) {

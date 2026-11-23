@@ -229,7 +229,7 @@ from core_data.filters.AdmissionCodeFilters import (
     SCHOOL_EDUCATION_LEVEL_CHOICES, SCHOOL_NATURE_CHOICES,
 )
 from core_data.models.AdmissionCodeModel import split_batches
-from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_ORDER, split_subjects
+from core_data.models.AdmissionMajorGroupModel import RESELECT_SUBJECT_ORDER, SUBJECT_LABEL, split_subjects
 
 
 def _candidate_type_labels():
@@ -290,7 +290,7 @@ class AMCMajorGroupCodeFilter(CascadingFilter):
     field = 'major_group__group_code'
 
 class AMCSubjectRequirementFilter(CascadingFilter):
-    """再选科目在专业组上按多值存储（'化学,生物'），按科目成员判定。"""
+    """再选科目在专业组上按多值存储（'CH,BI'），按科目成员判定。"""
     title = '再选科目'
     parameter_name = 'subject_requirement'
     field = 'major_group__subject_requirement'
@@ -301,7 +301,7 @@ class AMCSubjectRequirementFilter(CascadingFilter):
             'major_group__subject_requirement', flat=True).distinct()
         for value in values:
             present.update(split_subjects(value))
-        return [(subject, subject) for subject in RESELECT_SUBJECT_ORDER if subject in present]
+        return [(code, SUBJECT_LABEL.get(code, code)) for code in RESELECT_SUBJECT_ORDER if code in present]
 
     def queryset(self, request, queryset):
         value = (self.value() or '').strip()

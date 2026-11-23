@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from datetime import datetime
 
 from core_data.models.AdmissionCodeModel import split_batches
+from core_data.models.AdmissionMajorGroupModel import subject_display
 
 logger = logging.getLogger(__name__)
 
@@ -401,6 +402,7 @@ def admission_major_groups_api(request):
             'id': group.id,
             'group_code': group.group_code,
             'subject_requirement': group.subject_requirement,
+            'subject_requirement_display': subject_display(group.subject_requirement),
             'candidate_type': group.candidate_type,
             'candidate_type_display': group.get_candidate_type_display(),
         }

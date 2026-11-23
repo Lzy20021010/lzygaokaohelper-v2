@@ -2,6 +2,7 @@ from core_data.admin import BaseImportAdmin
 from core_data.resources import AdmissionDataResource
 from core_data.filters import *
 from core_data.models.AdmissionCodeModel import BATCH_CHOICES
+from core_data.models.AdmissionMajorGroupModel import subject_display
 
 class AdmissionDataAdmin(BaseImportAdmin):
     # 定义显示字段
@@ -106,7 +107,7 @@ class AdmissionDataAdmin(BaseImportAdmin):
 
     def subject_requirement_display(self, obj):
         if obj and obj.admission_major_id and obj.admission_major.major_group_id:
-            return obj.admission_major.major_group.subject_requirement or '-'
+            return subject_display(obj.admission_major.major_group.subject_requirement) or '-'
         return '-'
     subject_requirement_display.short_description = '再选科目'
 
