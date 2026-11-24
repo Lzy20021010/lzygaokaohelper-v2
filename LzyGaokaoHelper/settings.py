@@ -18,20 +18,22 @@ load_dotenv(BASE_DIR / '.env')
 # 系统运行配置
 SITE_NAME = 'Lzy高招咨询业务智能平台' # 网站名称
 
-# 允许的域名
-ALLOWED_HOSTS = ['www.lzygaokaohelper.com']
+# 允许的域名（默认含开发 hosts 测试域；生产经 DJANGO_ALLOWED_HOSTS 追加，逗号分隔）
+ALLOWED_HOSTS = ['www.lzygaokaohelper.com'] + [
+    h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '').split(',') if h.strip()
+]
 
 # CSRF 相关配置
 CSRF_TRUSTED_ORIGINS = [
     'http://www.lzygaokaohelper.com:5666',
-]
+] + [o.strip() for o in os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
 CSRF_COOKIE_HTTPONLY = False
 CSRF_USE_SESSIONS = False
 
 # 跨域请求配置
 CORS_ALLOWED_ORIGINS = [
-    "http://www.lzygaokaohelper.com:5666"
-]
+    "http://www.lzygaokaohelper.com:5666",
+] + [o.strip() for o in os.getenv('DJANGO_CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
 
 # 如果需要支持凭证（Cookies）
 CORS_ALLOW_CREDENTIALS = True
@@ -56,6 +58,8 @@ DATABASES = {
 TESTING = "test" in sys.argv
 
 # 日志配置
+# 日志目录（生产经 DJANGO_LOG_DIR 指到仓外绝对路径；默认＝仓内 logs/，开发行为不变）
+LOG_DIR = os.getenv('DJANGO_LOG_DIR') or str(BASE_DIR / 'logs')
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -73,7 +77,7 @@ LOGGING = {
         'module_file': {
             'level': 'INFO',
             'class': 'logging.handlers.RotatingFileHandler',
-            'filename': 'logs/modules.log',
+            'filename': os.path.join(LOG_DIR, 'modules.log'),
             'maxBytes': 10 * 1024 * 1024,  # 10MB
             'backupCount': 5,
             'formatter': 'json'
@@ -81,7 +85,7 @@ LOGGING = {
         'ai_model_file': {
             'level': 'INFO',
             'class': 'logging.handlers.RotatingFileHandler',
-            'filename': 'logs/ai_models.log',
+            'filename': os.path.join(LOG_DIR, 'ai_models.log'),
             'maxBytes': 20 * 1024 * 1024,
             'backupCount': 10,
             'formatter': 'json'
@@ -447,7 +451,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', '')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv('DJANGO_DEBUG', 'true').strip().lower() in ('1', 'true', 'yes', 'on')
 
 # Application definition
 INSTALLED_APPS = [
@@ -528,6 +532,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 STATIC_URL = '/static/'
+STATIC_ROOT = os.getenv('DJANGO_STATIC_ROOT') or str(BASE_DIR / 'staticfiles')
 STATICFILES_DIRS = [
     BASE_DIR / "static",
 ]
