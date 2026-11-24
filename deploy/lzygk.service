@@ -1,0 +1,18 @@
+[Unit]
+Description=LzyGaokaoHelper-v2 gunicorn
+After=network.target mysql.service redis.service
+
+[Service]
+Type=simple
+User=lzygk
+Group=lzygk
+WorkingDirectory=/opt/lzygk/LzyGaokaoHelper-v2
+EnvironmentFile=/opt/lzygk/LzyGaokaoHelper-v2/.env
+ExecStart=/opt/lzygk/venv/bin/gunicorn LzyGaokaoHelper.wsgi:application -c deploy/gunicorn.conf.py
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
