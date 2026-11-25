@@ -40,14 +40,15 @@ CORS_ALLOW_CREDENTIALS = True
 
 
 # 数据库配置
+# DEPLOY-04：Compose 形态经 env 指服务名（DB_HOST=mysql／REDIS_HOST=redis），默认＝开发本机
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.mysql",
-        "NAME": "lzygaokaohelper-v2",
-        "USER": "lzy20021010",
+        "NAME": os.getenv('DB_NAME', 'lzygaokaohelper-v2'),
+        "USER": os.getenv('DB_USER', 'lzy20021010'),
         "PASSWORD": os.getenv('DB_PASSWORD', ''),
-        "HOST": "localhost",
-        "PORT": "3306",
+        "HOST": os.getenv('DB_HOST', 'localhost'),
+        "PORT": os.getenv('DB_PORT', '3306'),
     }
 }
 
@@ -157,9 +158,10 @@ if TESTING:
         _TEST_LOG_DIR, 'gkh-test-%d-ai.log' % os.getpid())
 
 # Redis 缓存配置
-REDIS_HOST = '127.0.0.1'
-REDIS_PORT = 6379
-REDIS_DB = 0
+# DEPLOY-04：Compose 形态经 env 指服务名（DB_HOST=mysql／REDIS_HOST=redis），默认＝开发本机
+REDIS_HOST = os.getenv('REDIS_HOST', '127.0.0.1')
+REDIS_PORT = int(os.getenv('REDIS_PORT', '6379'))
+REDIS_DB = int(os.getenv('REDIS_DB', '0'))
 REDIS_PASSWORD = os.getenv('REDIS_PASSWORD', '')
 
 # 🔴 DATA-10：测试与业务共用 Redis，必须以键前缀硬隔离，否则测试库（空表）会把

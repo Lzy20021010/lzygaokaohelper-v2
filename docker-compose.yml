@@ -1,0 +1,86 @@
+# LzyGaokaoHelper-v2 单机 Compose（S2 拍板 2.4；无 celery 服务＝残留依赖已实证剔除）
+# 命名纪律（Lzy 11-25）：本项目 image／container 一律 lzygaokaohelper-v2- 前缀；上游官方镜像 pulling 名除外
+# 起步调优值（buffer-pool 128M／maxmemory 192mb）非 S4 定论，实测后校准
+services:
+  web:
+    build: .
+    image: lzygaokaohelper-v2-web:latest
+    container_name: lzygaokaohelper-v2-web
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./rag_index:/app/rag_index:ro
+      - ./rag_corpus:/app/rag_corpus:ro
+      - static_volume:/app/staticfiles
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8001/user_role/api/auth/login/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: lzygaokaohelper-v2-nginx
+    restart: unless-stopped
+    depends_on:
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/lzygaokaohelper-v2.conf:/etc/nginx/conf.d/default.conf:ro
+      - static_volume:/usr/share/nginx/html/static:ro
+      - ./frontend-dist:/var/www/frontend:ro
+      - ./deploy/nginx/certs:/etc/nginx/certs:ro
+      - ./deploy/nginx/webroot:/var/www/certbot:ro
+
+  mysql:
+    image: mysql:8.0
+    container_name: lzygaokaohelper-v2-mysql
+    restart: unless-stopped
+    command: --innodb-buffer-pool-size=128M --performance-schema=OFF
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set in .env}
+      MYSQL_DATABASE: ${DB_NAME:-lzygaokaohelper-v2}
+      MYSQL_USER: ${DB_USER:-lzy20021010}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set in .env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  redis:
+    image: redis:7-alpine
+    container_name: lzygaokaohelper-v2-redis
+    restart: unless-stopped
+    command: sh -c 'redis-server --maxmemory 192mb --maxmemory-policy allkeys-lru --appendonly yes --requirepass "$$REDIS_PASSWORD"'
+    env_file: .env
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mysql_data:
+  redis_data:
+  static_volume:

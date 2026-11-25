@@ -1,0 +1,11 @@
+.env
+logs/
+tools/
+exports/
+__pycache__/
+*/__pycache__/
+.git/
+staticfiles/
+testscripts/
+rag_index/
+rag_corpus/
