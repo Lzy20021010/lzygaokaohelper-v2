@@ -13,8 +13,8 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_INDEX_URL=http://${PIP_MIRROR}/pypi/simple/ \
     PIP_TRUSTED_HOST=${PIP_MIRROR}
 
-# mysqlclient 编译依赖（requirements.txt:39）＋ libpq-dev（psycopg2 源码构建需 pg_config；
-#   该驱动系 v1 遗留——代码零引用、ENGINE=mysql，待 IDE 笔评估清退）＋ curl（web healthcheck）
+# mysqlclient 编译依赖（requirements.txt:39）＋ curl（web healthcheck）
+#   （11-26 注：psycopg2 v1 遗留驱动已同笔清出 requirements，libpq-dev 随之撤除）
 # apt 源替换兼容 deb822（.sources）与传统 sources.list 两种布局
 RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
       sed -i "s|http://deb.debian.org/debian|http://${APT_MIRROR}/debian|g; s|http://deb.debian.org/debian-security|http://${APT_MIRROR}/debian-security|g; s|http://security.debian.org|http://${APT_MIRROR}/debian-security|g" /etc/apt/sources.list.d/debian.sources; \
@@ -22,7 +22,7 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
       sed -i "s|http://deb.debian.org|http://${APT_MIRROR}|g; s|http://security.debian.org|http://${APT_MIRROR}|g" /etc/apt/sources.list; \
     fi \
     && apt-get update && apt-get install -y --no-install-recommends \
-    build-essential default-libmysqlclient-dev libpq-dev pkg-config curl \
+    build-essential default-libmysqlclient-dev pkg-config curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
