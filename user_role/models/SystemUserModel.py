@@ -3,6 +3,17 @@ from django.db import models
 from django.db.models import Q
 from django.core.validators import RegexValidator
 from django.contrib.auth.models import AbstractUser, Group, Permission
+from django.contrib.auth.models import UserManager
+
+
+class SystemUserUserManager(UserManager):
+    """适配 Django createsuperuser：显式传 role 以调用方为准，缺省 SA。
+    BE-DEPLOY-05：save() 以 role 反写 flags，create_superuser 不落 role 则默认'CS'
+    ⇒产出 is_superuser=0 假超管（ECS 11-27 实锤）。SA↔双 True 与父类置位收敛一致。"""
+    def create_superuser(self, username, email=None, password=None, **extra_fields):
+        extra_fields.setdefault('role', 'SA')
+        return super().create_superuser(username, email, password, **extra_fields)
+
 
 class SystemUser(AbstractUser):
     groups = models.ManyToManyField(
@@ -21,6 +32,8 @@ class SystemUser(AbstractUser):
         related_name="systemuser_set",
         related_query_name="systemuser"
     )
+
+    objects = SystemUserUserManager()
 
     SYSTEM_ROLES = (
         ('CS', '高考咨询师'),

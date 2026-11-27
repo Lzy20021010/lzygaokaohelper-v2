@@ -18,22 +18,16 @@ load_dotenv(BASE_DIR / '.env')
 # 系统运行配置
 SITE_NAME = 'Lzy高招咨询业务智能平台' # 网站名称
 
-# 允许的域名（默认含开发 hosts 测试域；生产经 DJANGO_ALLOWED_HOSTS 追加，逗号分隔）
-ALLOWED_HOSTS = ['www.lzygaokaohelper.com'] + [
-    h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '').split(',') if h.strip()
-]
+# 允许的域名（纯 env 驱动；开发域写在本地 .env，逗号分隔）
+ALLOWED_HOSTS = [h.strip() for h in os.getenv('DJANGO_ALLOWED_HOSTS', '').split(',') if h.strip()]
 
-# CSRF 相关配置
-CSRF_TRUSTED_ORIGINS = [
-    'http://www.lzygaokaohelper.com:5666',
-] + [o.strip() for o in os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
+# CSRF 相关配置（纯 env 驱动；开发域写在本地 .env）
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.getenv('DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
 CSRF_COOKIE_HTTPONLY = False
 CSRF_USE_SESSIONS = False
 
-# 跨域请求配置
-CORS_ALLOWED_ORIGINS = [
-    "http://www.lzygaokaohelper.com:5666",
-] + [o.strip() for o in os.getenv('DJANGO_CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+# 跨域请求配置（纯 env 驱动；开发域写在本地 .env）
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.getenv('DJANGO_CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
 
 # 如果需要支持凭证（Cookies）
 CORS_ALLOW_CREDENTIALS = True
