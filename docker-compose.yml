@@ -22,6 +22,8 @@ services:
       - ./rag_index:/app/rag_index:ro
       - ./rag_corpus:/app/rag_corpus:ro
       - static_volume:/app/staticfiles
+      # 11-27 注：运行期日志持久化（settings LOG_DIR 默认＝/app/logs，bind 宿主随升级保留）
+      - ./logs:/app/logs
     expose:
       - "8001"
     healthcheck:

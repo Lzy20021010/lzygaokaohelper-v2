@@ -30,7 +30,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --timeout 60 --retries 5 -r requirements.txt
 
 COPY . .
-RUN python manage.py collectstatic --noinput
+# r7 修复（11-27）：.dockerignore 排除 logs/ ⇒ 镜像无 /app/logs，而 collectstatic 触发
+# django.setup() 实例化 LOGGING FileHandler（logging 不建父目录）必炸。目录随镜像预建。
+RUN mkdir -p logs && python manage.py collectstatic --noinput
 
 EXPOSE 8001
 CMD ["gunicorn", "LzyGaokaoHelper.wsgi:application", "-c", "deploy/gunicorn.conf.py"]
