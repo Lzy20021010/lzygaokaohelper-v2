@@ -99,6 +99,7 @@ class Command(BaseCommand):
                 'university',
                 'majorcatalog',
                 'admissiondata',
+                'admissionmajorgroup',
                 'scoreranktable',
             ],
             'workflow': [
@@ -107,10 +108,10 @@ class Command(BaseCommand):
                 'serviceorder',
                 'payment',
                 'plan',
+                'examyearparam',
             ],
             'ai_analysis': [
                 'analysisrequest',
-                'predictionhistory',
             ],
             'user_role': [
                 'systemuser',
@@ -174,12 +175,11 @@ class Command(BaseCommand):
             ('import_university', 'core_data'),
             ('import_majorcatalog', 'core_data'),
             ('import_admissionmajorcode', 'core_data'),
+            ('import_admissionmajorgroup', 'core_data'),
             ('import_admissiondata', 'core_data'),
             ('import_scoreranktable', 'core_data'),
-            ('export_student', 'workflow'),
-            ('export_plan', 'workflow'),
+            ('import_examyearparam', 'workflow'),
             ('view_analysisrequest', 'ai_analysis'),
-            ('view_predictionhistory', 'ai_analysis'),
         ]
 
         for codename, app_label in key_custom_permissions:
@@ -280,7 +280,7 @@ class Command(BaseCommand):
                 'workflow.add_student',
                 'workflow.change_student',
                 'workflow.view_student',
-                'workflow.export_student',
+                'workflow.delete_student',
             ]
 
             for perm_code in workflow_permissions:
@@ -293,7 +293,7 @@ class Command(BaseCommand):
             self.stdout.write('\nAI Analysis 模块权限测试:')
             ai_analysis_permissions = [
                 'ai_analysis.view_analysisrequest',
-                'ai_analysis.view_predictionhistory',
+                'ai_analysis.import_analysisrequest',
             ]
 
             for perm_code in ai_analysis_permissions:

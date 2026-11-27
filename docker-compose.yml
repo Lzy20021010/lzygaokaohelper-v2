@@ -27,7 +27,11 @@ services:
     expose:
       - "8001"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8001/user_role/api/auth/login/"]
+      # 11-27 修复（D10 web unhealthy）：①LoginView 仅 post，GET 返 405＝服务存活实证，
+      # curl -f 把 4xx 判死；②容器内 curl 127.0.0.1 的 Host 不在 ALLOWED_HOSTS（生产值＝
+      # 域名）会 400 DisallowedHost ⇒ 以容器自身 env 的 DJANGO_ALLOWED_HOSTS 作 Host 头。
+      # 判 200/405 ＝ gunicorn 就绪且 Django 能完成路由分发。
+      test: ["CMD-SHELL", "code=$(curl -s -o /dev/null -w '%{http_code}' -H \"Host: $$DJANGO_ALLOWED_HOSTS\" http://127.0.0.1:8001/user_role/api/auth/login/); [ \"$$code\" = 200 ] || [ \"$$code\" = 405 ]"]
       interval: 30s
       timeout: 5s
       retries: 3
