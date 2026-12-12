@@ -2,19 +2,61 @@
 Lzy高招咨询业务智能平台 综合配置文件
 """
 import os
+import json
 import sys
 import tempfile
 from pathlib import Path
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 from import_export.formats.base_formats import CSV,XLSX
 from datetime import timedelta
 
-LZYGAOKAOHEPLER_VER = '2.0.20261018'
+LZYGAOKAOHEPLER_VER = '2.0.20261128'
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
+
+
+def _env_bool(key, default):
+    """env 布尔解析：未设置或空串 → default；否则按 1/true/yes/on 判定为真。"""
+    raw = os.getenv(key)
+    if raw is None or raw.strip() == '':
+        return default
+    return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _env_int(key, default):
+    raw = os.getenv(key)
+    if raw is None or raw.strip() == '':
+        return default
+    try:
+        return int(raw.strip())
+    except ValueError:
+        raise ImproperlyConfigured(f'{key} 必须是整数，实际为 {raw!r}')
+
+
+def _env_float(key, default):
+    raw = os.getenv(key)
+    if raw is None or raw.strip() == '':
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError:
+        raise ImproperlyConfigured(f'{key} 必须是数值，实际为 {raw!r}')
+
+
+def _env_json(key, default):
+    raw = os.getenv(key)
+    if raw is None or raw.strip() == '':
+        return default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        raise ImproperlyConfigured(f'{key} 必须是合法 JSON，实际为 {raw!r}')
+
+
 # 系统运行配置
 SITE_NAME = 'Lzy高招咨询业务智能平台' # 网站名称
 
@@ -201,40 +243,30 @@ SESSION_COOKIE_AGE = 86400 * 7  # 7 天
 
 # 阿里云百炼配置
 ALIYUN_BAILIAN_CONFIG = {
-    'API_KEY': os.getenv('ALIYUN_API_KEY', ''),  # 建议从环境变量读取：os.getenv('ALIYUN_API_KEY')
-    # M2-4 百炼专属域名（原生 SDK 路径 /api/v1，勿用 compatible-mode）
-    'BASE_URL': os.getenv('ALIYUN_BASE_URL',
-                          'https://llm-c5x6ej54zfga9hrs.cn-beijing.maas.aliyuncs.com/api/v1'),
-    'DEFAULT_MODEL': 'qwen3.8-flash',  # Lzy 定稿（2026-10-10）：默认=最新轻量档（qwen3.5-plus 旧代弃用）
+    'API_KEY': os.getenv('ALIYUN_API_KEY', ''),
+    'BASE_URL': os.getenv('ALIYUN_BASE_URL'),
+    'DEFAULT_MODEL': os.getenv('ALIYUN_DEFAULT_MODEL', 'qwen3.8-flash'),
     'MODELS': {
-        'flash': 'qwen3.8-flash',  # 最新轻量（0.8/2.7 元），效果接近旗舰、1M 上下文
-        # 已删除 'plus' 键：qwen3.8 系列仅 max/flash 两档（Lzy 裁定 2026-10-10；全库无引用，零风险）
-        'max': 'qwen3.8-max',  # 最新旗舰（原 qwen3-max 已于 2026-10-10 官方下线）
+        'flash': os.getenv('ALIYUN_MODEL_FLASH', 'qwen3.8-flash'),
+        'max': os.getenv('ALIYUN_MODEL_MAX', 'qwen3.8-max'),
     },
-    'EMBEDDING_MODEL': 'qwen3.7-text-embedding',  # Lzy 定稿：最新向量模型（dim=1024，原生 SDK）
+    'EMBEDDING_MODEL': os.getenv('ALIYUN_EMBEDDING_MODEL', 'qwen3.7-text-embedding'),
     'TIMEOUT': 30,  # API 调用超时时间（秒）
     'MAX_RETRIES': 3,  # 最大重试次数
     'TEMPERATURE': 0.1,  # 生成随机性（0-1，越低越稳定）
     'MAX_TOKENS': 1000,  # 最大生成 token 数
 }
 
-# M4-4：Prompt 注册表生效版本（环境变量可注入；不改业务代码即可切版）
-# M4-B5：默认版本切到 v2（v2 = v1 + 报告「亮点」结构化输出要求）。
-# 回滚方式：把这里的 'v2' 改回 'v1' 即可，不需要动任何 .py 业务代码。
-# BE-W16-1：v3 = v2 + 需求分析契约 v3（dim_pref / 专业闭集 / 批次）。回滚改回 'v2' 即可。
 PROMPT_VERSION = os.environ.get('PROMPT_VERSION', 'v3')
 
-# BE-W16-1：报考批次开关。False ⇒ 只放行专科批（本科批接口保留但不开放，见方案 §4.6）。
-# 🔴 只能在「本科专业目录 + 本科批招生计划」导入后，由 PRE-5 同批置 True；
-#    单独提前打开 ⇒ 能选本科批但候选池为空、专业偏好全被 dropped，看起来像故障。
-BATCH_UG_ENABLED = False
+BATCH_UG_ENABLED = _env_bool('BATCH_UG_ENABLED', False)
 
 # AI 分析配置
 AI_ANALYSIS_CONFIG = {
-    'enabled': True,  # 是否启用 AI 分析
-    'primary_strategy': 'qwen',  # 主要策略：'qwen'（v2 唯一主策略）
-    'fallback_enabled': True,  # 是否启用降级策略
-    'fallback_order': ['qwen', 'rule'],  # 降级顺序（v2：Qwen 主链路，规则引擎保底）
+    'enabled': _env_bool('AI_ANALYSIS_ENABLED', True),  # 是否启用 AI 分析
+    'primary_strategy': os.getenv('AI_ANALYSIS_PRIMARY_STRATEGY', 'qwen'),  # 主要策略：'qwen'（v2 唯一主策略）
+    'fallback_enabled': _env_bool('AI_ANALYSIS_FALLBACK_ENABLED', True),  # 是否启用降级策略
+    'fallback_order': _env_json('AI_ANALYSIS_FALLBACK_ORDER', ['qwen', 'rule']),  # 降级顺序（v2：Qwen 主链路，规则引擎保底）
 
     
     
@@ -242,28 +274,28 @@ AI_ANALYSIS_CONFIG = {
     # 🔴 调整方法＝只改这里，重启后端即生效；前端「已填 N/上限」由
     #    GET /ai_analysis/api/plan-config/ 读取，不需改前端代码。
     'plan': {
-        'volunteer_slots': {'GK': 40, 'VE': 30},   # GK 普通高考专科批 / VE 高职分类考试
+        'volunteer_slots': {'GK': _env_int('AI_ANALYSIS_PLAN_SLOTS_GK', 40), 'VE': _env_int('AI_ANALYSIS_PLAN_SLOTS_VE', 30)},   # GK 普通高考专科批 / VE 高职分类考试
     },
 
     # 冲稳保定档内核配置（M3-8 / BC-2 / BC-3）：
     # 注意：区间仅为「默认值 + 合法域」，生效值优先级 = 入参 > 已保存配置(本期缺省) > 此处默认；
     # 前端界面注入通道见 GradientCalculator.resolve_params / predict(gradient_params=...)，不得写死。
     'gradient': {
-        'method': 'score_gap',            # GK 定档方法（等效分分差）
-        'lookback_years': 3,              # 【默认值】回看年数（可被入参覆盖，合法域见 param_limits）
-        'gap_aggregate': 'mean',          # 【默认值】'mean' | 'latest' | 'weighted'
-        'active_profile': 'default',      # 【默认值】未指定 profile 时使用
+        'method': os.getenv('AI_ANALYSIS_GRADIENT_METHOD', 'score_gap'),            # GK 定档方法（等效分分差）
+        'lookback_years': _env_int('AI_ANALYSIS_GRADIENT_LOOKBACK_YEARS', 3),              # 【默认值】回看年数（可被入参覆盖，合法域见 param_limits）
+        'gap_aggregate': os.getenv('AI_ANALYSIS_GRADIENT_GAP_AGGREGATE', 'mean'),          # 【默认值】'mean' | 'latest' | 'weighted'
+        'active_profile': os.getenv('AI_ANALYSIS_GRADIENT_ACTIVE_PROFILE', 'default'),      # 【默认值】未指定 profile 时使用
         'profiles': {                     # 【默认值集】前端可下发覆盖，无需改代码
             # Δ = 考生等效分 − 院校录取最低分（正=考生更高、更稳）
             # ⚠️ PM 建议默认值，待业务校准（TD-G1）；业务调整在前端界面内进行（BC-3）
             'default': {
-                'rush':   {'max': -5},                  # Δ < -5  -> 冲刺
-                'stable': {'min': -5, 'max': 5},        # -5 <= Δ < 5 -> 稳妥
+                'rush':   {'max': _env_int('AI_ANALYSIS_GRADIENT_RUSH_MAX', -5)},                  # Δ < -5  -> 冲刺
+                'stable': {'min': _env_int('AI_ANALYSIS_GRADIENT_STABLE_MIN', -5), 'max': _env_int('AI_ANALYSIS_GRADIENT_STABLE_MAX', 5)},        # -5 <= Δ < 5 -> 稳妥
                 # 🔴 M4-3-OC-2（2026-10-23 Lzy 决策）：本键已废弃为主判定——保底下界改由 tier_anchor
                 #    的**逐考生** `DeltaSafeMin = E − anchor(target_tier)`（实测 65.0 / 69.0）替代；
                 #    与 safe.min=5 差一个量级（同一个 Δ=+5 在专科民办池分位＝100%，词 §1.2）。
                 #    🔴 两套不得同时生效：仅当 `delta_safe_min is None`（降级 no_eq）时本键才回退参与判定。
-                'safe':   {'min': 5},                   # Δ >= 5 -> 保底（降级态才用；主判定见 tier_anchor）
+                'safe':   {'min': _env_int('AI_ANALYSIS_GRADIENT_SAFE_MIN', 5)},                   # Δ >= 5 -> 保底（降级态才用；主判定见 tier_anchor）
             },
         },
         'param_limits': {                 # 【合法域】仅用于校验，不是取值
@@ -276,8 +308,8 @@ AI_ANALYSIS_CONFIG = {
         #   `tier_anchor.safe_over`（Δ > DeltaSafeMin + safe_over 才提示），判定在 PlanGenerator 侧
         #   （内核不知道 DeltaSafeMin）。缺 'safe' 键时内核该分支自然不出告警＝只改告警线，
         #   归档语义（band_over 仅标注）不变。
-        'band_soft_bounds': {'rush': -20},
-        'similar_reference': {'enabled': True, 'same_region_field': 'university.region'},  # D-2 无历史兜底
+        'band_soft_bounds': {'rush': _env_int('AI_ANALYSIS_GRADIENT_BAND_SOFT_RUSH', -20)},
+        'similar_reference': {'enabled': _env_bool('AI_ANALYSIS_SIMILAR_REF_ENABLED', True), 'same_region_field': 'university.region'},  # D-2 无历史兜底
     },
 
     # 候选窗口分数带预筛（M4-3-OC-1）
@@ -285,17 +317,17 @@ AI_ANALYSIS_CONFIG = {
     # ⚠️ 与 gradient.gap_ranges 是两回事：gap_ranges 定「档位边界」（±5 分，极窄），
     #    本段定「窗口半径」（±N 分，宽得多）。🔴 不得合并、不得互相取值。
     'candidate_window': {
-        'enabled': True,
-        'mode': 'soft',                 # soft=带内优先+兜底(≡按|Δ|排序) | hard=只留带内(窗口会变小)
+        'enabled': _env_bool('AI_ANALYSIS_WINDOW_ENABLED', True),
+        'mode': os.getenv('AI_ANALYSIS_WINDOW_MODE', 'soft'),                 # soft=带内优先+兜底(≡按|Δ|排序) | hard=只留带内(窗口会变小)
         'band_by_risk': {               # N（分带半径，单位：分）
             # 🔴 TD-G2 待业务校准：band 中仅 balanced(30) 有实测支撑（覆盖率 78.7%，词 §2.4）；
             #    aggressive/conservative 为 PM 建议值，评测 risk 恒 balanced，另两档无数据，
             #    不得声称「按实测最优取值」。
-            'aggressive':   40,         # TD-G2 待业务校准
-            'balanced':     30,         # ← 唯一有实测支撑的一档（覆盖率 78.7%）
-            'conservative': 25,         # TD-G2 待业务校准
+            'aggressive':   _env_int('AI_ANALYSIS_WINDOW_BAND_AGGRESSIVE', 40),         # TD-G2 待业务校准
+            'balanced':     _env_int('AI_ANALYSIS_WINDOW_BAND_BALANCED', 30),         # ← 唯一有实测支撑的一档（覆盖率 78.7%）
+            'conservative': _env_int('AI_ANALYSIS_WINDOW_BAND_CONSERVATIVE', 25),         # TD-G2 待业务校准
         },
-        'default_risk': 'balanced',     # 调用点拿不到 risk 时的兜底档
+        'default_risk': os.getenv('AI_ANALYSIS_WINDOW_DEFAULT_RISK', 'balanced'),     # 调用点拿不到 risk 时的兜底档
         # M4-3-OC-3（2026-10-23 Lzy 决策 A 方案）：容量给到「事实上的不截断」——
         #   GK 3400 >= 当前最大池 3400（C01）；VE 1300 >= 当前最大池 1246（C07/C08）。
         #   🔴 本值不再受「红线 6：只改「谁进」，不改「进多少」」约束，那条约束已由本次决策解除。
@@ -304,7 +336,7 @@ AI_ANALYSIS_CONFIG = {
         #      靠验收结构判据「逐例 window_size >= pool_size」在第一次发生时立刻暴露。
         #   🔴 本项必须进缓存键指纹（见 PlanGenerator._candidate_window_signature），否则改配置不生效。
         #   🔴 存量 204 条方案与本值不可比（窗口变了）。
-        'limit_by_exam': {'GK': 3400, 'VE': 1300},
+        'limit_by_exam': {'GK': _env_int('AI_ANALYSIS_WINDOW_LIMIT_GK', 3400), 'VE': _env_int('AI_ANALYSIS_WINDOW_LIMIT_VE', 1300)},
     },
     
     # M4-3-OC-2（2026-10-23 Lzy 决策「先按分位定档，再由分位反推 Δ 阈值」）：档位锚点＋配比＋次序
@@ -315,13 +347,13 @@ AI_ANALYSIS_CONFIG = {
     #   tier＝院校档位（education_level × school_nature，主档 4 组 UG/PU·UG/PR·JC/PU·JC/PR）。
     #   行业类型（铁道/师范/医学…）不参与任何一维——Lzy 14:47 已决不做，院校名子串同样禁止。
     'tier_anchor': {
-        'enabled': True,          # 🔴 §8 回退开关：False ⇒ 档位重判/safe fit/配比/序号 四处全退回
-        'p_lo': 0.85,             # 合格档位分位下界（业务表述「85% 把握」）
+        'enabled': _env_bool('AI_ANALYSIS_TIER_ENABLED', True),          # 🔴 §8 回退开关：False ⇒ 档位重判/safe fit/配比/序号 四处全退回
+        'p_lo': _env_float('AI_ANALYSIS_TIER_P_LO', 0.85),             # 合格档位分位下界（业务表述「85% 把握」）
                                   #   🟡 词 §7.1：0.50–0.95 全域给出完全相同的 target_tier/Δ
                                   #   ⇒ p_lo 不是拟合参数；🔴 禁为凑判据 4/5 去调它
-        'd_safe': 50.0,           # safe 位 fit 衰减带宽：fit = max(0, 1 - |Δ - DeltaSafeMin| / d_safe)
-        'safe_over': 50.0,        # 保底过深的相对告警带宽（Δ > DSM + safe_over 才提示，仅标注不归档）
-        'pool_min_n': 30,         # target_tier 样本下限：低于此置 anchor_weak=True（只标记不改计算）
+        'd_safe': _env_float('AI_ANALYSIS_TIER_D_SAFE', 50.0),           # safe 位 fit 衰减带宽：fit = max(0, 1 - |Δ - DeltaSafeMin| / d_safe)
+        'safe_over': _env_float('AI_ANALYSIS_TIER_SAFE_OVER', 50.0),        # 保底过深的相对告警带宽（Δ > DSM + safe_over 才提示，仅标注不归档）
+        'pool_min_n': _env_int('AI_ANALYSIS_TIER_POOL_MIN_N', 30),         # target_tier 样本下限：低于此置 anchor_weak=True（只标记不改计算）
         # 🔴 M4-3-OC-6（Lzy 2026-10-24 裁决）：四层＝冲/稳/保/垫。
         #   GK 40 席 → 10/10/10/10（「稳」由 20 降到 10，新增「垫」10）；
         #   VE 30 席 → 7/8/8/7（30 不整除，Lzy 选定 B：中间两层略多）。
@@ -329,14 +361,14 @@ AI_ANALYSIS_CONFIG = {
         #      不得保留空键、不得留注释「待校准」；传非 balanced 的 profile 按 balanced 处理
         #      （映射在 _slot_ratio_counts，见 §2.2）。
         #   🔴 软约束不变：候选不足时该组可以不满，绝不拿别组候选凑数。
-        'slot_ratios': {
+        'slot_ratios': _env_json('AI_ANALYSIS_TIER_SLOT_RATIOS', {
             'GK': {                                   # 40 席
                 'balanced': {'rush': 10, 'stable': 10, 'safe': 10, 'pillow': 10},
             },
             'VE': {                                   # 30 席
                 'balanced': {'rush': 7, 'stable': 8, 'safe': 8, 'pillow': 7},
             },
-        },
+        }),
     },
     
     # M4-GAP-1（2026-10-23 Lzy 决策）：gap 口径开关
@@ -348,7 +380,7 @@ AI_ANALYSIS_CONFIG = {
     # 🔴 口径段已进候选窗口缓存键指纹：_candidate_window_signature() 尾部 :gapeq / :gapraw。
     # 🔴 历史验收数字（M4-3 与 OC-1/OC-3 的 ceiling 曲线、R5 的 Δ 分布、safe.min=5 判断）
     #    全部基于裸分差 ⇒ 本笔之后不可比，须重跑基线再引用。
-    'gap_mode': 'eq',
+    'gap_mode': os.getenv('AI_ANALYSIS_GAP_MODE', 'eq'),
 
     # 缓存配置
     'cache': {
@@ -588,16 +620,15 @@ WORKFLOW_PERMISSIONS = {
 # Token过期时间设置（可选）
 TOKEN_EXPIRE_TIME = timedelta(days=7)
 
-# M3-1：Agent 编排层（常量集中于此，不得散落硬编码）
 AGENT_CONFIG = {
-    'DEFAULT_MODEL': 'qwen3.8-flash',     # 复用 ALIYUN_BAILIAN_CONFIG 档位；M3-1 不使用
+    'DEFAULT_MODEL': os.getenv('ALIYUN_AGENT_DEFAULT_MODEL', ALIYUN_BAILIAN_CONFIG['DEFAULT_MODEL']),
     'MAX_STEPS': 8,                       # 单次会话最大步骤
     'MAX_REPLANS': 2,                     # 重规划次数上限（防无限循环）
-    'LOCK_TTL': 30,                       # Redis 锁 TTL 秒（M3-10 使用）
-    'WPS_DEFAULT_KUID': '0s_3175167079',  # 福建高招研究（M3-7 使用）
-    'TOOL_DEFAULT_TOP_K': 20,                # 检索工具默认 top_k（上限由工具层 MAX_TOP_K=50 钳制；M3-2）
-    'FC_MODEL': 'qwen3.8-flash',              # Function Calling 档位（缺省复用 ALIYUN_BAILIAN_CONFIG.DEFAULT_MODEL；M3-3）
-    'FC_TOOL_CHOICE': 'auto',              # 'auto' | 'required'（强制必调工具；M3-3）
+    'LOCK_TTL': 30,                       # Redis 锁 TTL 秒
+    'WPS_DEFAULT_KUID': '0s_3175167079',  # 福建高招研究
+    'TOOL_DEFAULT_TOP_K': 20,                # 检索工具默认 top_k（上限由工具层 MAX_TOP_K=50 钳制）
+    'FC_MODEL': os.getenv('ALIYUN_AGENT_FC_MODEL', ALIYUN_BAILIAN_CONFIG['DEFAULT_MODEL']),              # Function Calling 档位
+    'FC_TOOL_CHOICE': 'auto',              # 'auto' | 'required'（强制必调工具）
 }
 
 # 测试配置 - 使用独立测试库（严禁与任何生产库同名）

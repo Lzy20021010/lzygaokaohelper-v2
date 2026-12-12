@@ -160,9 +160,9 @@ docker compose exec web python manage.py createsuperuser
 > **部署须知**
 >
 > - Gunicorn 固定为单 worker 多线程（默认 8 线程，`GUNICORN_THREADS` 可调）：Milvus Lite 的本地库文件与检索服务单例均要求单进程独占，请勿调高 `workers`
-> - Nginx 配置以只读方式挂载，修改后执行 `nginx -t` 与 `docker compose exec nginx nginx -s reload` 即可生效，无需重新构建
+> - Nginx 配置为模板（`deploy/nginx/templates/default.conf.template`），域名与证书文件名由 `.env` 的 `NGINX_SERVER_NAME` / `NGINX_SSL_CERT_FILE` / `NGINX_SSL_KEY_FILE` 注入；模板**仅在容器启动时渲染**，改模板或改这三键后需 `docker compose up -d nginx`（recreate）才生效，`reload` 不够
 > - 运行日志持久化到宿主机 `logs/`，随容器重建保留
-> - 仓库内随代码分发的环境相关默认值（Nginx 配置中的域名与证书文件名、`ALIYUN_BASE_URL` 的内置接入点）均为项目现用环境的取值，部署时请逐一改为你自己的：Nginx 改 `server_name` 与证书文件名，`ALIYUN_BASE_URL` 在 `.env` 中显式填入你自己的模型服务接入点（内置接入点仅对所属业务空间的 API Key 生效）
+> - `ALIYUN_BASE_URL` **无默认值，必须在 `.env` 显式配置；生产环境须填写专属端点**
 
 ### 方式二：本地开发
 
@@ -219,14 +219,54 @@ python manage.py runserver
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_DB` | 否 | `127.0.0.1` / `6379` / `0` | Compose 下自动指为 `redis` |
 | `REDIS_PASSWORD` | 是 | 无 | Redis 连接口令（Compose 下同时作为服务端 requirepass） |
 | `ALIYUN_API_KEY` | 是 | 无 | 阿里云百炼 API Key |
-| `ALIYUN_BASE_URL` | 否 | 内置端点（硬编码于 `settings.py`） | 模型服务接入点。内置默认值为项目联调测试时使用的专有接入点，仅对相应业务空间的API Key生效；换用自己的接入点时在 `.env` 显式配置覆盖，或直接修改 `settings.py` |
+| `ALIYUN_BASE_URL` | 是 | 无 | 模型服务接入点，生产环境须为专属端点 |
 | `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` / `_EMAIL` | 否 | 无 | `createsuperuser --noinput` 时读取（交互式创建则无需配置） |
 | `MILVUS_URI` | 否 | `rag_index/milvus_admission.db` | 向量库地址；保持默认即嵌入式模式 |
 | `PROMPT_VERSION` | 否 | `v3` | Prompt 模板版本 |
 | `GUNICORN_THREADS` | 否 | `8` | Gunicorn 线程数 |
 | `WPS_KWIKI_CLI` | 否 | 自动查找 | 外部知识库问答工具所依赖的 `kwiki-cli` 路径（进程环境变量，未列入 `.env.example`），未安装时该工具不可用 |
+| `NGINX_SERVER_NAME` | 是 | 无 | 站点域名（`server_name`），模板渲染 |
+| `NGINX_SSL_CERT_FILE` | 是 | 无 | SSL 证书文件名（只填文件名，如 `example.com.pem`） |
+| `NGINX_SSL_KEY_FILE` | 是 | 无 | SSL 私钥文件名（只填文件名，如 `example.com.key`） |
+| `ALIYUN_DEFAULT_MODEL` | 否 | `qwen3.8-flash` | 默认 LLM 模型 |
+| `ALIYUN_MODEL_FLASH` | 否 | `qwen3.8-flash` | flash 档 LLM 模型 |
+| `ALIYUN_MODEL_MAX` | 否 | `qwen3.8-max` | max 档 LLM 模型 |
+| `ALIYUN_EMBEDDING_MODEL` | 否 | `qwen3.7-text-embedding` | 向量模型 |
+| `ALIYUN_AGENT_DEFAULT_MODEL` | 否 | 复用 `ALIYUN_DEFAULT_MODEL` | Agent 默认模型 |
+| `ALIYUN_AGENT_FC_MODEL` | 否 | 复用 `ALIYUN_DEFAULT_MODEL` | Agent Function Calling 模型 |
+| `BATCH_UG_ENABLED` | 否 | `false` | 本科批开关 |
+| `AI_ANALYSIS_ENABLED` | 否 | `true` | 是否启用 AI 分析 |
+| `AI_ANALYSIS_PRIMARY_STRATEGY` | 否 | `qwen` | 主要分析策略 |
+| `AI_ANALYSIS_FALLBACK_ENABLED` | 否 | `true` | 是否启用降级策略 |
+| `AI_ANALYSIS_FALLBACK_ORDER` | 否 | `['qwen', 'rule']` | 降级顺序 |
+| `AI_ANALYSIS_PLAN_SLOTS_GK` | 否 | `40` | 普通高考专科批志愿数量上限 |
+| `AI_ANALYSIS_PLAN_SLOTS_VE` | 否 | `30` | 高职分类考试志愿数量上限 |
+| `AI_ANALYSIS_GRADIENT_METHOD` | 否 | `score_gap` | 定档方法 |
+| `AI_ANALYSIS_GRADIENT_LOOKBACK_YEARS` | 否 | `3` | 等效分回看年数 |
+| `AI_ANALYSIS_GRADIENT_GAP_AGGREGATE` | 否 | `mean` | 分差聚合方式 |
+| `AI_ANALYSIS_GRADIENT_ACTIVE_PROFILE` | 否 | `default` | 默认档位 profile |
+| `AI_ANALYSIS_GRADIENT_RUSH_MAX` | 否 | `-5` | 冲刺档上界 |
+| `AI_ANALYSIS_GRADIENT_STABLE_MIN` | 否 | `-5` | 稳妥档下界 |
+| `AI_ANALYSIS_GRADIENT_STABLE_MAX` | 否 | `5` | 稳妥档上界 |
+| `AI_ANALYSIS_GRADIENT_SAFE_MIN` | 否 | `5` | 保底档下界 |
+| `AI_ANALYSIS_GRADIENT_BAND_SOFT_RUSH` | 否 | `-20` | 冲刺档软边界 |
+| `AI_ANALYSIS_SIMILAR_REF_ENABLED` | 否 | `true` | 相似参考开关 |
+| `AI_ANALYSIS_WINDOW_ENABLED` | 否 | `true` | 候选窗口开关 |
+| `AI_ANALYSIS_WINDOW_MODE` | 否 | `soft` | 候选窗口模式 |
+| `AI_ANALYSIS_WINDOW_BAND_AGGRESSIVE` | 否 | `40` | 激进档窗口半径 |
+| `AI_ANALYSIS_WINDOW_BAND_BALANCED` | 否 | `30` | 均衡档窗口半径 |
+| `AI_ANALYSIS_WINDOW_BAND_CONSERVATIVE` | 否 | `25` | 保守档窗口半径 |
+| `AI_ANALYSIS_WINDOW_DEFAULT_RISK` | 否 | `balanced` | 默认风险档 |
+| `AI_ANALYSIS_WINDOW_LIMIT_GK` | 否 | `3400` | 普通高考候选池上限 |
+| `AI_ANALYSIS_WINDOW_LIMIT_VE` | 否 | `1300` | 高职分类考试候选池上限 |
+| `AI_ANALYSIS_TIER_ENABLED` | 否 | `true` | 档位锚点开关 |
+| `AI_ANALYSIS_TIER_P_LO` | 否 | `0.85` | 合格档位分位下界 |
+| `AI_ANALYSIS_TIER_D_SAFE` | 否 | `50.0` | 保底 fit 衰减带宽 |
+| `AI_ANALYSIS_TIER_SAFE_OVER` | 否 | `50.0` | 保底过深相对告警带宽 |
+| `AI_ANALYSIS_TIER_POOL_MIN_N` | 否 | `30` | 档位样本下限 |
+| `AI_ANALYSIS_TIER_SLOT_RATIOS` | 否 | 见 `settings.py` | 四层志愿配比 |
+| `AI_ANALYSIS_GAP_MODE` | 否 | `eq` | gap 口径 |
 
-此外，还有一类取值**不经 `.env`、直接写在 `LzyGaokaoHelper/settings.py`**，如有变更需要请直接修改相应文件：LLM模型名称（`ALIYUN_BAILIAN_CONFIG` 的 `DEFAULT_MODEL` / `MODELS` / `EMBEDDING_MODEL`）、本科批开关（`BATCH_UG_ENABLED`）、梯度测算与志愿数量等业务默认参数（`AI_ANALYSIS_CONFIG`）。
 ## 数据准备与索引构建
 
 仓库不包含招生数据与向量索引，需按下述步骤自行准备。
