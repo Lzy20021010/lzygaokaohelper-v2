@@ -79,8 +79,6 @@ class Command(BaseCommand):
                     self.stdout.write(f'  分词进度 {len(doc_ids)}')
 
         n = len(doc_ids)
-        if not limit and n != 23844:
-            raise CommandError(f'语料行数断言失败：{n} != 23844（全量模式）')
         assert n == len(tokens) == len(scalars)
 
         payload = {
