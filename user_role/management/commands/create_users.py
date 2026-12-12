@@ -6,7 +6,6 @@ Lzy高招咨询业务智能平台
 1. 创建高考咨询师(CS)、数据分析师(AS)、机构管理员(IA)、超级管理员(SA)等角色用户
 2. 支持交互式和命令行参数两种创建方式
 3. 自动处理用户权限设置和组关联
-4. 提供批量创建示例用户功能
 
 使用方法：
     # 交互式创建用户
@@ -15,8 +14,6 @@ Lzy高招咨询业务智能平台
     # 命令行参数创建用户
     python manage.py create_users --username testuser --role SA --email test@example.com --first-name 测试 --last-name 用户
 
-    # 批量创建示例用户
-    python manage.py create_users --batch-create
 
 参数说明：
     --username      用户名（必填）
@@ -29,7 +26,6 @@ Lzy高招咨询业务智能平台
     --birthday      出生日期，格式：YYYY-MM-DD（可选）
     --hire-date     入职时间，格式：YYYY-MM-DD（可选）
     --interactive   交互式创建模式
-    --batch-create  批量创建示例用户
 
 输出信息包括：
     - 用户创建成功/失败状态
@@ -115,16 +111,8 @@ class Command(BaseCommand):
             action='store_true',
             help='交互式创建用户',
         )
-        parser.add_argument(
-            '--batch-create',
-            action='store_true',
-            help='批量创建示例用户',
-        )
 
     def handle(self, *args, **options):
-        if options['batch_create']:
-            self.create_sample_users()
-            return
 
         if options['interactive'] or not all([
             options['username'], options['role'], options['email'],
@@ -245,76 +233,6 @@ class Command(BaseCommand):
 
         except Exception as e:
             raise CommandError(f'创建失败: {e}')
-
-    # 创建示例用户
-    def create_sample_users(self):
-        self.stdout.write('=== 创建示例用户 ===\n')
-
-        sample_users = [
-            {
-                'username': 'admin',
-                'role': 'SA',
-                'email': 'admin@lzygaokaohelper.com',
-                'first_name': '管理员',
-                'last_name': '系统',
-                'gender': 'M',
-                'mobile': '13800138000',
-                'password': 'admin123',
-                'birthday': '1990-01-01',
-                'hire_date': '2020-01-01'
-            },
-            {
-                'username': 'counselor',
-                'role': 'CS',
-                'email': 'counselor@lzygaokaohelper.com',
-                'first_name': '咨询师',
-                'last_name': '张',
-                'gender': 'F',
-                'mobile': '13800138001',
-                'password': 'counselor123',
-                'birthday': '1990-01-01',
-                'hire_date': '2020-01-01'
-            },
-            {
-                'username': 'analyst',
-                'role': 'AS',
-                'email': 'analyst@lzygaokaohelper.com',
-                'first_name': '分析师',
-                'last_name': '李',
-                'gender': 'M',
-                'mobile': '13800138002',
-                'password': 'analyst123',
-                'birthday': '1990-01-01',
-                'hire_date': '2020-01-01'
-            },
-            {
-                'username': 'institution',
-                'role': 'IA',
-                'email': 'institution@lzygaokaohelper.com',
-                'first_name': '管理员',
-                'last_name': '王',
-                'gender': 'M',
-                'mobile': '13800138003',
-                'password': 'institution123',
-                'birthday': '1990-01-01',
-                'hire_date': '2020-01-01'
-            }
-        ]
-
-        created_count = 0
-        for user_data in sample_users:
-            try:
-                if User.objects.filter(username=user_data['username']).exists():
-                    self.stdout.write(self.style.WARNING(f'用户 "{user_data["username"]}" 已存在，跳过'))
-                    continue
-
-                user = self.create_user(user_data)
-                self.stdout.write(self.style.SUCCESS(f'✓ 创建用户: {user.username} ({user.get_role_display()})'))
-                created_count += 1
-            except Exception as e:
-                self.stdout.write(self.style.ERROR(f'✗ 创建用户 "{user_data["username"]}" 失败: {e}'))
-
-        self.stdout.write(self.style.SUCCESS(f'\n总共创建了 {created_count} 个示例用户'))
 
     # 创建用户的核心方法
     def create_user(self, user_data):
