@@ -19,7 +19,10 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - ./rag_index:/app/rag_index:ro
+      # 🔴 12-13 生产故障：Milvus Lite 打开本地库须以 O_CREAT|O_RDWR 取 milvus_admission.db/LOCK，
+      #    只读挂载必抛 OSError[Errno 30] Read-only file system ⇒ rag/api/search/ 500 VectorStoreError。
+      #    rag_index 必须读写；rag_corpus 运行时只读（仅 build_rag_corpus 等管理命令写），保持 :ro。
+      - ./rag_index:/app/rag_index
       - ./rag_corpus:/app/rag_corpus:ro
       - static_volume:/app/staticfiles
       # 11-27 注：运行期日志持久化（settings LOG_DIR 默认＝/app/logs，bind 宿主随升级保留）
