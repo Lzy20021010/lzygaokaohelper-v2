@@ -105,7 +105,7 @@ flowchart TD
 
 ## 快速开始
 
-### 方式一：Docker Compose 部署（生产形态）
+### 场景一：生产部署（Docker Compose形态）
 
 Compose 编排四个服务：`web`（Django + Gunicorn，仅容器网络内 8001 端口）、`nginx`（对外 80 / 443）、`mysql`、`redis`。
 
@@ -162,9 +162,8 @@ docker compose exec web python manage.py createsuperuser
 > - Gunicorn 固定为单 worker 多线程（默认 8 线程，`GUNICORN_THREADS` 可调）：Milvus Lite 的本地库文件与检索服务单例均要求单进程独占，请勿调高 `workers`
 > - Nginx 配置为模板（`deploy/nginx/templates/default.conf.template`），域名与证书文件名由 `.env` 的 `NGINX_SERVER_NAME` / `NGINX_SSL_CERT_FILE` / `NGINX_SSL_KEY_FILE` 注入；模板**仅在容器启动时渲染**，改模板或改这三键后需 `docker compose up -d nginx`（recreate）才生效，`reload` 不够
 > - 运行日志持久化到宿主机 `logs/`，随容器重建保留
-> - `ALIYUN_BASE_URL` **无默认值，必须在 `.env` 显式配置；生产环境须填写专属端点**
 
-### 方式二：本地开发
+### 场景二：本地开发
 
 1. 安装依赖
 
@@ -311,8 +310,6 @@ python manage.py verify_permissions     # 校验权限落库与配置一致
 python manage.py create_users --interactive   # 交互式创建用户
 python manage.py create_users --username <name> --role <CS|AS|IA|SA> --email <email> --first-name <名> --last-name <姓>
 ```
-
-> 请勿在生产环境使用 `create_users --batch-create`，该选项仅用于生成演示账号。
 
 ## HTTP API
 
